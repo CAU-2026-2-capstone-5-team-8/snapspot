@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import com.capstone.snapspot.core.fallbackBundleName
 import com.capstone.snapspot.data.FileBranchCache
+import com.capstone.snapspot.data.LastFixStore
 import com.capstone.snapspot.data.PendingStore
 import com.capstone.snapspot.data.RegionNames
 import com.capstone.snapspot.data.Repository
@@ -33,6 +34,7 @@ class AppContainer(ctx: Context) {
     val reader = ShotReader(gemini)
     val branchCache = FileBranchCache(dir)
     val pending = PendingStore(dir)
+    val lastFix = LastFixStore(dir)
     val regionNames = RegionNames(dir)
     /** Set by the home screen's lifecycle; read by [AlertService]. */
     @Volatile var onScreen = false

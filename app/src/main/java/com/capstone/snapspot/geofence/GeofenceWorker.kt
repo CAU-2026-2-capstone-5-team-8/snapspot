@@ -9,8 +9,11 @@ import androidx.work.WorkerParameters
 import com.capstone.snapspot.AppContainer
 import com.capstone.snapspot.R
 import com.capstone.snapspot.SnapSpotApp
+import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.PendingAlert
 import com.capstone.snapspot.core.REFRESH_ID
+import com.capstone.snapspot.core.TimedPos
+import com.capstone.snapspot.core.averageSpeed
 import com.capstone.snapspot.core.brandKeyOfRegion
 import com.capstone.snapspot.core.isBranchRegion
 import com.capstone.snapspot.core.isVehicleSpeed
@@ -27,7 +30,9 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         c.repo.reload()
         val ids = inputData.getStringArray(IDS).orEmpty()
         val transition = inputData.getInt(TRANSITION, -1)
-        val speed = inputData.getFloat(SPEED, -1f).takeIf { it >= 0f }
+        // Wi-Fi and cell fixes carry no speed: use the average since the previous event instead.
+        val trailSpeed = speedFromTrail(c)
+        val speed = inputData.getFloat(SPEED, -1f).takeIf { it >= 0f } ?: trailSpeed
         for (id in ids) {
             when {
                 id == REFRESH_ID -> if (transition == Geofence.GEOFENCE_TRANSITION_EXIT) {
@@ -41,6 +46,15 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             }
         }
         return Result.success()
+    }
+
+    /** Remembers this event's position and returns the average speed since the previous one, if it says anything. */
+    private suspend fun speedFromTrail(c: AppContainer): Float? {
+        val at = inputData.getLong(AT, -1L)
+        if (at < 0) return null
+        val here = TimedPos(Coords(inputData.getDouble(LAT, 0.0), inputData.getDouble(LNG, 0.0)), at)
+        val before = runCatching { c.lastFix.swap(here) }.getOrNull() ?: return null
+        return averageSpeed(before, here)
     }
 
     /** Passing by in a vehicle: keep the alert for when the user gets off nearby. False if the target is unknown. */
@@ -73,5 +87,8 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         const val IDS = "ids"
         const val TRANSITION = "transition"
         const val SPEED = "speed"
+        const val LAT = "lat"
+        const val LNG = "lng"
+        const val AT = "at"
     }
 }

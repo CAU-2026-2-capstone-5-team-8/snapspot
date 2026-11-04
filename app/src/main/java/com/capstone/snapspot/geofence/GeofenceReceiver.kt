@@ -24,6 +24,10 @@ class GeofenceReceiver : BroadcastReceiver() {
                     GeofenceWorker.TRANSITION to event.geofenceTransition,
                     // Speed at the moment of the event (m/s); -1 when the fix carried none.
                     GeofenceWorker.SPEED to (event.triggeringLocation?.takeIf { it.hasSpeed() }?.speed ?: -1f),
+                    // Where and when, so a missing speed can be worked out from the previous event; AT -1 = unknown.
+                    GeofenceWorker.LAT to (event.triggeringLocation?.latitude ?: 0.0),
+                    GeofenceWorker.LNG to (event.triggeringLocation?.longitude ?: 0.0),
+                    GeofenceWorker.AT to (event.triggeringLocation?.time ?: -1L),
                 ),
             )
             .build()

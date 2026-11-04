@@ -6,8 +6,8 @@ package com.capstone.snapspot.core
 
 import kotlinx.serialization.Serializable
 
-/** 15 km/h. Walking is about 1.4 m/s; city buses average 5–8 m/s. */
-const val VEHICLE_SPEED_MPS = 4.2f
+/** 10 km/h (2.8 m/s). Walking is about 1.4 m/s, a jog about 2.8; city buses average 5–8 m/s. */
+const val VEHICLE_SPEED_MPS = 2.8f
 
 const val RECHECK_DELAY_MS = 3 * 60_000L
 
@@ -61,4 +61,19 @@ fun mergePending(list: List<PendingAlert>, p: PendingAlert): List<PendingAlert> 
     val old = list.firstOrNull { it.group == p.group } ?: return list + p
     val since = if (p.since - old.since > PENDING_MAX_MS) p.since else minOf(old.since, p.since)
     return list.map { if (it.group == p.group) p.copy(since = since) else it }
+}
+
+/** A position with the time it was seen (ms), for working out a speed when a fix carried none. */
+@Serializable
+data class TimedPos(val at: Coords, val timeMs: Long)
+
+/** Positions closer in time than this say little about speed; further apart than the max say nothing about *now*. */
+const val AVG_SPEED_MIN_MS = 30_000L
+const val AVG_SPEED_MAX_MS = 10 * 60_000L
+
+/** Average speed (m/s) between two positions, or null when they are too close or too far apart in time. */
+fun averageSpeed(from: TimedPos, to: TimedPos): Float? {
+    val dt = to.timeMs - from.timeMs
+    if (dt < AVG_SPEED_MIN_MS || dt > AVG_SPEED_MAX_MS) return null
+    return (distanceMeters(from.at, to.at) / (dt / 1000.0)).toFloat()
 }
