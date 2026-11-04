@@ -10,13 +10,16 @@ import com.capstone.snapspot.AppContainer
 import com.capstone.snapspot.R
 import com.capstone.snapspot.SnapSpotApp
 import com.capstone.snapspot.core.Coords
+import com.capstone.snapspot.core.EntryAction
+import com.capstone.snapspot.core.RECHECK_DELAY_MS
+import com.capstone.snapspot.core.STEP_CHECK_DELAY_MS
 import com.capstone.snapspot.core.PendingAlert
 import com.capstone.snapspot.core.REFRESH_ID
 import com.capstone.snapspot.core.TimedPos
 import com.capstone.snapspot.core.averageSpeed
 import com.capstone.snapspot.core.brandKeyOfRegion
 import com.capstone.snapspot.core.isBranchRegion
-import com.capstone.snapspot.core.isVehicleSpeed
+import com.capstone.snapspot.core.entryAction
 import com.capstone.snapspot.location.currentFix
 import com.capstone.snapspot.notify.CHANNEL_ID
 import com.capstone.snapspot.notify.ensureChannel
@@ -33,6 +36,8 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         // Wi-Fi and cell fixes carry no speed: use the average since the previous event instead.
         val trailSpeed = speedFromTrail(c)
         val speed = inputData.getFloat(SPEED, -1f).takeIf { it >= 0f } ?: trailSpeed
+        // Steps since boot, read once per event; null when the sensor or its permission is missing.
+        val steps = if (transition == Geofence.GEOFENCE_TRANSITION_ENTER) c.steps.counter() else null
         for (id in ids) {
             when {
                 id == REFRESH_ID -> if (transition == Geofence.GEOFENCE_TRANSITION_EXIT) {
@@ -40,12 +45,20 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                     c.geofenceSync.sync(here)
                 }
                 transition != Geofence.GEOFENCE_TRANSITION_ENTER -> Unit
-                isVehicleSpeed(speed) && hold(c, id) -> Unit
-                isBranchRegion(id) -> c.alerts.onBranchEnter(id)
-                else -> c.alerts.onPlaceEnter(id)
+                else -> enter(c, id, speed, steps)
             }
         }
         return Result.success()
+    }
+
+    /** Fast → hold; slow with a step reading → hold and check steps in a minute; otherwise alert now. */
+    private suspend fun enter(c: AppContainer, id: String, speed: Float?, steps: Long?) {
+        val action = entryAction(speed, stepsReadable = steps != null)
+        if (action != EntryAction.ALERT_NOW) {
+            val delay = if (action == EntryAction.HOLD_AND_CHECK_STEPS) STEP_CHECK_DELAY_MS else RECHECK_DELAY_MS
+            if (hold(c, id, steps, delay)) return
+        }
+        if (isBranchRegion(id)) c.alerts.onBranchEnter(id) else c.alerts.onPlaceEnter(id)
     }
 
     /** Remembers this event's position and returns the average speed since the previous one, if it says anything. */
@@ -57,18 +70,23 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         return averageSpeed(before, here)
     }
 
-    /** Passing by in a vehicle: keep the alert for when the user gets off nearby. False if the target is unknown. */
-    private suspend fun hold(c: AppContainer, id: String): Boolean {
+    /**
+     * Passing by in a vehicle (or arriving slowly, to check steps): keep the alert for when the user
+     * gets off nearby. `steps` starts the step window the recheck compares against. False if the target is unknown.
+     */
+    private suspend fun hold(c: AppContainer, id: String, steps: Long?, delayMs: Long): Boolean {
         val now = System.currentTimeMillis()
+        val stepAt = if (steps != null) now else null
         val p = if (isBranchRegion(id)) {
             val b = c.repo.window.value?.branches?.get(id) ?: return false
-            PendingAlert(id, brandKeyOfRegion(id), b.latitude, b.longitude, now)
+            PendingAlert(id, brandKeyOfRegion(id), b.latitude, b.longitude, now, steps, stepAt)
         } else {
             val place = c.repo.places.value.firstOrNull { it.id == id } ?: return false
-            PendingAlert(id, id, place.latitude, place.longitude, now)
+            PendingAlert(id, id, place.latitude, place.longitude, now, steps, stepAt)
         }
         c.pending.add(p)
-        RecheckWorker.schedule(applicationContext, ExistingWorkPolicy.KEEP)
+        // KEEP: a check that is already scheduled stays, so a second hold may be looked at a little later than `delayMs`.
+        RecheckWorker.schedule(applicationContext, ExistingWorkPolicy.KEEP, delayMs)
         return true
     }
 

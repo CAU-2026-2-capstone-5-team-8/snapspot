@@ -10,7 +10,9 @@ import com.capstone.snapspot.data.RegionNames
 import com.capstone.snapspot.data.Repository
 import com.capstone.snapspot.geofence.GeofenceSync
 import com.capstone.snapspot.image.ShotReader
+import com.capstone.snapspot.location.AndroidStepSource
 import com.capstone.snapspot.location.LocationTracker
+import com.capstone.snapspot.location.StepSource
 import com.capstone.snapspot.net.GeminiClient
 import com.capstone.snapspot.net.KakaoHttp
 import com.capstone.snapspot.net.TmapWalk
@@ -35,6 +37,8 @@ class AppContainer(ctx: Context) {
     val branchCache = FileBranchCache(dir)
     val pending = PendingStore(dir)
     val lastFix = LastFixStore(dir)
+    /** Step counter for telling a bus jam from a walk; test doubles replace it. */
+    val steps: StepSource = AndroidStepSource(ctx)
     val regionNames = RegionNames(dir)
     /** Set by the home screen's lifecycle; read by [AlertService]. */
     @Volatile var onScreen = false
