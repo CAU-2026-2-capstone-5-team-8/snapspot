@@ -355,8 +355,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 // Offline or a failed call: try again a few times, until the user moves or the saves change.
                 repeat(SUGGEST_TRIES) { attempt ->
                     try {
+                        val t0 = System.currentTimeMillis()
                         val saves = c.tasteCategories.saves(list) { kakaoPathOf(it, c.kakao) }
                         _suggestions.value = suggestNearby(at, saves, c.kakao)
+                        Log.i("SnapSpot", "taste: ${_suggestions.value.size} suggestions for cell ${cellOf(at).key}, ${list.size} saves, ${System.currentTimeMillis() - t0}ms")
                         return@collectLatest
                     } catch (e: CancellationException) {
                         throw e

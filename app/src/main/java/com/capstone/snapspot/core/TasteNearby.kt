@@ -2,6 +2,9 @@
 package com.capstone.snapspot.core
 
 import com.capstone.snapspot.core.model.Place
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 
 /** Below this many saved places there is no taste to speak of. */
 const val MIN_TASTE_SAVES = 3
@@ -106,7 +109,7 @@ fun tasteQueries(saves: List<TasteSave>, max: Int = TASTE_QUERIES): List<String>
 /**
  * Kakao places around [here] worth suggesting: every [TASTE_CATEGORIES] group within [TASTE_RADIUS_M],
  * nearest first, plus keyword searches for [tasteQueries] when [byTaste], minus franchise branches and
- * places already saved.
+ * places already saved. The requests go out together; results merge in the same order as one by one.
  */
 suspend fun tasteCandidates(here: Coords, saves: List<TasteSave>, api: KakaoApi, byTaste: Boolean = true): List<KakaoDoc> {
     val seen = LinkedHashMap<String, KakaoDoc>()
@@ -116,13 +119,12 @@ suspend fun tasteCandidates(here: Coords, saves: List<TasteSave>, api: KakaoApi,
         "radius" to TASTE_RADIUS_M.toString(),
         "size" to TASTE_PAGE_SIZE.toString(),
     )
-    for (code in TASTE_CATEGORIES) {
-        val docs = api.category(around + mapOf("category_group_code" to code, "sort" to "distance"))
-        for (d in docs) seen.putIfAbsent(d.id, d)
+    val pages = coroutineScope {
+        val byCategory = TASTE_CATEGORIES.map { code -> async { api.category(around + mapOf("category_group_code" to code, "sort" to "distance")) } }
+        val byKeyword = if (byTaste) tasteQueries(saves).map { q -> async { api.keyword(around + mapOf("query" to q)) } } else emptyList()
+        (byCategory + byKeyword).awaitAll()
     }
-    if (byTaste) for (q in tasteQueries(saves)) {
-        for (d in api.keyword(around + mapOf("query" to q))) seen.putIfAbsent(d.id, d)
-    }
+    for (docs in pages) for (d in docs) seen.putIfAbsent(d.id, d)
     val saved = saves.map { it.place }
     return seen.values.filter { d -> !isFranchise(d) }.filter { d ->
         findDuplicatePlace(saved, d.place_name, d.id, Coords(d.y.toDouble(), d.x.toDouble())) == null
@@ -133,6 +135,7 @@ suspend fun tasteCandidates(here: Coords, saves: List<TasteSave>, api: KakaoApi,
  * Up to [limit] nearby places that stand out against the other candidates by how alike they are to
  * the user's saves (lift at least [minLift]); among equally alike places the nearer comes first, and
  * no more than [TASTE_SAME_KIND] of one kind when [vary] (off by default, see [TASTE_SAME_KIND]).
+ * [minSimilarity] drops places alike only by a shared parent ("문화시설" for a gallery lover's theater).
  * Empty with fewer than [MIN_TASTE_SAVES] saves. The default [scorer] runs on the phone.
  */
 suspend fun suggestNearby(
@@ -142,6 +145,7 @@ suspend fun suggestNearby(
     scorer: TasteScorer = CategoryScorer,
     limit: Int = 3,
     minLift: Double = 0.5,
+    minSimilarity: Double = 0.0,
     byTaste: Boolean = true,
     vary: Boolean = false,
 ): List<Suggestion> {
@@ -151,7 +155,7 @@ suspend fun suggestNearby(
     fun at(d: KakaoDoc) = Coords(d.y.toDouble(), d.x.toDouble())
     val stand = scorer.rank(saves, candidates)
         .sortedWith(compareByDescending<Scored<KakaoDoc>> { it.similarity }.thenBy { distanceMeters(here, at(it.item)) })
-        .filter { it.lift >= minLift }
+        .filter { it.lift >= minLift && it.similarity >= minSimilarity }
     val picks = if (vary) varied(stand, limit) { categoryLevels(it.item.category_name).lastOrNull().orEmpty() } else stand.take(limit)
     return picks
         .map { s ->

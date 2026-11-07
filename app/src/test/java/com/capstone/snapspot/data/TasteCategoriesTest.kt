@@ -25,6 +25,23 @@ class TasteCategoriesTest {
     }
 
     @Test
+    fun `many new places are looked up together, at most 8 at a time`() = runTest {
+        var inFlight = 0
+        var most = 0
+        val lookup: suspend (Place) -> String? = {
+            inFlight++
+            most = maxOf(most, inFlight)
+            kotlinx.coroutines.delay(100)
+            inFlight--
+            "여행 > 공원"
+        }
+        val places = (1..20).map { place("p$it", "공원") }
+        val out = TasteCategories(dir).saves(places, lookup)
+        assertEquals(20, out.count { it.path == "여행 > 공원" })
+        assertEquals(8, most)
+    }
+
+    @Test
     fun `a failed lookup is asked again next time, the short category stands in`() = runTest {
         var fail = true
         val lookup: suspend (Place) -> String? = { if (fail) throw java.io.IOException("offline") else "여행 > 공원" }

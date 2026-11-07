@@ -174,6 +174,55 @@ class TasteNearbyTest {
     }
 
     @Test
+    fun `someone who saved only Starbucks gets independent coffee shops, never a Starbucks`() = runTest {
+        val sb = "음식점 > 카페 > 커피전문점 > 스타벅스"
+        val only = listOf(save("스타벅스 성수점", sb, "s1"), save("스타벅스 강남점", sb, "s2"), save("스타벅스 홍대점", sb, "s3"))
+        val k = FakeKakaoLocal(
+            mapOf(
+                "CE7" to listOf(doc("1", "동네로스터리", "음식점 > 카페 > 커피전문점"), doc("2", "디저트집", dessert), doc("3", "그냥카페", "음식점 > 카페")),
+                "FD6" to listOf(doc("4", "술집", "음식점 > 술집"), doc("5", "분식", "음식점 > 분식"), doc("6", "중식", "음식점 > 중식")),
+            ),
+            mapOf("스타벅스" to listOf(doc("9", "스타벅스 성수역점", sb))),
+        )
+        val out = suggestNearby(here, only, k)
+        assertEquals("1", out.first().kakaoId)
+        assertTrue(out.none { it.name.startsWith("스타벅스") }, out.toString())
+    }
+
+    @Test
+    fun `saves Kakao did not have still work by their short category`() = runTest {
+        val short = listOf(save("집앞디저트", "디저트"), save("친구가게", "디저트"), save("동네바", "술집"))
+        val out = suggestNearby(here, short, kakao)
+        assertEquals("1", out.first().kakaoId)
+    }
+
+    @Test
+    fun `when nothing stands out nothing is shown`() = runTest {
+        val same = FakeKakaoLocal(mapOf("CE7" to (1..6).map { doc("$it", "카페$it", "음식점 > 카페") }))
+        assertTrue(suggestNearby(here, saves, same).isEmpty())
+    }
+
+    @Test
+    fun `a candidate with no category scores 0 and does not break ranking`() = runTest {
+        val k = FakeKakaoLocal(mapOf("CE7" to listOf(doc("1", "달콤디저트", dessert), doc("x", "이름만", ""), doc("2", "동네커피", "음식점 > 카페"), doc("3", "분식", "음식점 > 분식"))))
+        val out = suggestNearby(here, saves, k)
+        assertEquals("1", out.first().kakaoId)
+        assertTrue(out.none { it.kakaoId == "x" })
+    }
+
+    @Test
+    fun `50 saves against 100 candidates rank in well under 50ms`() {
+        val kinds = listOf(dessert, bakery, "음식점 > 술집 > 칵테일바", "여행 > 공원", "문화,예술 > 문화시설 > 미술관", "음식점 > 한식 > 국밥")
+        val many = (0 until 50).map { kinds[it % kinds.size] }
+        val cands = (0 until 100).map { it to kinds[(it * 7) % kinds.size] + if (it % 3 == 0) " > 하위$it" else "" }
+        rankByCategory(many, cands) // warm up
+        val t0 = System.nanoTime()
+        repeat(10) { rankByCategory(many, cands) }
+        val ms = (System.nanoTime() - t0) / 1e6 / 10
+        assertTrue(ms < 50, "${ms}ms")
+    }
+
+    @Test
     fun `a suggestion saves as a place with Kakao id and link, no screenshot`() {
         val s = Suggestion("1", "달콤디저트", "디저트카페", dessert, "서울 성동구 1", 37.5, 127.0, "http://x", 100.0)
         val p = placeFromSuggestion(s, "p_1", 42)

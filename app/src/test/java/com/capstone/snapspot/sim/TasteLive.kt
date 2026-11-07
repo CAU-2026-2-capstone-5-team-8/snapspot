@@ -56,7 +56,18 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
-private class LiveUser(val label: String, val about: String, val saves: List<Pair<String, String>>, val fits: (String) -> Boolean)
+/**
+ * [single]: one theme, counted in the overlap between users. [resolve]: false for places typed in by
+ * hand that Kakao does not have, so only their short category is known.
+ */
+private class LiveUser(
+    val label: String,
+    val about: String,
+    val saves: List<Pair<String, String>>,
+    val single: Boolean = true,
+    val resolve: Boolean = true,
+    val fits: (String) -> Boolean,
+)
 
 private fun has(cat: String, vararg words: String) = words.any { it in cat }
 
@@ -67,7 +78,7 @@ private val USERS = listOf(
     LiveUser(
         "디저트·베이커리", "빵집과 디저트 카페를 찾아다니는 사람",
         listOf("어니언 성수" to "카페", "누데이크 하우스 도산" to "디저트", "레이어드 연남" to "디저트", "태극당 본점" to "디저트", "런던베이글뮤지엄 안국" to "카페"),
-        DESSERT,
+        fits = DESSERT,
     ),
     LiveUser(
         "전시·미술관", "미술관과 갤러리 전시를 보러 다니는 사람",
@@ -80,7 +91,7 @@ private val USERS = listOf(
     LiveUser(
         "술집·바", "칵테일바와 분위기 좋은 술집을 다니는 사람",
         listOf("찰스H" to "술집", "르챔버" to "술집", "앨리스 청담" to "술집", "만선호프" to "술집", "바 참" to "술집"),
-        BAR,
+        fits = BAR,
     ),
     LiveUser(
         "산책·공원", "공원과 숲길을 걷는 걸 좋아하는 사람",
@@ -89,7 +100,36 @@ private val USERS = listOf(
     LiveUser(
         "섞인 취향 (디저트 2 + 술집 2)", "디저트 카페도 좋아하고 칵테일바·호프도 좋아하는 사람",
         listOf("어니언 성수" to "카페", "레이어드 연남" to "디저트", "찰스H" to "술집", "만선호프" to "술집"),
+        single = false,
     ) { c -> DESSERT(c) || BAR(c) },
+    LiveUser(
+        "경계: 딱 3곳 (전시)", "미술관과 갤러리 전시를 보러 다니는 사람",
+        listOf("국립현대미술관 서울" to "전시", "리움미술관" to "전시", "대림미술관" to "전시"),
+        single = false,
+    ) { c -> has(c, "미술관", "갤러리", "전시관", "박물관", "화랑", "기념관") },
+    LiveUser(
+        "경계: 세 취향 (디저트·전시·국밥 2곳씩)", "디저트, 전시, 국밥을 다 좋아하는 사람",
+        listOf("레이어드 연남" to "디저트", "태극당 본점" to "디저트", "리움미술관" to "전시", "대림미술관" to "전시", "하동관 명동본점" to "한식", "우래옥" to "한식"),
+        single = false,
+    ) { c -> DESSERT(c) || has(c, "미술관", "갤러리", "전시관", "박물관", "화랑", "기념관", "한식") },
+    LiveUser(
+        "경계: 술집 4곳 + 편의점 1곳", "칵테일바와 분위기 좋은 술집을 다니는 사람 (편의점은 우연히 저장)",
+        listOf("찰스H" to "술집", "르챔버" to "술집", "앨리스 청담" to "술집", "만선호프" to "술집", "GS25 성수역점" to "기타"),
+        single = false,
+        fits = BAR,
+    ),
+    LiveUser(
+        "경계: 프랜차이즈 카페만 저장", "카페에서 커피 마시며 시간을 보내는 사람",
+        listOf("스타벅스 성수역점" to "카페", "스타벅스 강남R점" to "카페", "투썸플레이스 홍대역점" to "카페"),
+        single = false,
+    ) { c -> has(c, "카페") },
+    LiveUser(
+        "경계: 카카오에 없는 곳만 (직접 입력)", "빵집과 디저트 카페를 찾아다니는 사람",
+        listOf("동네 빵집 (직접 입력)" to "디저트", "친구 추천 케이크집 (직접 입력)" to "디저트", "회사 앞 디저트 (직접 입력)" to "디저트", "골목 카페 (직접 입력)" to "카페"),
+        single = false,
+        resolve = false,
+        fits = DESSERT,
+    ),
 )
 
 private val SPOTS = listOf(
@@ -98,6 +138,14 @@ private val SPOTS = listOf(
     "홍대입구" to Coords(37.5563, 126.9236),
     "안국·삼청" to Coords(37.5794, 126.9850),
     "석촌호수" to Coords(37.5096, 127.1027),
+    "망원동" to Coords(37.5559, 126.9019),
+    "이태원" to Coords(37.5345, 126.9946),
+    "강남역" to Coords(37.4980, 127.0276),
+    "노원 (주거지)" to Coords(37.6543, 127.0568),
+    "목동 (주거지)" to Coords(37.5265, 126.8750),
+    "신림 (주거지)" to Coords(37.4842, 126.9297),
+    "부산 서면" to Coords(35.1579, 129.0597),
+    "대전 둔산" to Coords(36.3510, 127.3780),
 )
 
 /** Same Kakao answers for both methods: each distinct request is made once. */
@@ -118,7 +166,7 @@ private class MemoEmbedder(private val gemini: GeminiClient) : Embedder {
     }
 }
 
-private enum class Method(val label: String) { CATEGORY("카카오 분류 단계 (앱)"), VARIED("분류 단계 + 같은 종류 2곳까지 (시험, 안 씀)"), EMBED("Gemini 임베딩 (이전 앱)") }
+private enum class Method(val label: String) { CATEGORY("카카오 분류 단계 (앱)"), FLOOR("분류 단계 + 최소 유사도 0.7 (시험)"), EMBED("Gemini 임베딩 (이전 앱)") }
 
 private class Run(val method: Method, val user: LiveUser, val spot: String, val at: Coords, val pool: List<KakaoDoc>, val shown: List<Suggestion>, val ms: Long) {
     val byId = pool.associateBy { it.id }
@@ -186,7 +234,7 @@ class TasteLive {
         // Saved places found on Kakao as the app does when saving: real ids, coordinates and category paths.
         val savesOf = USERS.associateWith { user ->
             user.saves.mapIndexed { i, (name, cat) ->
-                val d = raw.keyword(mapOf("query" to name, "size" to "1")).firstOrNull()
+                val d = if (user.resolve) raw.keyword(mapOf("query" to name, "size" to "1")).firstOrNull() else null
                 val p = Place("p$i", name, d?.road_address_name.orEmpty(), cat, "", null, d?.y?.toDouble() ?: 0.0, d?.x?.toDouble() ?: 0.0, 200, null, kakaoId = d?.id, createdAt = 0)
                 TasteSave(p, d?.category_name ?: cat)
             }
@@ -200,7 +248,7 @@ class TasteLive {
                 val scorer: TasteScorer = if (m == Method.EMBED) EmbeddingScorer(MemoEmbedder(gemini)) else CategoryScorer
                 tasteCandidates(at, saves, kakao) // Kakao answers cached first, so the time below is the method's own
                 val t0 = System.nanoTime()
-                val shown = suggestNearby(at, saves, kakao, scorer, vary = m == Method.VARIED)
+                val shown = suggestNearby(at, saves, kakao, scorer, minSimilarity = if (m == Method.FLOOR) 0.7 else 0.0)
                 val ms = (System.nanoTime() - t0) / 1_000_000
                 runs += Run(m, user, spot, at, tasteCandidates(at, saves, kakao), shown, ms)
             }
@@ -235,7 +283,7 @@ class TasteLive {
         val withFit = rs.count { it.poolFits > 0 }
         val empty = rs.count { it.shown.isEmpty() }
         val overlap: Double = run {
-            val single = USERS.dropLast(1).toSet()
+            val single = USERS.filter { it.single }.toSet()
             SPOTS.flatMap { (spot, _) ->
                 val sets = rs.filter { it.spot == spot && it.user in single }.map { r -> r.shown.map { it.kakaoId }.toSet() }
                 sets.indices.flatMap { i -> (i + 1 until sets.size).map { j -> sets[i] to sets[j] } }
@@ -257,7 +305,7 @@ class TasteLive {
         appendLine("측정일 ${LocalDate.now()}. 앱과 같은 코드(`core/TasteNearby.kt`의 `suggestNearby`)로 가상 사용자 ${USERS.size}명 × 동네 ${SPOTS.size}곳 = ${c.n}번 추천하고, 방식마다 같은 후보로 비교했어요(`sim/TasteLive.kt`).")
         appendLine()
         appendLine("- **카카오 분류 단계 (앱)**: 카카오 분류(\"음식점 > 카페 > 테마카페 > 디저트카페\")를 위에서부터 몇 단계 공유하는지로 비슷함을 재요. 폰 안에서 계산하고 AI를 부르지 않아요(`core/TasteCategory.kt`).")
-        appendLine("- **분류 단계 + 같은 종류 2곳까지**: 3곳이 다 냉면집처럼 한 종류로 채워지는 걸 막으려고 시험한 규칙이에요. 블라인드 판정이 오히려 낮아져서 앱에는 넣지 않았어요.")
+        appendLine("- **분류 단계 + 최소 유사도 0.7**: 같은 부모만 공유하는 곳(미술관 좋아하는 사람에게 공연장)은 점수가 0.67이라 빠져요. 맞는 곳이 없으면 아무것도 안 보여 줘요.")
         appendLine("- **Gemini 임베딩 (이전 앱)**: \"이름 | 분류\"를 Gemini 임베딩으로 바꿔 비교해요.")
         appendLine("- 모두 가장 비슷한 저장 장소 3곳의 평균을 쓰고, 다른 후보보다 0.5 표준편차 이상 튀는 곳 중 3곳을 보여 줘요. 후보는 같아요(분류마다 가까운 15곳 + 저장한 종류로 키워드 검색).")
         appendLine()
@@ -290,6 +338,25 @@ class TasteLive {
         for (u in USERS) {
             val cells = Method.entries.map { m -> Summary(runs.filter { it.method == m && it.user === u }, judged) }
             appendLine("| ${u.label} | ${cells.joinToString(" | ") { "${pct(it.blind, it.shown)} / ${pct(it.rule, it.shown)}" }} |")
+        }
+        appendLine()
+        appendLine("### 동네별 (블라인드 판정, 카카오 분류 단계)")
+        appendLine()
+        appendLine("| 동네 | 적중률 | 점수 매기는 시간 (최대) |")
+        appendLine("|---|---:|---:|")
+        for ((spot, _) in SPOTS) {
+            val ss = Summary(runs.filter { it.method == Method.CATEGORY && it.spot == spot }, judged)
+            appendLine("| $spot | ${pct(ss.blind, ss.shown)} (${ss.blind}/${ss.shown}) | ${ss.ms.last()}ms |")
+        }
+        appendLine()
+        val fails = runs.filter { it.method == Method.CATEGORY && it.shown.count { s -> judged[it to s.kakaoId] == true } <= 1 }
+        appendLine("### 실패 목록: 3곳 중 1곳 이하만 맞은 경우 (${fails.size}/${runs.count { it.method == Method.CATEGORY }}번)")
+        appendLine()
+        appendLine("| 동네 | 사용자 | 추천 (블라인드 / 규칙) | 후보 중 규칙상 맞는 곳 |")
+        appendLine("|---|---|---|---:|")
+        for (r in fails) {
+            val list = r.shown.joinToString(", ") { s -> "${if (judged[r to s.kakaoId] == true) "O" else "X"}/${if (r.ruleFits(s)) "O" else "X"} ${s.name} (${s.category})" }.ifEmpty { "(없음)" }
+            appendLine("| ${r.spot} | ${r.user.label} | $list | ${r.poolFits}/${r.pool.size} |")
         }
         appendLine()
         appendLine("### 실제로 뜬 추천 (카카오 분류 단계, 앱)")
