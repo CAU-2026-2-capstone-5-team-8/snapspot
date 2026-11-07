@@ -16,6 +16,7 @@
 package com.capstone.snapspot.sim
 
 import com.capstone.snapspot.core.Scored
+import com.capstone.snapspot.core.rankByCategory
 import com.capstone.snapspot.core.rankByNearest
 import com.capstone.snapspot.core.rankByTaste
 import com.capstone.snapspot.core.tasteText
@@ -225,6 +226,9 @@ private const val MEAN_NOTE = "평균 취향 (이름+분류+메모)"
 private const val NEAREST = "최근접 1곳 (이름+분류)"
 private const val NEAREST2 = "최근접 2곳 평균 (이름+분류)"
 private const val NEAREST3 = "최근접 3곳 평균 (이름+분류)"
+private const val NEAREST3K = "최근접 3곳 평균 (이름+카카오 분류)"
+private const val TREE1 = "카카오 분류 단계, 최근접 1곳 (AI 없음)"
+private const val TREE3 = "카카오 분류 단계, 최근접 3곳 평균 (AI 없음, 앱)"
 private const val CATEGORY = "같은 분류 개수 (기준선)"
 private const val RANDOM = "무작위 (기준선)"
 
@@ -245,8 +249,8 @@ private fun embedAll(gemini: GeminiClient): Vectors {
 }
 
 private fun measure(sc: Scenario, vx: Vectors): Outcome {
-    val t = listOf(MEAN, MEAN_NOTE, NEAREST, NEAREST2, NEAREST3, CATEGORY, RANDOM).associateWith { Tally(it) }
-    val picks = mutableMapOf(MEAN to 0, NEAREST to 0, NEAREST2 to 0, NEAREST3 to 0)
+    val t = listOf(MEAN, MEAN_NOTE, NEAREST, NEAREST2, NEAREST3, NEAREST3K, TREE1, TREE3, CATEGORY, RANDOM).associateWith { Tally(it) }
+    val picks = mutableMapOf(MEAN to 0, NEAREST to 0, NEAREST2 to 0, NEAREST3 to 0, NEAREST3K to 0, TREE3 to 0)
     var candidates = 0
     for (u in sc.users) for (target in u.saved) {
         if (target === u.noise) continue
@@ -264,6 +268,10 @@ private fun measure(sc: Scenario, vx: Vectors): Outcome {
         record(NEAREST, rankByNearest(rest.map { vx.short.getValue(it) }, pairs, k = 1))
         record(NEAREST2, rankByNearest(rest.map { vx.short.getValue(it) }, pairs, k = 2))
         record(NEAREST3, rankByNearest(rest.map { vx.short.getValue(it) }, pairs, k = 3))
+        record(NEAREST3K, rankByNearest(rest.map { vx.kakao.getValue(it) }, pairs, k = 3))
+        val paths = cands.map { it to it.kakao }
+        record(TREE1, rankByCategory(rest.map { it.kakao }, paths, k = 1))
+        record(TREE3, rankByCategory(rest.map { it.kakao }, paths, k = 3))
         val count = rest.groupingBy { it.cat }.eachCount()
         val score = cands.associateWith { count[it.cat] ?: 0 }
         val ts = score.getValue(target)
@@ -283,6 +291,8 @@ private fun report(outs: List<Outcome>, dim: Int): String = buildString {
     appendLine("- 저장 장소는 앱이 저장하는 대로 짧은 분류(\"카페\")로, 후보는 카카오가 주는 대로 긴 분류(\"음식점 > 카페 > 디저트카페\")로 넣었어요.")
     appendLine("- 모델: `$GEMINI_EMBED_MODEL` (${dim}차원). 주소와 좌표는 보내지 않아요.")
     appendLine("- 평균 취향: 저장한 곳들의 평균 벡터와 비교. 최근접 k곳: 저장한 곳 중 가장 비슷한 k곳과의 유사도 평균.")
+    appendLine("- \"이름+카카오 분류\": 저장 장소도 짧은 분류 대신 카카오 분류로 임베딩한 줄이에요. 분류 단계 방식과 같은 정보를 쓰는 공정한 비교예요.")
+    appendLine("- 카카오 분류 단계: 임베딩 대신 카카오 분류를 위에서부터 몇 단계 공유하는지로 비슷함을 재요(`core/TasteCategory.kt`). 저장 장소도 앱처럼 카카오 분류로 비교해요. AI를 부르지 않아요.")
     appendLine("- hit@k: 뺀 곳이 k등 안에 든 비율. MRR: 1/등수의 평균(1이면 늘 1등). 동점은 기대 등수로 계산했어요.")
     appendLine()
     appendLine("### 한눈에 (MRR)")
@@ -293,7 +303,7 @@ private fun report(outs: List<Outcome>, dim: Int): String = buildString {
         appendLine("| $label | ${outs.joinToString(" | ") { o -> o.tallies.first { it.label == label }.mrr() }} |")
     }
     appendLine("| 추천 3곳에 든 비율: 평균 취향 | ${outs.joinToString(" | ") { pct(it.picks.getValue(MEAN)) }} |")
-    for (m in listOf(NEAREST, NEAREST2, NEAREST3)) appendLine("| 추천 3곳에 든 비율: ${m.substringBefore(" (")} | ${outs.joinToString(" | ") { pct(it.picks.getValue(m)) }} |")
+    for (m in listOf(NEAREST, NEAREST2, NEAREST3, NEAREST3K, TREE3)) appendLine("| 추천 3곳에 든 비율: $m | ${outs.joinToString(" | ") { pct(it.picks.getValue(m)) }} |")
     appendLine()
     appendLine("추천 3곳: 앱의 규칙대로 lift 0.5 이상 중 상위 3곳을 골랐을 때 뺀 곳이 들어간 비율이에요.")
     for (o in outs) {

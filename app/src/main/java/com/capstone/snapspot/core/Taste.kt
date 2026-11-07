@@ -70,7 +70,8 @@ fun <T> rankByNearest(saved: List<FloatArray>, candidates: List<Pair<T, FloatArr
     return ranked(candidates) { c -> unit.map { cosine(it, c) }.sortedDescending().take(take).average() }
 }
 
-private fun <T> ranked(candidates: List<Pair<T, FloatArray>>, score: (FloatArray) -> Double): List<Scored<T>> {
+/** Scores every candidate, adds its lift over the others, most similar first (stable for ties). */
+internal fun <T, V> ranked(candidates: List<Pair<T, V>>, score: (V) -> Double): List<Scored<T>> {
     val sims = candidates.map { score(it.second) }
     val mean = sims.average()
     val sd = sqrt(sims.sumOf { (it - mean) * (it - mean) } / sims.size)

@@ -90,6 +90,7 @@ android {
                 it.systemProperty("taste.live.out", rootProject.file("docs/taste-live.md").absolutePath)
                 it.systemProperty("taste.key", localProps.getProperty("GEMINI_API_KEY") ?: System.getenv("GEMINI_API_KEY") ?: "")
                 it.systemProperty("taste.kakao", localProps.getProperty("KAKAO_REST_KEY") ?: System.getenv("KAKAO_REST_KEY") ?: "")
+                it.systemProperty("taste.judge.model", localProps.getProperty("GEMINI_JUDGE_MODEL") ?: "")
                 it.testLogging.showStandardStreams = true
                 it.outputs.upToDateWhen { false }
             }

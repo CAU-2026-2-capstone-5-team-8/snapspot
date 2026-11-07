@@ -21,7 +21,7 @@ import com.capstone.snapspot.core.Stop
 import com.capstone.snapspot.core.Suggestion
 import com.capstone.snapspot.core.MIN_TASTE_SAVES
 import com.capstone.snapspot.core.placeFromSuggestion
-import com.capstone.snapspot.core.savedTasteText
+import com.capstone.snapspot.core.kakaoPathOf
 import com.capstone.snapspot.core.suggestNearby
 import com.capstone.snapspot.BuildConfig
 import com.capstone.snapspot.core.WalkPath
@@ -343,9 +343,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     @OptIn(FlowPreview::class)
     private suspend fun watchSuggestions() {
-        if (BuildConfig.GEMINI_API_KEY.isEmpty()) return
+        if (BuildConfig.KAKAO_REST_KEY.isEmpty()) return
         combine(here.filterNotNull(), c.repo.places) { at, list -> at to list }
-            .distinctUntilChanged { a, b -> cellOf(a.first).key == cellOf(b.first).key && a.second.map(::savedTasteText) == b.second.map(::savedTasteText) }
+            .distinctUntilChanged { a, b -> cellOf(a.first).key == cellOf(b.first).key && a.second.map { it.id to it.category } == b.second.map { it.id to it.category } }
             .debounce(1_000)
             .collectLatest { (at, list) ->
                 if (list.size < MIN_TASTE_SAVES) {
@@ -355,7 +355,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 // Offline or a failed call: try again a few times, until the user moves or the saves change.
                 repeat(SUGGEST_TRIES) { attempt ->
                     try {
-                        _suggestions.value = suggestNearby(at, list, c.kakao, c.embeddings)
+                        val saves = c.tasteCategories.saves(list) { kakaoPathOf(it, c.kakao) }
+                        _suggestions.value = suggestNearby(at, saves, c.kakao)
                         return@collectLatest
                     } catch (e: CancellationException) {
                         throw e
@@ -373,7 +374,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     fun saveSuggestion(s: Suggestion) = viewModelScope.launch {
         val now = System.currentTimeMillis()
         _suggestions.value = _suggestions.value.filter { it.kakaoId != s.kakaoId }
-        c.repo.upsertPlace(placeFromSuggestion(s, "p_${now.toString(36)}", now))
+        val place = placeFromSuggestion(s, "p_${now.toString(36)}", now)
+        c.tasteCategories.put(place.id, s.path)
+        c.repo.upsertPlace(place)
     }
 
     fun closeRoute() {
