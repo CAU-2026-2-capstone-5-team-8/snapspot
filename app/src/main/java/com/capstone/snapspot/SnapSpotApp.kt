@@ -6,6 +6,8 @@ import com.capstone.snapspot.core.fallbackBundleName
 import com.capstone.snapspot.data.FileBranchCache
 import com.capstone.snapspot.data.PendingStore
 import com.capstone.snapspot.data.RegionNames
+import com.capstone.snapspot.data.TasteCategories
+import com.capstone.snapspot.data.TasteDislikes
 import com.capstone.snapspot.data.Repository
 import com.capstone.snapspot.geofence.GeofenceSync
 import com.capstone.snapspot.image.ShotReader
@@ -34,6 +36,10 @@ class AppContainer(ctx: Context) {
     val branchCache = FileBranchCache(dir)
     val pending = PendingStore(dir)
     val regionNames = RegionNames(dir)
+    /** Kakao category paths of saved places, for taste suggestions (worked out on the phone, no AI). */
+    val tasteCategories = TasteCategories(dir)
+    /** "별로예요" taps on taste suggestions, on the phone only. */
+    val tasteDislikes = TasteDislikes(dir)
     /** Set by the home screen's lifecycle; read by [AlertService]. */
     @Volatile var onScreen = false
     val alerts = AlertService(repo, AndroidNotifier(ctx), onScreen = { onScreen }, bundleName = { b -> regionNames.cached(b.center) ?: fallbackBundleName(b) })
