@@ -280,6 +280,25 @@ text{font-family:Pretendard,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR'
                 append("""<text class="t1" x="${fx(lx)}" y="${fx(ly)}" font-size="12" font-weight="600">${xesc(kind.replace(",", "·"))}</text>""")
                 append("""<text class="t2" x="${fx(lx)}" y="${fx(ly + 14)}" font-size="11">cos ${String.format(Locale.US, "%.2f", cos)} · θ ${String.format(Locale.US, "%.0f", deg)}°</text>""")
             }
+            // A protractor: degree ticks every 5°, labels every 10°, and the two zone borders.
+            val pr = 150.0
+            val (pex, pey) = pt(90.0, pr)
+            append("""<path class="axis" d="M${fx(ox + pr)},${fx(oy)} A${fx(pr)},${fx(pr)} 0 0 0 ${fx(pex)},${fx(pey)}" fill="none" stroke-width="1"/>""")
+            for (d in 0..90 step 5) {
+                val len = if (d % 10 == 0) 9.0 else 5.0
+                val (x1, y1) = pt(d.toDouble(), pr)
+                val (x2, y2) = pt(d.toDouble(), pr - len)
+                append("""<line class="axis" x1="${fx(x1)}" y1="${fx(y1)}" x2="${fx(x2)}" y2="${fx(y2)}" stroke-width="1"/>""")
+                if (d % 10 == 0 && d in 10..80) {
+                    val (lx, ly) = pt(d.toDouble(), pr - 22)
+                    append("""<text class="t2" x="${fx(lx)}" y="${fx(ly + 4)}" font-size="10" text-anchor="middle">$d°</text>""")
+                }
+            }
+            for ((deg, cls) in listOf(zoneA to "ha", zoneB to "hc")) {
+                val (x1, y1) = pt(deg, pr - 9)
+                val (x2, y2) = pt(deg, pr + 9)
+                append("""<line class="${if (cls == "ha") "va" else "vc"}" x1="${fx(x1)}" y1="${fx(y1)}" x2="${fx(x2)}" y2="${fx(y2)}" stroke-width="2.5"/>""")
+            }
             // θ for the closest one, as an arc near the origin.
             val (k0, c0) = sorted.first()
             val d0 = Math.toDegrees(Math.acos(c0))
