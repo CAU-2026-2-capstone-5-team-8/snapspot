@@ -23,6 +23,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.capstone.snapspot.geofence.RegistrationPhase
+import com.capstone.snapspot.geofence.RequestOutcome
+import com.capstone.snapspot.geofence.registrationErrorLabel
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.MAX_REGIONS
 import com.capstone.snapspot.core.PLACE_GROUP
@@ -59,7 +62,9 @@ private fun ago(at: Long): String {
 fun StatusScreen(vm: HomeViewModel, onBack: () -> Unit, onAskPermissions: () -> Unit, onLocationSettings: () -> Unit) {
     val perms by vm.perms.collectAsState()
     val win by vm.window.collectAsState()
-    val sync by vm.sync.collectAsState()
+    val registration by vm.registration.collectAsState()
+    val attempt = registration.latest
+    val confirmed = attempt?.confirmed == true && perms.fg && perms.bg && perms.net
     val watching by vm.watching.collectAsState()
     val places by vm.places.collectAsState()
     val coupons by vm.coupons.collectAsState()
@@ -87,19 +92,27 @@ fun StatusScreen(vm: HomeViewModel, onBack: () -> Unit, onAskPermissions: () -> 
             verticalArrangement = Arrangement.spacedBy(SnapSpace.gap),
         ) {
             BigTitle(
-                if (perms.alertsOn) null else "지금은",
-                if (perms.alertsOn) "알림 장소 ${watching}곳" else "앱을 열어 둔 동안만 알려 드려요",
+                if (perms.alertsOn && confirmed) null else "지금은",
+                if (perms.alertsOn && confirmed) "등록 요청을 마친 장소 ${watching}곳" else "감시 등록 상태를 확인해 주세요",
                 Modifier.padding(start = 4.dp, top = 4.dp, bottom = 8.dp),
             )
 
             if (!(perms.notif && perms.fg && perms.bg)) Notice("앱을 닫아도 알림을 받으려면 알림 권한과 위치 \"항상 허용\"이 필요해요.", "권한 설정하기" to onAskPermissions)
             if (perms.bg && !perms.net) Notice("휴대폰의 \"Google 위치 정확도\"가 꺼져 있어서 앱을 닫으면 알림이 오지 않아요.", "위치 정확도 켜기" to onLocationSettings)
-            sync?.error?.takeIf { perms.bg }?.let { Notice("알림 장소를 등록하지 못했어요: $it") }
+            if (!confirmed) Notice(when (attempt?.phase) {
+                RegistrationPhase.FAILED -> if (attempt.removal == RequestOutcome.SUCCEEDED && attempt.addition == RequestOutcome.FAILED)
+                    "기존 목록은 제거했지만 새 목록을 등록하지 못했어요. " + registrationErrorLabel(attempt.error)
+                    else "현재 감시 여부를 확인할 수 없어요. " + registrationErrorLabel(attempt.error)
+                RegistrationPhase.REGISTERED -> "등록 완료 기록은 있지만 현재 권한과 위치 설정을 확인해야 해요."
+                RegistrationPhase.CANCELLED, RegistrationPhase.INVALIDATED -> registrationErrorLabel(attempt.error)
+                RegistrationPhase.REMOVING, RegistrationPhase.REMOVED, RegistrationPhase.ADDING -> "목록 교체의 완료를 아직 확인하지 못했어요. 작업이 중단됐다면 앱을 다시 열어 주세요."
+                else -> "계획과 OS 등록은 달라요. 아직 현재 목록의 등록 완료를 확인하지 못했어요."
+            })
 
             Card {
                 Column(Modifier.padding(SnapSpace.card), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("${MAX_REGIONS}칸 중 ${used}칸 사용", style = SnapType.title.copy(fontSize = 15.sp), modifier = Modifier.weight(1f))
+                        Text("계획: ${MAX_REGIONS}칸 중 ${used}칸", style = SnapType.title.copy(fontSize = 15.sp), modifier = Modifier.weight(1f))
                         Text("${maxOf(MAX_REGIONS - used, 0)}칸 남음", style = SnapType.meta)
                     }
                     SlotMeter(MAX_REGIONS, parts)
@@ -126,12 +139,15 @@ fun StatusScreen(vm: HomeViewModel, onBack: () -> Unit, onAskPermissions: () -> 
 
             Card {
                 Column(Modifier.padding(SnapSpace.card), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("마지막으로 다시 고른 때", style = SnapType.label)
+                    Text("계획과 등록 결과", style = SnapType.label)
                     val w = win
                     if (w == null) {
                         Text("아직 고른 적이 없어요. 위치 권한을 허용하면 바로 시작해요.", style = SnapType.meta)
                     } else {
-                        FactRow("시각", ago(w.at))
+                        FactRow("계획 생성", ago(attempt?.plannedAt ?: w.at))
+                        FactRow("마지막 등록 시도", attempt?.let { registrationPhaseLabel(it.phase) } ?: "아직 확인하지 못했어요")
+                        FactRow("등록 완료", attempt?.addCompletedAt?.let(::ago) ?: "완료 기록이 없어요")
+                        Text("등록 완료는 OS가 감시 요청을 받아들였다는 뜻이에요. 현재 감시나 알림 표시를 보장하지는 않아요.", style = SnapType.meta)
                         FactRow("카카오 검색", kakaoSearchLabel(w.requests))
                         FactRow("기준 위치", if (w.here != null) "확인됨" else "아직 모름")
                     }
@@ -151,3 +167,14 @@ private fun FactRow(label: String, value: String) {
 
 /** Card 3 says whether Kakao was searched, not how many requests it took. */
 internal fun kakaoSearchLabel(requests: Int) = if (requests == 0) "저장해 둔 결과 사용" else "새로 검색했어요"
+
+internal fun registrationPhaseLabel(phase: RegistrationPhase): String = when (phase) {
+    RegistrationPhase.PLANNED -> "계획을 만들었어요"
+    RegistrationPhase.REMOVING -> "기존 목록을 제거하고 있어요"
+    RegistrationPhase.REMOVED -> "기존 목록을 제거했어요"
+    RegistrationPhase.ADDING -> "새 목록을 등록하고 있어요"
+    RegistrationPhase.REGISTERED -> "등록 요청을 마쳤어요"
+    RegistrationPhase.FAILED -> "등록에 실패했어요"
+    RegistrationPhase.CANCELLED -> "등록이 중단됐어요"
+    RegistrationPhase.INVALIDATED -> "다시 등록해야 해요"
+}

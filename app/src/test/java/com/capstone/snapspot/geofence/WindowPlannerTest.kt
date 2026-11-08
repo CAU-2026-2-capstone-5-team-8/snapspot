@@ -57,7 +57,26 @@ class WindowPlannerTest {
                 throw com.capstone.snapspot.core.KakaoException("카카오 검색 실패 (500): x")
             override suspend fun address(query: String) = emptyList<com.capstone.snapspot.core.AddressDoc>()
         }
-        val r = buildWindow(here, listOf(place(id = "p")), listOf(coupon()), failing, MemoryBranchCache(), NOW)
+        val recorded = mutableListOf<com.capstone.snapspot.diagnostics.HistoryEvent>()
+        val history = com.capstone.snapspot.diagnostics.EventHistory(com.capstone.snapspot.diagnostics.EventSink { recorded += it })
+        val r = buildWindow(here, listOf(place(id = "p")), listOf(coupon()), failing, MemoryBranchCache(), NOW,
+            history, com.capstone.snapspot.diagnostics.Trace(attemptId = "attempt"))
+        assertEquals("branch_search_failed", recorded.single().type)
+        assertEquals("스타벅스", recorded.single().brand)
+        assertEquals("attempt", recorded.single().trace.attemptId)
+        assertTrue(recorded.single().outcome?.contains("500") != true)
         assertEquals(listOf(REFRESH_ID, "p"), r.plan.regions.map { it.identifier })
     }
+    @Test
+    fun `branch lookup cancellation is not converted into a partial successful plan`() = runTest {
+        val cancelled = object : com.capstone.snapspot.core.KakaoApi {
+            override suspend fun keyword(params: Map<String, String>): List<KakaoDoc> = throw kotlinx.coroutines.CancellationException("stop")
+            override suspend fun address(query: String) = emptyList<com.capstone.snapspot.core.AddressDoc>()
+        }
+        try {
+            buildWindow(here, emptyList(), listOf(coupon()), cancelled, MemoryBranchCache(), NOW)
+            org.junit.jupiter.api.Assertions.fail<Unit>("expected cancellation")
+        } catch (_: kotlinx.coroutines.CancellationException) { }
+    }
+
 }

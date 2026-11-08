@@ -3,10 +3,13 @@ package com.capstone.snapspot.location
 import android.annotation.SuppressLint
 import android.content.Context
 import android.location.Geocoder
+import android.location.Location
 import android.os.Looper
 import android.os.SystemClock
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.Fix
+import com.capstone.snapspot.diagnostics.LocationEvidence
+import kotlinx.coroutines.CancellationException
 import com.capstone.snapspot.geofence.hasFineLocation
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
@@ -60,7 +63,7 @@ class LocationTracker(private val ctx: Context) {
 
     @SuppressLint("MissingPermission")
     private suspend fun currentAt(priority: Int) =
-        runCatching { fused.getCurrentLocation(priority, null).await() }.getOrNull()
+        locationOrNull { fused.getCurrentLocation(priority, null).await() }
 }
 
 /**
@@ -72,13 +75,14 @@ class LocationTracker(private val ctx: Context) {
 suspend fun currentFix(ctx: Context, needSpeed: Boolean = false): Fix? {
     if (!hasFineLocation(ctx)) return null
     val fused = LocationServices.getFusedLocationProviderClient(ctx)
-    suspend fun at(priority: Int) = runCatching { fused.getCurrentLocation(priority, null).await() }.getOrNull()
-    val last = runCatching { fused.lastLocation.await() }.getOrNull()
+    suspend fun at(priority: Int) = locationOrNull { fused.getCurrentLocation(priority, null).await() }
+    val last = locationOrNull { fused.lastLocation.await() }
         ?.takeIf { SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos < 60_000_000_000L }
     val loc = (if (needSpeed) at(Priority.PRIORITY_HIGH_ACCURACY) ?: last ?: at(Priority.PRIORITY_BALANCED_POWER_ACCURACY)
     else last ?: at(Priority.PRIORITY_BALANCED_POWER_ACCURACY) ?: at(Priority.PRIORITY_HIGH_ACCURACY))
         ?: return null
-    return Fix(Coords(loc.latitude, loc.longitude), loc.takeIf { it.hasSpeed() }?.speed)
+    return Fix(Coords(loc.latitude, loc.longitude), loc.takeIf { it.hasSpeed() }?.speed,
+        loc.time, loc.elapsedRealtimeNanos / 1_000_000, loc.takeIf { it.hasAccuracy() }?.accuracy)
 }
 
 /**
@@ -96,3 +100,12 @@ suspend fun geocodePlace(ctx: Context, name: String, address: String): Coords? =
     }
     null
 }
+
+/** Location failure is optional; cancellation still belongs to the caller/WorkManager. */
+private suspend fun <T> locationOrNull(block: suspend () -> T): T? = try { block() }
+catch (e: CancellationException) { throw e }
+catch (_: Exception) { null }
+
+fun Location.evidence() = LocationEvidence(latitude, longitude, time, elapsedRealtimeNanos / 1_000_000,
+    takeIf { hasAccuracy() }?.accuracy, takeIf { hasSpeed() }?.speed)
+fun Fix.evidence() = LocationEvidence(at.latitude, at.longitude, timeMs, elapsedMs, accuracyM, speed)

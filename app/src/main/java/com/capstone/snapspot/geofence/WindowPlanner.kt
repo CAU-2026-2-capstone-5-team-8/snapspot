@@ -17,6 +17,8 @@ import com.capstone.snapspot.core.placeSpots
 import com.capstone.snapspot.core.planRegions
 import com.capstone.snapspot.data.WindowBranch
 import com.capstone.snapspot.data.WindowState
+import com.capstone.snapspot.diagnostics.EventHistory
+import com.capstone.snapspot.diagnostics.Trace
 import kotlin.coroutines.cancellation.CancellationException
 
 data class WindowResult(val plan: Plan, val state: WindowState)
@@ -32,6 +34,8 @@ suspend fun buildWindow(
     api: KakaoApi,
     cache: BranchCache,
     now: Long,
+    history: EventHistory = EventHistory(),
+    trace: Trace = Trace(),
 ): WindowResult {
     val spots = placeSpots(places, now).toMutableList<Spot>()
     val branchInfo = HashMap<String, WindowBranch>()
@@ -49,7 +53,8 @@ suspend fun buildWindow(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // One brand failing (network, quota) must not drop the places and other brands.
+                // No exception message: it may contain a raw network response.
+                history.record("branch_search_failed", trace, "search_failed", brand = g.brand)
             }
         }
     }

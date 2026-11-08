@@ -53,6 +53,7 @@ import com.capstone.snapspot.core.walkKey
 import com.capstone.snapspot.core.walkMinutes
 import com.capstone.snapspot.core.walkingRouteStart
 import com.capstone.snapspot.core.walkPath
+import com.capstone.snapspot.geofence.RegistrationPhase
 import com.capstone.snapspot.geofence.RecheckWorker
 import com.capstone.snapspot.geofence.SyncResult
 import com.capstone.snapspot.geofence.hasBackgroundLocation
@@ -131,6 +132,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private val c = (app as SnapSpotApp).container
     val here: StateFlow<Coords?> = c.location.here
     val window = c.repo.window
+    val registration = c.registration.state
 
     private val _perms = MutableStateFlow(Perms())
     val perms: StateFlow<Perms> = _perms.asStateFlow()
@@ -245,9 +247,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     val hereName: StateFlow<String?> = combine(here, c.regionNames.names) { at, _ -> at?.let { c.regionNames.cached(it) } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    /** Regions registered right now, refresh region excluded. */
-    val watching: StateFlow<Int> = combine(window, perms) { w, p ->
-        if (!p.net || w == null) 0 else w.byGroup.values.sum()
+    /** Latest confirmed registration request count, refresh excluded; never a claim of OS liveness. */
+    val watching: StateFlow<Int> = combine(registration, perms) { r, p ->
+        if (!p.net || !p.fg || !p.bg || r.latest?.confirmed != true) 0 else r.latest.window.byGroup.values.sum()
     }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     /** Nearby places like the saved ones, for the places tab (empty until there are enough saves). */
@@ -271,8 +273,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
         // Saved data or the first position changes what the window registers.
         viewModelScope.launch {
-            combine(c.repo.places, c.repo.coupons, here.map { it != null }, perms.map { it.fg }) { pl, cp, known, fg ->
-                listOf(pl.map { it.id to it.radius }, cp.filter { it.usedAt == null }.map { it.id }, known, fg)
+            combine(c.repo.places, c.repo.coupons, here.map { it != null }, perms.map { Triple(it.fg, it.bg, it.net) }) { pl, cp, known, access ->
+                listOf(pl.map { it.id to it.radius }, cp.filter { it.usedAt == null }.map { it.id }, known, access)
             }.distinctUntilChanged().collect { if (_perms.value.fg) resync() }
         }
         // Suggestions: asked again when the user enters another ~1km cell or the saved names change.
@@ -507,6 +509,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         refreshPerms()
         viewModelScope.launch {
             c.repo.reload()
+            // A background failure can occur without a permission change while the app is away.
+            if (_perms.value.fg && c.registration.state.value.latest?.phase in setOf(
+                    RegistrationPhase.FAILED, RegistrationPhase.CANCELLED, RegistrationPhase.INVALIDATED)) resync()
             // Held alerts whose recheck chain broke (failure, process death) get picked up again.
             if (c.pending.all().isNotEmpty()) RecheckWorker.schedule(getApplication(), ExistingWorkPolicy.KEEP)
         }

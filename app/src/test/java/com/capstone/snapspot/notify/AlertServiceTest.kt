@@ -8,6 +8,7 @@ import com.capstone.snapspot.data.Repository
 import com.capstone.snapspot.data.WindowBranch
 import com.capstone.snapspot.data.WindowState
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -23,8 +24,9 @@ class AlertServiceTest {
 
     class FakeNotifier : Notifier {
         val shown = mutableListOf<Triple<String, String, String>>()
-        override fun show(id: Int, title: String, body: String, deepLink: String) {
+        override fun show(id: Int, title: String, body: String, deepLink: String): PostResult {
             shown += Triple(title, body, deepLink)
+            return PostResult.REQUEST_ACCEPTED
         }
     }
 
@@ -158,4 +160,87 @@ class AlertServiceTest {
         assertTrue(svc.onPlaceEnter("a", force = true))
         assertEquals("📍 성수동에 가 볼 곳 3곳이 있어요", notifier.shown.single().first)
     }
+    @Test
+    fun `blocked and failed posts never consume place bundle or brand cooldown`() = runTest {
+        for (outcome in listOf(PostResult.PERMISSION_BLOCKED, PostResult.CHANNEL_BLOCKED, PostResult.FAILED)) {
+            val repo = Repository(File(dir, outcome.name))
+            var result = outcome
+            val notifier = object : Notifier {
+                override fun show(id: Int, title: String, body: String, deepLink: String) = result
+            }
+            val svc = AlertService(repo, notifier) { NOW }
+            seongsuBundle(repo)
+            repo.upsertCoupon(coupon(id = "coupon", expiresAt = "2026-12-31"))
+            assertFalse(svc.onPlaceEnter("a"))
+            assertFalse(svc.onPlaceEnter("z"))
+            assertFalse(svc.onBranchEnter("b|${brandKey("스타벅스")}|42"))
+            assertTrue(repo.places.value.all { it.lastNotifiedAt == null })
+            assertEquals(null, repo.coupons.value.single().lastNotifiedAt)
+            result = PostResult.REQUEST_ACCEPTED
+            assertTrue(svc.onPlaceEnter("a"))
+            assertTrue(svc.onPlaceEnter("z"))
+            assertTrue(svc.onBranchEnter("b|${brandKey("스타벅스")}|42"))
+        }
+    }
+
+    @Test
+    fun `notifier exception and broken diagnostics do not create cooldown or block a later post`() = runTest {
+        val repo = Repository(dir)
+        repo.upsertCoupon(coupon(id = "c", expiresAt = "2026-12-31"))
+        var throwing = true
+        val notifier = object : Notifier {
+            override fun show(id: Int, title: String, body: String, deepLink: String): PostResult {
+                if (throwing) throw IllegalStateException("failed")
+                return PostResult.REQUEST_ACCEPTED
+            }
+        }
+        val history = com.capstone.snapspot.diagnostics.EventHistory(com.capstone.snapspot.diagnostics.EventSink { throw java.io.IOException("full") })
+        val svc = AlertService(repo, notifier, history = history) { NOW }
+        val id = "b|${brandKey("스타벅스")}|42"
+        assertFalse(svc.onBranchEnter(id))
+        assertEquals(null, repo.coupons.value.single().lastNotifiedAt)
+        throwing = false
+        assertTrue(svc.onBranchEnter(id))
+        assertEquals(NOW, repo.coupons.value.single().lastNotifiedAt)
+    }
+
+    @Test
+    fun `previews do not consume real place or brand cooldown`() = runTest {
+        val repo = Repository(dir)
+        repo.upsertPlace(place(id = "p"))
+        repo.upsertCoupon(coupon(id = "c", expiresAt = "2026-12-31"))
+        val svc = AlertService(repo, FakeNotifier()) { NOW }
+        assertTrue(svc.onPlaceEnter("p", force = true))
+        assertTrue(svc.onBranchEnter("b|${brandKey("스타벅스")}|42", force = true))
+        assertEquals(null, repo.places.value.single().lastNotifiedAt)
+        assertEquals(null, repo.coupons.value.single().lastNotifiedAt)
+        assertTrue(svc.onPlaceEnter("p"))
+        assertTrue(svc.onBranchEnter("b|${brandKey("스타벅스")}|42"))
+    }
+
+    @Test
+    fun `cancelling immediately after post acceptance still persists brand cooldown`() = runTest {
+        val repo = Repository(dir)
+        repo.upsertCoupon(coupon(id = "c", expiresAt = "2026-12-31"))
+        lateinit var worker: kotlinx.coroutines.Job
+        var posts = 0
+        val notifier = object : Notifier {
+            override fun show(id: Int, title: String, body: String, deepLink: String): PostResult {
+                posts++
+                worker.cancel()
+                return PostResult.REQUEST_ACCEPTED
+            }
+        }
+        val svc = AlertService(repo, notifier) { NOW }
+        worker = kotlinx.coroutines.CoroutineScope(coroutineContext).launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            svc.onBranchEnter("b|${brandKey("스타벅스")}|42")
+        }
+        worker.start()
+        worker.join()
+        assertTrue(worker.isCancelled)
+        assertEquals(NOW, Repository(dir).coupons.value.single().lastNotifiedAt)
+        assertFalse(svc.onBranchEnter("b|${brandKey("스타벅스")}|43"))
+        assertEquals(1, posts)
+    }
+
 }
