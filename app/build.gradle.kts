@@ -82,6 +82,15 @@ android {
                 it.testLogging.showStandardStreams = true
                 it.outputs.upToDateWhen { false }
             }
+            // ./gradlew :app:testDebugUnitTest -PtasteFigures: README figures for taste suggestions (SVG files in docs/taste).
+            if (project.hasProperty("tasteFigures")) {
+                it.filter.includeTestsMatching("*TasteFigures*")
+                it.systemProperty("taste.figures.run", "true")
+                it.systemProperty("taste.figures.out", rootProject.file("docs/taste").absolutePath)
+                it.systemProperty("taste.kinds.table", project.file("src/main/resources/taste-kinds.tsv").absolutePath)
+                it.testLogging.showStandardStreams = true
+                it.outputs.upToDateWhen { false }
+            }
             // ./gradlew :app:testDebugUnitTest -PtasteKinds [-PtasteKindsWrite]: kind similarity table for taste (app/src/main/resources/taste-kinds.tsv).
             if (project.hasProperty("tasteKinds")) {
                 it.filter.includeTestsMatching("*TasteKinds*")
