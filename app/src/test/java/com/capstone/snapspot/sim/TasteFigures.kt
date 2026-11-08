@@ -97,58 +97,6 @@ private fun beforeAfter(title: String, subtitle: String, rows: List<Triple<Strin
     }
 }
 
-/**
- * Kinds on a cosine line, for one saved kind: where each sibling sits, with the credit zones
- * (no credit under 0.65, "same menu" from credit 0.5 = cosine 0.80, full at 0.95).
- */
-private fun kindStrips(title: String, subtitle: String, strips: List<Pair<String, List<Pair<String, Double>>>>, note: String): String {
-    val left = 40.0
-    val right = 40.0
-    val lo = 0.55
-    val hi = 0.96
-    val top = 72.0
-    val stripH = 150.0
-    val h = (top + strips.size * stripH + 40).toInt()
-    val plotW = FW - left - right
-    fun px(c: Double) = left + plotW * (c - lo) / (hi - lo)
-    return buildString {
-        append(svgOpen(h, title))
-        append("""<text class="t1" x="24" y="28" font-size="15" font-weight="600">${xesc(title)}</text>""")
-        append("""<text class="t2" x="24" y="48" font-size="12">${xesc(subtitle)}</text>""")
-        strips.forEachIndexed { si, (saved, kinds) ->
-            val base = top + si * stripH
-            val axisY = base + 108
-            append("""<text class="t1" x="24" y="${fx(base + 4)}" font-size="13" font-weight="600">저장한 곳: ${xesc(saved)}</text>""")
-            // Zones: no credit / part credit / counted as the same menu.
-            append("""<rect class="zone" x="${fx(px(0.80))}" y="${fx(base + 14)}" width="${fx(px(0.95) - px(0.80))}" height="${fx(axisY - base - 14)}"/>""")
-            append("""<text class="t2" x="${fx((px(0.80) + px(0.95)) / 2)}" y="${fx(base + 30)}" font-size="11" text-anchor="middle">같은 메뉴로 봄</text>""")
-            append("""<text class="t2" x="${fx((px(0.65) + px(0.80)) / 2)}" y="${fx(base + 30)}" font-size="11" text-anchor="middle">부분 점수</text>""")
-            append("""<text class="t2" x="${fx((px(lo) + px(0.65)) / 2)}" y="${fx(base + 30)}" font-size="11" text-anchor="middle">점수 없음</text>""")
-            for (c in listOf(0.65, 0.80, 0.95)) {
-                append("""<line class="axis" x1="${fx(px(c))}" x2="${fx(px(c))}" y1="${fx(base + 14)}" y2="${fx(axisY)}" stroke-width="1" stroke-dasharray="3 3"/>""")
-            }
-            append("""<line class="axis" x1="${fx(left)}" x2="${fx(FW - right)}" y1="${fx(axisY)}" y2="${fx(axisY)}" stroke-width="1"/>""")
-            for (t in listOf(0.6, 0.7, 0.8, 0.9)) {
-                append("""<text class="t2" x="${fx(px(t))}" y="${fx(axisY + 16)}" font-size="10" text-anchor="middle">${String.format(Locale.US, "%.1f", t)}</text>""")
-            }
-            // Dots with labels, alternating above/below the dot row to avoid overlap.
-            kinds.sortedBy { it.second }.forEachIndexed { i, (kind, cos) ->
-                val x = px(cos)
-                val credit = ((cos - 0.65) / (0.95 - 0.65)).coerceIn(0.0, 1.0)
-                val cls = if (credit >= 0.5) "a" else if (credit > 0) "b" else "c"
-                val dotY = axisY - 12
-                append("""<circle class="$cls ring" cx="${fx(x)}" cy="${fx(dotY)}" r="5" stroke-width="1.5"><title>${xesc(kind)}: 코사인 ${String.format(Locale.US, "%.3f", cos)}</title></circle>""")
-                val ly = dotY - 12 - 14 * (i % 3)
-                append("""<text class="t1" x="${fx(x)}" y="${fx(ly)}" font-size="11" text-anchor="middle">${xesc(kind.replace(",", "·"))}</text>""")
-            }
-        }
-        note.split("\n").forEachIndexed { i, line ->
-            append("""<text class="t2" x="24" y="${h - 26 + 15 * i}" font-size="11">${xesc(line)}</text>""")
-        }
-        append("</svg>")
-    }
-}
-
 /** A step box in the flow figure. `kind`: "step", "store" (data the phone reads or keeps), "out", "stop". */
 private class Box(val x: Double, val y: Double, val w: Double, val label: String, val kind: String = "step", val sub: String? = null)
 
@@ -252,6 +200,112 @@ text{font-family:Pretendard,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR'
     }
 }
 
+/**
+ * Word vectors as arrows: for one saved kind (곰탕, 미술관) drawn along the x axis, every sibling
+ * kind at its real angle θ = arccos(cosine). Only the angle to the saved kind is true; the real
+ * vectors have 3072 numbers, so angles between two other kinds are not. Below: the formula, the
+ * credit scale and one worked example.
+ */
+private fun vectorFigure(panels: List<Pair<String, List<Pair<String, Double>>>>): String {
+    val w = 860
+    val h = 700
+    val r = 250.0
+    val panelW = 400.0
+    return buildString {
+        append("""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 $w $h" width="$w" height="$h" role="img" aria-label="단어 벡터와 코사인 유사도">""")
+        append(
+            """<style>
+.bg{fill:#fcfcfb}.t1{fill:#0b0b0b}.t2{fill:#52514e}.axis{stroke:#9b9a95}.grid{stroke:#e4e3df}
+.va{stroke:#2a78d6}.vb{stroke:#eb6834}.vc{stroke:#a3a29c}.vs{stroke:#0b0b0b}
+.ha{fill:#2a78d6}.hb{fill:#eb6834}.hc{fill:#a3a29c}.hs{fill:#0b0b0b}
+.za{fill:#2a78d6;fill-opacity:.10}.zb{fill:#eb6834;fill-opacity:.08}.box{fill:#f3f2ef;stroke:#e4e3df}
+@media (prefers-color-scheme: dark){.bg{fill:#1a1a19}.t1{fill:#f0efec}.t2{fill:#c3c2b7}.axis{stroke:#6f6e69}.grid{stroke:#383835}
+.va{stroke:#3987e5}.vb{stroke:#d95926}.vc{stroke:#6f6e69}.vs{stroke:#f0efec}
+.ha{fill:#3987e5}.hb{fill:#d95926}.hc{fill:#6f6e69}.hs{fill:#f0efec}
+.za{fill:#3987e5;fill-opacity:.16}.zb{fill:#d95926;fill-opacity:.14}.box{fill:#242422;stroke:#383835}}
+text{font-family:Pretendard,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif}
+.m{font-family:'Cambria Math','Times New Roman',serif;font-style:italic}
+</style>""",
+        )
+        append("""<rect class="bg" width="$w" height="$h" rx="8"/>""")
+        append("""<text class="t1" x="30" y="30" font-size="15" font-weight="600">단어 벡터: 분류 이름의 방향이 비슷할수록 가까운 메뉴</text>""")
+        append("""<text class="t2" x="30" y="49" font-size="12">분류 이름을 Gemini 임베딩(숫자 3072개짜리 벡터)으로 바꾸고, 저장한 곳의 분류와 이루는 각도 θ를 봐요</text>""")
+        var lgx = 30.0
+        for ((cls, name) in listOf("ha" to "같은 메뉴로 봄 (cos ≥ 0.8, θ ≤ 37°)", "hb" to "부분 점수", "hc" to "점수 없음 (cos ≤ 0.65, θ ≥ 49°)")) {
+            append("""<rect class="$cls" x="${fx(lgx)}" y="66" width="12" height="12" rx="2"/>""")
+            append("""<text class="t2" x="${fx(lgx + 18)}" y="76" font-size="12">${xesc(name)}</text>""")
+            lgx += 34 + name.sumOf { if (it.code < 128) 6.6 else 12.0 }
+        }
+        val zoneA = Math.toDegrees(Math.acos(0.80))
+        val zoneB = Math.toDegrees(Math.acos(0.65))
+        panels.forEachIndexed { pi, (saved, kinds) ->
+            val ox = 40.0 + pi * (panelW + 20)
+            val oy = 420.0
+            fun pt(deg: Double, rad: Double) = Pair(ox + rad * Math.cos(Math.toRadians(deg)), oy - rad * Math.sin(Math.toRadians(deg)))
+            fun wedge(a0: Double, a1: Double, cls: String) {
+                val (x0, y0) = pt(a0, r)
+                val (x1, y1) = pt(a1, r)
+                append("""<path class="$cls" d="M${fx(ox)},${fx(oy)} L${fx(x0)},${fx(y0)} A${fx(r)},${fx(r)} 0 0 0 ${fx(x1)},${fx(y1)} Z"/>""")
+            }
+            wedge(0.0, zoneA, "za")
+            wedge(zoneA, zoneB, "zb")
+            append("""<line class="axis" x1="${fx(ox)}" y1="${fx(oy)}" x2="${fx(ox + r + 20)}" y2="${fx(oy)}" stroke-width="1"/>""")
+            append("""<line class="axis" x1="${fx(ox)}" y1="${fx(oy)}" x2="${fx(ox)}" y2="${fx(oy - r - 20)}" stroke-width="1"/>""")
+            fun arrow(deg: Double, cls: String, head: String, width: Double) {
+                val (x, y) = pt(deg, r)
+                val (bx, by) = pt(deg, r - 12)
+                val nx = Math.sin(Math.toRadians(deg)) * 4.5
+                val ny = Math.cos(Math.toRadians(deg)) * 4.5
+                append("""<line class="$cls" x1="${fx(ox)}" y1="${fx(oy)}" x2="${fx(bx)}" y2="${fx(by)}" stroke-width="$width" stroke-linecap="round"/>""")
+                append("""<path class="$head" d="M${fx(x)},${fx(y)} L${fx(bx + nx)},${fx(by + ny)} L${fx(bx - nx)},${fx(by - ny)} Z"/>""")
+            }
+            // The saved kind along the x axis.
+            arrow(0.0, "vs", "hs", 2.6)
+            append("""<text class="t1" x="${fx(ox + r)}" y="${fx(oy + 22)}" font-size="13" font-weight="700" text-anchor="end">${xesc(saved)} (저장한 곳)</text>""")
+            val sorted = kinds.sortedByDescending { it.second }
+            sorted.forEachIndexed { i, (kind, cos) ->
+                val deg = Math.toDegrees(Math.acos(cos))
+                val credit = ((cos - 0.65) / (0.95 - 0.65)).coerceIn(0.0, 1.0)
+                val (cls, head) = when {
+                    credit >= 0.5 -> "va" to "ha"
+                    credit > 0 -> "vb" to "hb"
+                    else -> "vc" to "hc"
+                }
+                arrow(deg, cls, head, 1.8)
+                // Labels in a column right of the fan, widest angle on top, each tied to its tip by a thin line.
+                val lx = ox + r + 22
+                val ly = oy - r - 10 + (sorted.size - 1 - i) * 40.0
+                val (tx, ty) = pt(deg, r + 3)
+                append("""<path class="grid" d="M${fx(tx)},${fx(ty)} L${fx(lx - 6)},${fx(ly - 4)}" fill="none" stroke-width="1"/>""")
+                append("""<text class="t1" x="${fx(lx)}" y="${fx(ly)}" font-size="12" font-weight="600">${xesc(kind.replace(",", "·"))}</text>""")
+                append("""<text class="t2" x="${fx(lx)}" y="${fx(ly + 14)}" font-size="11">cos ${String.format(Locale.US, "%.2f", cos)} · θ ${String.format(Locale.US, "%.0f", deg)}°</text>""")
+            }
+            // θ for the closest one, as an arc near the origin.
+            val (k0, c0) = sorted.first()
+            val d0 = Math.toDegrees(Math.acos(c0))
+            val (ax, ay) = pt(d0, 60.0)
+            append("""<path class="axis" d="M${fx(ox + 60)},${fx(oy)} A60,60 0 0 0 ${fx(ax)},${fx(ay)}" fill="none" stroke-width="1.2"/>""")
+            val (tx, ty) = pt(d0 / 2, 72.0)
+            append("""<text class="t1 m" x="${fx(tx)}" y="${fx(ty + 4)}" font-size="14">θ</text>""")
+        }
+        // Formula box.
+        val by = 470.0
+        append("""<rect class="box" x="30" y="${fx(by)}" width="${w - 60}" height="170" rx="8"/>""")
+        append("""<text class="t1 m" x="54" y="${fx(by + 40)}" font-size="22">cos θ = </text>""")
+        append("""<text class="t1 m" x="160" y="${fx(by + 28)}" font-size="18">A · B</text>""")
+        append("""<line class="vs" x1="146" x2="236" y1="${fx(by + 35)}" y2="${fx(by + 35)}" stroke-width="1.2"/>""")
+        append("""<text class="t1 m" x="148" y="${fx(by + 55)}" font-size="18">‖A‖ ‖B‖</text>""")
+        append("""<text class="t2" x="260" y="${fx(by + 30)}" font-size="12">A, B: 두 분류 이름의 벡터. 같은 방향이면 1, 직각이면 0.</text>""")
+        append("""<text class="t2" x="260" y="${fx(by + 48)}" font-size="12">코사인은 PC에서 한 번 계산해 표(47KB)로 넣고, 폰은 표만 읽어요.</text>""")
+        append("""<text class="t1" x="54" y="${fx(by + 92)}" font-size="13" font-weight="600">부분 점수 = (cos θ − 0.65) ÷ (0.95 − 0.65), 0~1로 자름</text>""")
+        append("""<text class="t2" x="54" y="${fx(by + 112)}" font-size="12">분류 점수 = (같은 단계 수 + 부분 점수) ÷ 전체 단계 수. 0.8 이상(파랑)은 메뉴가 달라도 같은 메뉴로 봐요.</text>""")
+        append("""<text class="t1" x="54" y="${fx(by + 140)}" font-size="12">예) 곰탕 → 국밥: (0.83 − 0.65) ÷ 0.30 = 0.60 → (2 + 0.60) ÷ 3 = 0.87</text>""")
+        append("""<text class="t1" x="74" y="${fx(by + 158)}" font-size="12">곰탕 → 고깃집: (0.65 − 0.65) ÷ 0.30 = 0 → (2 + 0) ÷ 3 = 0.67      (단계만 세면 둘 다 0.67)</text>""")
+        append("""<text class="t2" x="30" y="${h - 16}" font-size="11">저장한 분류(검은 화살표)와의 각도는 실제 코사인 그대로예요. 실제 벡터는 3072차원이라, 다른 분류끼리의 각도는 이 평면 그림과 달라요.</text>""")
+        append("</svg>")
+    }
+}
+
 class TasteFigures {
     @Test
     fun draw() {
@@ -264,12 +318,12 @@ class TasteFigures {
                 "같은 후보에서 3곳을 고르면, 취향에 맞는 비율",
                 "13개 동네 × 가상 사용자 11명 = 143번 추천, 카카오 실제 데이터 (분류 규칙 판정)",
                 listOf(
-                    Triple("앱 (카카오 분류 + 단어 벡터)", 96.0, true),
-                    Triple("Gemini 임베딩 (이전 방식)", 91.0, false),
+                    Triple("앱 (분류 + 임베딩 표)", 96.0, true),
+                    Triple("실행 중 임베딩 (이전 방식)", 91.0, false),
                     Triple("무작위 3곳", 30.0, false),
                     Triple("가까운 순 3곳", 14.0, false),
                 ),
-                "앱은 추천 한 번에 AI 호출 0번, 점수 계산 1ms. 임베딩은 1번, 약 2초. 자료: docs/taste-live.md",
+                "앱은 추천 한 번에 AI 호출 0번, 점수 계산 1ms. 실행 중 임베딩은 1번, 약 2초. 자료: docs/taste-live.md",
             ),
         )
 
@@ -293,18 +347,15 @@ class TasteFigures {
         fun around(parent: String, kind: String, others: List<String>) = others.mapNotNull { o ->
             table.firstOrNull { it[0] == parent && ((it[1] == kind && it[2] == o) || (it[2] == kind && it[1] == o)) }?.let { o to it[3].toDouble() }
         }
-        File(out, "kinds.svg").writeText(
-            kindStrips(
-                "단어 벡터: 카카오 분류 이름끼리 얼마나 가까운가",
-                "Gemini 임베딩 코사인 유사도. PC에서 한 번 계산한 표(47KB)를 앱에 넣어, 앱은 AI를 부르지 않아요",
+        File(out, "flow.svg").writeText(flowFigure())
+        File(out, "vectors.svg").writeText(
+            vectorFigure(
                 listOf(
-                    "곰탕 (음식점 > 한식)" to around("음식점 > 한식", "곰탕", listOf("설렁탕", "국밥", "해장국", "감자탕", "냉면", "찌개,전골", "육류,고기")),
-                    "미술관 (문화,예술 > 문화시설)" to around("문화,예술 > 문화시설", "미술관", listOf("박물관", "전시관", "과학관", "문화원", "공연장,연극극장")),
+                    "곰탕" to around("음식점 > 한식", "곰탕", listOf("설렁탕", "국밥", "해장국", "감자탕", "냉면", "육류,고기")),
+                    "미술관" to around("문화,예술 > 문화시설", "미술관", listOf("박물관", "전시관", "과학관", "문화원", "공연장,연극극장")),
                 ),
-                "카카오 분류 단계만 세면 위의 메뉴는 모두 같은 거리예요. 코사인 0.65 → 0점, 0.95 → 1점으로 부분 점수를 줘요.\n0.8 이상(파랑)은 메뉴가 달라도 1곳 제한에 안 걸리고, 주황은 1곳까지만, 회색은 점수 없음이에요.",
             ),
         )
-        File(out, "flow.svg").writeText(flowFigure())
         println("그림 4장: ${out.absolutePath}")
     }
 }
