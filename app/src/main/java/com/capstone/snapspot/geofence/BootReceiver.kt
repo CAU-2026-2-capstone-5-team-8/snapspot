@@ -10,28 +10,44 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import com.capstone.snapspot.SnapSpotApp
+import com.capstone.snapspot.diagnostics.Trace
+import kotlinx.coroutines.CancellationException
 
-/**
- * The OS forgets geofences on reboot and app update. Re-planning needs Kakao, and the network is
- * often not up yet at boot, so the work waits for a connection instead of running in the receiver.
- */
+/** Reboot and app updates invalidate previous OS requests before any new attempt starts. */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        val reason = when (intent.action) {
+            Intent.ACTION_BOOT_COMPLETED -> "boot"
+            Intent.ACTION_MY_PACKAGE_REPLACED -> "app_update"
+            else -> return
+        }
+        val c = (context.applicationContext as SnapSpotApp).container
+        c.registration.invalidate(reason)
+        c.history.record("registration_invalidated", Trace(reason = reason), reason)
         val work = OneTimeWorkRequestBuilder<ResyncWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-            .build()
+            .setInputData(workDataOf("reason" to reason)).build()
         WorkManager.getInstance(context).enqueueUniqueWork("resync", ExistingWorkPolicy.REPLACE, work)
     }
 }
 
-/** Registers the window again around the last planned position. */
 class ResyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
         val c = (applicationContext as SnapSpotApp).container
-        c.repo.reload()
-        c.geofenceSync.sync(null)
-        return Result.success()
+        var trace = Trace(reason = inputData.getString("reason") ?: "resync", retry = runAttemptCount, workerId = id.toString())
+        c.history.record("worker_start", trace, "resync")
+        try {
+            c.repo.reload()
+            val result = c.geofenceSync.sync(null, trace)
+            trace = trace.copy(attemptId = result.attemptId)
+            return workResult(c.history, trace, registrationWorkOutcome(result.registered, result.retryable, runAttemptCount), result.error)
+        } catch (e: CancellationException) {
+            c.history.record("worker_result", trace, "cancelled")
+            throw e
+        } catch (_: Exception) {
+            return workResult(c.history, trace, registrationWorkOutcome(false, true, runAttemptCount), "worker_exception")
+        }
     }
 }

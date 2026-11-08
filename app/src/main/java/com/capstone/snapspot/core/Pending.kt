@@ -5,6 +5,7 @@
 package com.capstone.snapspot.core
 
 import kotlinx.serialization.Serializable
+import com.capstone.snapspot.diagnostics.Trace
 
 /** 15 km/h. Walking is about 1.4 m/s; city buses average 5–8 m/s. */
 const val VEHICLE_SPEED_MPS = 4.2f
@@ -21,7 +22,13 @@ const val PENDING_NEAR_M = 1000.0
 fun isVehicleSpeed(speed: Float?): Boolean = speed != null && speed >= VEHICLE_SPEED_MPS
 
 /** A position with the speed it was moving at, if known (m/s). */
-data class Fix(val at: Coords, val speed: Float?)
+data class Fix(
+    val at: Coords,
+    val speed: Float?,
+    val timeMs: Long? = null,
+    val elapsedMs: Long? = null,
+    val accuracyM: Float? = null,
+)
 
 @Serializable
 data class PendingAlert(
@@ -33,6 +40,8 @@ data class PendingAlert(
     val longitude: Double,
     /** When it was first held; [PENDING_MAX_MS] runs from here. */
     val since: Long,
+    /** Correlation only; old pending.json entries decode without it. */
+    val trace: Trace? = null,
 )
 
 enum class PendingDecision { ALERT, RECHECK, DROP }

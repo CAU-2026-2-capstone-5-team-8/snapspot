@@ -14,13 +14,14 @@ import com.capstone.snapspot.core.KakaoApi
 import com.capstone.snapspot.core.Plan
 import com.capstone.snapspot.data.Repository
 import com.google.android.gms.location.Geofence
+import com.google.android.gms.location.GeofenceStatusCodes
 import com.google.android.gms.location.GeofencingRequest
 import com.google.android.gms.location.LocationServices
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import com.capstone.snapspot.diagnostics.EventHistory
+import com.capstone.snapspot.diagnostics.Trace
+import com.google.android.gms.common.api.ApiException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
-
-data class SyncResult(val plan: Plan, val registered: Boolean, val error: String?)
 
 fun hasFineLocation(ctx: Context) =
     ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -34,9 +35,10 @@ class GeofenceSync(
     private val repo: Repository,
     private val api: KakaoApi,
     private val cache: BranchCache,
+    val registration: RegistrationStore,
+    private val history: EventHistory = EventHistory(),
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    private val lock = Mutex()
     private val client by lazy { LocationServices.getGeofencingClient(ctx) }
 
     private val pendingIntent: PendingIntent by lazy {
@@ -45,40 +47,51 @@ class GeofenceSync(
         PendingIntent.getBroadcast(ctx, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
     }
 
-    /** With no fix yet (cold start, indoors), plans around the last planned position instead of dropping the branches and the refresh region. */
-    @SuppressLint("MissingPermission")
-    suspend fun sync(here: Coords?): SyncResult = lock.withLock {
-        val at = here ?: repo.window.value?.here
-        val r = buildWindow(at, repo.places.value, repo.coupons.value, api, cache, clock())
-        repo.saveWindow(r.state)
-        if (!hasFineLocation(ctx) || !hasBackgroundLocation(ctx)) {
-            return@withLock SyncResult(r.plan, false, "위치 권한이 \"항상 허용\"이 아니에요")
-        }
-        try {
-            client.removeGeofences(pendingIntent).await()
-            if (r.plan.regions.isNotEmpty()) {
-                val fences = r.plan.regions.map {
-                    Geofence.Builder()
-                        .setRequestId(it.identifier)
-                        .setCircularRegion(it.latitude, it.longitude, it.radius.toFloat())
-                        .setExpirationDuration(Geofence.NEVER_EXPIRE)
-                        .setTransitionTypes(
-                            (if (it.notifyOnEnter) Geofence.GEOFENCE_TRANSITION_ENTER else 0) or
-                                (if (it.notifyOnExit) Geofence.GEOFENCE_TRANSITION_EXIT else 0),
-                        )
-                        .build()
-                }
-                // INITIAL_TRIGGER_ENTER: already standing inside a saved place's radius still alerts.
-                val request = GeofencingRequest.Builder()
-                    .setInitialTrigger(GeofencingRequest.INITIAL_TRIGGER_ENTER)
-                    .addGeofences(fences)
-                    .build()
-                client.addGeofences(request, pendingIntent).await()
+    private suspend fun platformCall(block: suspend () -> Unit) {
+        try { block() }
+        catch (e: CancellationException) { throw e }
+        catch (_: SecurityException) { throw RegistrationFailure("location_permission", false) }
+        catch (e: ApiException) {
+            throw when (e.statusCode) {
+                GeofenceStatusCodes.GEOFENCE_NOT_AVAILABLE -> RegistrationFailure("location_unavailable", true, e.statusCode)
+                GeofenceStatusCodes.GEOFENCE_TOO_MANY_GEOFENCES -> RegistrationFailure("too_many_geofences", false, e.statusCode)
+                GeofenceStatusCodes.GEOFENCE_TOO_MANY_PENDING_INTENTS -> RegistrationFailure("too_many_pending_intents", false, e.statusCode)
+                GeofenceStatusCodes.GEOFENCE_INSUFFICIENT_LOCATION_PERMISSION -> RegistrationFailure("location_permission", false, e.statusCode)
+                else -> RegistrationFailure("platform_temporary", true, e.statusCode)
             }
-            SyncResult(r.plan, true, null)
-        } catch (e: Exception) {
-            // Error 1000 = "Google Location Accuracy" off: the OS drops every geofence.
-            SyncResult(r.plan, false, e.message ?: e.javaClass.simpleName)
         }
     }
+
+    private val coordinator = RegistrationCoordinator(registration, object : GeofenceGateway {
+        override fun permissionFailure() = if (!hasFineLocation(ctx) || !hasBackgroundLocation(ctx))
+            RegistrationFailure("location_permission", false) else null
+
+        override suspend fun remove() = platformCall { client.removeGeofences(pendingIntent).await(); Unit }
+
+        @SuppressLint("MissingPermission")
+        override suspend fun add(plan: Plan, attemptId: String) = platformCall {
+            val fences = plan.regions.map {
+                Geofence.Builder()
+                    .setRequestId(osRequestId(attemptId, it.identifier))
+                    .setCircularRegion(it.latitude, it.longitude, it.radius.toFloat())
+                    .setExpirationDuration(Geofence.NEVER_EXPIRE)
+                    .setTransitionTypes(
+                        (if (it.notifyOnEnter) Geofence.GEOFENCE_TRANSITION_ENTER else 0) or
+                            (if (it.notifyOnExit) Geofence.GEOFENCE_TRANSITION_EXIT else 0),
+                    ).build()
+            }
+            val request = GeofencingRequest.Builder()
+                .setInitialTrigger(GeofencingRequest.INITIAL_TRIGGER_ENTER)
+                .addGeofences(fences).build()
+            client.addGeofences(request, pendingIntent).await()
+            Unit
+        }
+    }, repo::saveWindow, history, clock)
+
+    /** No fix: plan at the previous center. Each retry is a fresh, explicitly recorded replacement. */
+    suspend fun sync(here: Coords?, trace: Trace = Trace(reason = "ui_change")): SyncResult =
+        coordinator.sync(trace) { attemptTrace ->
+            val at = here ?: repo.window.value?.here
+            buildWindow(at, repo.places.value, repo.coupons.value, api, cache, clock(), history, attemptTrace)
+        }
 }
