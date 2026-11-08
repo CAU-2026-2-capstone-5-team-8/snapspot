@@ -82,6 +82,17 @@ android {
                 it.testLogging.showStandardStreams = true
                 it.outputs.upToDateWhen { false }
             }
+            // ./gradlew :app:testDebugUnitTest -PtasteKinds [-PtasteKindsWrite]: kind similarity table for taste (app/src/main/resources/taste-kinds.tsv).
+            if (project.hasProperty("tasteKinds")) {
+                it.filter.includeTestsMatching("*TasteKinds*")
+                it.systemProperty("taste.kinds.run", "true")
+                it.systemProperty("taste.kinds.write", project.hasProperty("tasteKindsWrite").toString())
+                it.systemProperty("taste.kinds.out", project.file("src/main/resources/taste-kinds.tsv").absolutePath)
+                it.systemProperty("taste.key", localProps.getProperty("GEMINI_API_KEY") ?: System.getenv("GEMINI_API_KEY") ?: "")
+                it.systemProperty("taste.kakao", localProps.getProperty("KAKAO_REST_KEY") ?: System.getenv("KAKAO_REST_KEY") ?: "")
+                it.testLogging.showStandardStreams = true
+                it.outputs.upToDateWhen { false }
+            }
             // ./gradlew :app:testDebugUnitTest -PtasteLive [-PtasteLiveWrite]: taste suggestions against real Kakao and Gemini (docs/taste-live.md).
             if (project.hasProperty("tasteLive")) {
                 it.filter.includeTestsMatching("*TasteLive*")

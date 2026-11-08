@@ -121,7 +121,8 @@ private fun kindOf(path: String): String? = categoryLevels(path).lastOrNull()?.l
 fun looseCulture(d: KakaoDoc, saves: List<TasteSave>): Boolean {
     if (categoryLevels(d.category_name).firstOrNull() != "문화,예술") return false
     val kind = kindOf(d.category_name)
-    return saves.filter { tasteFamily(it.path) == "문화,예술" }.none { kindOf(it.path) == kind }
+    val culture = saves.filter { tasteFamily(it.path) == "문화,예술" }
+    return culture.none { kindOf(it.path) == kind } && bestCredit(d, culture) < LOOSE_CREDIT
 }
 
 /** [looseMeal] or [looseCulture]: shares only the parent kind with the user's saves. */
@@ -136,14 +137,20 @@ fun smallPark(d: KakaoDoc): Boolean = "공원" in d.category_name && SMALL_PARK_
 /** A small park keeps this share of its score: it comes after the real parks, and only when they run out. */
 const val SMALL_PARK = 0.5
 
+/** A kind at least this close to a saved one ([siblingCredit]) is a match, not loose: 국밥 or 해장국 for 곰탕. */
+const val LOOSE_CREDIT = 0.5
+
+/** How close [d]'s kind is to the closest of [saves]: 1 for the same path, part for alike siblings. */
+private fun bestCredit(d: KakaoDoc, saves: List<TasteSave>): Double = saves.maxOfOrNull { siblingCredit(it.path, d.category_name) } ?: 0.0
+
 /**
- * A meal place (a restaurant, not a café, bakery or bar) whose menu is none of the user's saved
- * ones: its Kakao path matches no saved path, so it shares only the cuisine ("한식").
+ * A meal place (a restaurant, not a café, bakery or bar) whose menu is unlike every saved one: not
+ * the same path, and not a sibling the kind table calls alike (감자탕 or barbecue for 곰탕; 국밥 is fine).
  */
 fun looseMeal(d: KakaoDoc, saves: List<TasteSave>): Boolean {
     val lv = categoryLevels(d.category_name)
     if (lv.size < 2 || lv[0] != "음식점" || lv[1] in setOf("카페", "간식", "술집")) return false
-    return saves.none { it.path == d.category_name }
+    return bestCredit(d, saves) < LOOSE_CREDIT
 }
 
 /**

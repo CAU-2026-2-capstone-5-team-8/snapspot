@@ -248,7 +248,10 @@ fun isFranchise(d: KakaoDoc): Boolean = isFranchise(d.place_name, d.category_nam
 /** [isFranchise] by name and Kakao path, for a saved place as well as a Kakao result. */
 fun isFranchise(name: String, path: String): Boolean {
     val levels = categoryLevels(path)
-    val brand = levels.lastOrNull()?.takeIf { levels.size >= 3 }?.replace(" ", "") ?: return false
+    val last = levels.lastOrNull()?.takeIf { levels.size >= 3 } ?: return false
+    // A generic kind is not a brand: "냉면왕" under "음식점 > 한식 > 냉면" is not a chain.
+    if (last in KindTable.kinds) return false
+    val brand = last.replace(" ", "")
     return brand.length >= 2 && name.replace(" ", "").startsWith(brand)
 }
 

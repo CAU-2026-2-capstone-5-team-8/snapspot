@@ -13,7 +13,8 @@ fun categoryLevels(path: String): List<String> = path.split(">").map { it.trim()
 
 /**
  * How alike two places are by category, 0 to 1. With full Kakao paths on both sides: the levels
- * they share from the top over the deeper path's length. When the saved side is only a short
+ * they share from the top over the deeper path's length, plus part of a level for sibling kinds
+ * that are alike ([kindCredit]: 국밥 for a saved 곰탕 place). When the saved side is only a short
  * category ("디저트", a place saved without a Kakao match), half credit if a candidate level
  * contains it or it contains a level ("디저트" ~ "디저트카페").
  */
@@ -26,7 +27,10 @@ fun categorySimilarity(saved: String, candidate: String): Double {
         return if (b.any { it.contains(word) || (it.length >= 2 && word.contains(it)) }) 0.5 else 0.0
     }
     val shared = a.zip(b).takeWhile { (x, y) -> x == y }.size
-    return shared.toDouble() / maxOf(a.size, b.size)
+    // Siblings (곰탕 and 국밥 under "음식점 > 한식"): part credit for the last level by how alike
+    // the kinds are (core/TasteKinds.kt), instead of none.
+    val kind = if (a.size == b.size && shared == a.size - 1 && shared >= 2) kindCredit(a.dropLast(1).joinToString(" > "), a.last(), b.last()) else 0.0
+    return (shared + kind) / maxOf(a.size, b.size)
 }
 
 /** Kakao's top levels, so a one-level path is told apart from a short category. */
