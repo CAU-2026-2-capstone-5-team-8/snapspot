@@ -53,6 +53,19 @@ jq -s --arg id "$TARGET" '
 ' field-run/files/geofence-debug/*.jsonl
 ```
 
+검색이 실패해 목표 지점이 한 번도 계획에 포함되지 않았다면 위 ID 조회로는 원인을 찾지 못해요. 아래 명령으로 **쿠폰에 표시된 브랜드명**의 검색 실패를 출발 계획 생성부터 추출한 마지막 기록까지 별도로 확인해 주세요. 실패의 `trace.attemptId`와 `timeMs`를 같은 시간대의 계획·등록 기록 및 현장 기록과 대조해요. 브랜드 검색 실패만으로 그 특정 지점이 검색됐을 것이라고 단정하지는 않아요.
+
+```bash
+BRAND='쿠폰에 표시된 브랜드명'
+FROM_MS=$(jq '.latest.plannedAt' field-run/departure-registration.json)
+TO_MS=$(jq -s 'map(.timeMs) | max' field-run/files/geofence-debug/*.jsonl)
+jq -s --arg brand "$BRAND" --argjson from "$FROM_MS" --argjson to "$TO_MS" '
+  map(select(.type == "branch_search_failed" and .brand == $brand
+             and .timeMs >= $from and .timeMs <= $to)) |
+  sort_by(.bootCount, .elapsedMs)[]
+' field-run/files/geofence-debug/*.jsonl
+```
+
 `plan_created → registration_attempt → remove_request/remove_result → add_request → registration_result → geofence_received → worker_start → notification_request → notification_result → worker_result`를 확인해 주세요. 차량 이동은 `vehicle_hold → vehicle_recheck → vehicle_settled/vehicle_discarded`도 확인해요. `branch_search_failed`에는 실패한 브랜드가 남아요.
 
 공통 필드는 `version`, `timeMs`(Unix ms), `elapsedMs`(부팅 후 ms), `bootCount`, `sessionId`, `trace`의 `attemptId/eventId/regionId/reason/retry/workerId/attribution/location`이에요. 위치의 `timeMs/elapsedMs/accuracyM/speedMps`는 위치 측정값이고 null은 미제공이에요. 계획 중심만 있는 UI 동기화에는 위치 측정 시각·정확도·속도를 추정해서 넣지 않아요. 시간 차이는 같은 부팅의 `elapsedMs`로 비교하고, 사람이 기록한 시각과는 휴대폰 벽시계를 맞춰 주세요.
