@@ -104,12 +104,37 @@ fun <T> reweighed(scored: List<Scored<T>>, weight: (T) -> Double): List<Scored<T
     scored.map { it.copy(similarity = it.similarity * weight(it.item)) }.sortedByDescending { it.similarity }
 
 /**
- * At most this many [looseMeal] places among the suggestions. Kakao files 곰탕, 감자탕 and a barbecue
- * place all under "음식점 > 한식", so with no 곰탕 place nearby any 한식 place scores as a near
- * match; one is shown, the rest of the slots go to the user's other tastes. "별로예요" on it brings
- * the next one, so the user can still look through them.
+ * At most this many [looseMatch] places among the suggestions. Kakao files 곰탕, 감자탕 and a barbecue
+ * place all under "음식점 > 한식", and galleries and theaters under "문화,예술 > 문화시설", so with no
+ * 곰탕 place or gallery nearby any 한식 place or theater scores as a near match; one is shown, the rest
+ * of the slots go to the user's other tastes. "별로예요" on it brings the next one.
  */
-const val MAX_LOOSE_MEALS = 1
+const val MAX_LOOSE = 1
+
+/** Kakao's kinds of exhibition venue, one kind for taste: a gallery lover likes a museum too. */
+private val EXHIBITION = setOf("미술관", "전시관", "박물관", "기념관", "화랑", "갤러리", "전시")
+
+/** The last level of a path, with every exhibition venue as "전시" ("문화,예술 > 문화시설 > 박물관" → "전시"). */
+private fun kindOf(path: String): String? = categoryLevels(path).lastOrNull()?.let { if (it in EXHIBITION) "전시" else it }
+
+/** A culture place (theater, cultural center) of a kind none of the user's culture saves is. */
+fun looseCulture(d: KakaoDoc, saves: List<TasteSave>): Boolean {
+    if (categoryLevels(d.category_name).firstOrNull() != "문화,예술") return false
+    val kind = kindOf(d.category_name)
+    return saves.filter { tasteFamily(it.path) == "문화,예술" }.none { kindOf(it.path) == kind }
+}
+
+/** [looseMeal] or [looseCulture]: shares only the parent kind with the user's saves. */
+fun looseMatch(d: KakaoDoc, saves: List<TasteSave>): Boolean = looseMeal(d, saves) || looseCulture(d, saves)
+
+/** Words in the names of small parks (playgrounds, rest spots), which Kakao files like 서울숲. */
+private val SMALL_PARK_WORDS = listOf("어린이", "놀이터", "쉼터", "소공원", "쌈지")
+
+/** A small park by its name: Kakao calls a playground and 서울숲 both "도시근린공원". */
+fun smallPark(d: KakaoDoc): Boolean = "공원" in d.category_name && SMALL_PARK_WORDS.any { it in d.place_name }
+
+/** A small park keeps this share of its score: it comes after the real parks, and only when they run out. */
+const val SMALL_PARK = 0.5
 
 /**
  * A meal place (a restaurant, not a café, bakery or bar) whose menu is none of the user's saved
@@ -127,7 +152,7 @@ fun looseMeal(d: KakaoDoc, saves: List<TasteSave>): Boolean {
  * Shown taking turns between tastes, so the first rows already show each. At most [maxLoose] picks
  * that are [loose].
  */
-fun <T> pickByTaste(perTaste: List<List<T>>, limit: Int, loose: (T) -> Boolean = { false }, maxLoose: Int = MAX_LOOSE_MEALS): List<T> {
+fun <T> pickByTaste(perTaste: List<List<T>>, limit: Int, loose: (T) -> Boolean = { false }, maxLoose: Int = MAX_LOOSE): List<T> {
     val slots = tasteSlots(perTaste.size, limit)
     val taken = perTaste.map { mutableListOf<T>() }
     val used = HashSet<T>()

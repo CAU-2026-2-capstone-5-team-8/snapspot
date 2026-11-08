@@ -188,8 +188,12 @@ suspend fun pickSuggestions(
     val tastes = tasteGroups(saves).take(MAX_TASTES).ifEmpty { listOf(Taste("", saves)) }
     val perTaste = tastes.map { t ->
         // Which places fit comes from the plain scores; dislikes only push places down the order.
-        val fit = scorer.rank(t.saves, candidates).filter { it.lift >= minLift && it.similarity >= minSimilarity }
-        val stand = reweighed(fit) { dislikeWeight(it, dislikes) }
+        // A taste only takes places of its own kind: once its 한식 places run out, a bar that shares
+        // just "음식점" must not fill its slot; the slot goes to another taste instead.
+        val fit = scorer.rank(t.saves, candidates)
+            .filter { it.lift >= minLift && it.similarity >= minSimilarity }
+            .filter { t.family.isEmpty() || tasteFamily(it.item.category_name) == t.family }
+        val stand = reweighed(fit) { dislikeWeight(it, dislikes) * (if (smallPark(it)) SMALL_PARK else 1.0) }
             // Ties: the more specific Kakao kind first ("디저트카페" before a plain "카페", which is what
             // Kakao calls any coffee shop), then the nearer place.
             .sortedWith(
@@ -200,7 +204,7 @@ suspend fun pickSuggestions(
             .map { it.item }
         if (vary) variedOrder(stand) { categoryLevels(it.category_name).lastOrNull().orEmpty() } else stand
     }
-    return pickByTaste(perTaste, limit, loose = { looseMeal(it, saves) }).map { d ->
+    return pickByTaste(perTaste, limit, loose = { looseMatch(it, saves) }).map { d ->
         Suggestion(
             kakaoId = d.id,
             name = d.place_name,

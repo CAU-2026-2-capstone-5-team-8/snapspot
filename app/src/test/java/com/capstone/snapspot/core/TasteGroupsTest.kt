@@ -182,4 +182,47 @@ class TasteGroupsTest {
         assertTrue(!looseMeal(doc("빵집", bakery), saves))
         assertTrue(!looseMeal(doc("미술관", gallery), saves))
     }
+
+    @Test
+    fun `a gallery lover gets museums freely but one theater at most`() = runTest {
+        val art = listOf(save("a", gallery), save("b", gallery), save("c", gallery))
+        val cands = listOf(
+            doc("극장1", theater, 0.001), doc("극장2", theater, 0.002), doc("극장3", theater, 0.003),
+            doc("박물관", "문화,예술 > 문화시설 > 박물관", 0.004),
+        ) + others()
+        val out = pickSuggestions(here, art, cands)
+        assertEquals(1, out.count { it.category == "공연장,연극극장" }, out.toString())
+        assertTrue(out.any { it.name == "박물관" }, out.toString())
+        assertTrue(!looseCulture(doc("전시관", "문화,예술 > 문화시설 > 전시관"), art))
+        // Someone who saved a theater gets theaters freely.
+        assertTrue(!looseCulture(doc("극장", theater), art + save("d", theater)))
+    }
+
+    @Test
+    fun `small parks by name come after the real parks`() = runTest {
+        val park = "여행 > 공원 > 도시근린공원"
+        val walks = listOf(save("서울숲", park), save("올림픽공원", park), save("선유도", park))
+        val cands = listOf(
+            doc("햇님어린이공원", park, 0.001), doc("역앞쉼터", park, 0.0015), doc("큰근린공원", park, 0.004), doc("호수공원", park, 0.005),
+        ) + others()
+        val out = pickSuggestions(here, walks, cands)
+        assertEquals(listOf("큰근린공원", "호수공원", "햇님어린이공원"), out.map { it.name }, out.toString())
+        assertTrue(smallPark(doc("엄지어린이공원", park)) && !smallPark(doc("어린이대공원 카페", "음식점 > 카페")))
+    }
+
+    @Test
+    fun `a taste never fills its slot with another kind of place`() = runTest {
+        // 한식 saves, but the only 한식 nearby is another menu and a theater already took the one loose slot.
+        val saves = listOf(
+            save("하동관", "음식점 > 한식 > 곰탕", 1), save("우래옥", naengmyeon, 2),
+            save("리움", gallery, 3), save("대림", gallery, 4), save("레이어드", dessert, 5), save("태극당", bakery, 6),
+        )
+        val cands = listOf(
+            doc("디저트1", dessert, 0.001), doc("디저트2", dessert, 0.002), doc("극장", theater, 0.001),
+            doc("고깃집", "음식점 > 한식 > 육류,고기", 0.002), doc("호프", "음식점 > 술집 > 호프,요리주점", 0.001),
+        ) + others()
+        val out = pickSuggestions(here, saves, cands)
+        assertTrue(out.none { it.name == "호프" }, out.toString())
+        assertEquals(3, out.size, out.toString())
+    }
 }
