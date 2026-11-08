@@ -22,7 +22,12 @@ import com.capstone.snapspot.core.Suggestion
 import com.capstone.snapspot.core.MIN_TASTE_SAVES
 import com.capstone.snapspot.core.placeFromSuggestion
 import com.capstone.snapspot.core.kakaoPathOf
-import com.capstone.snapspot.core.suggestNearby
+import com.capstone.snapspot.core.KakaoDoc
+import com.capstone.snapspot.core.TasteSave
+import com.capstone.snapspot.core.activeDislikes
+import com.capstone.snapspot.core.pickSuggestions
+import com.capstone.snapspot.core.tasteCandidates
+import com.capstone.snapspot.core.tasteSaves
 import com.capstone.snapspot.BuildConfig
 import com.capstone.snapspot.core.WalkPath
 import com.capstone.snapspot.core.branchSpotId
@@ -116,6 +121,9 @@ private data class CourseCouponRequest(val key: CourseCouponKey, val places: Lis
 /** Taste suggestions: tries per position before waiting for the next move, and the pause between them. */
 private const val SUGGEST_TRIES = 5
 private const val SUGGEST_RETRY_MS = 30_000L
+
+/** The last Kakao answer for taste suggestions, so "별로예요" can pick again without a new request. */
+private data class TastePool(val at: Coords, val saves: List<TasteSave>, val candidates: List<KakaoDoc>)
 
 /** App-wide state behind the home screen (map + list), the status screen and the coupon screen. */
 class HomeViewModel(app: Application) : AndroidViewModel(app) {
@@ -244,6 +252,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     /** Nearby places like the saved ones, for the places tab (empty until there are enough saves). */
     private val _suggestions = MutableStateFlow<List<Suggestion>>(emptyList())
     val suggestions: StateFlow<List<Suggestion>> = _suggestions.asStateFlow()
+    @Volatile private var tastePool: TastePool? = null
 
     init {
         refreshPerms()
@@ -356,8 +365,16 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 repeat(SUGGEST_TRIES) { attempt ->
                     try {
                         val t0 = System.currentTimeMillis()
-                        val saves = c.tasteCategories.saves(list) { kakaoPathOf(it, c.kakao) }
-                        _suggestions.value = suggestNearby(at, saves, c.kakao)
+                        val saves = tasteSaves(c.tasteCategories.saves(list) { kakaoPathOf(it, c.kakao) })
+                        if (saves.size < MIN_TASTE_SAVES) {
+                            // Franchise saves are not taste (core/TasteGroups.kt).
+                            tastePool = null
+                            _suggestions.value = emptyList()
+                            return@collectLatest
+                        }
+                        val pool = TastePool(at, saves, tasteCandidates(at, saves, c.kakao))
+                        tastePool = pool
+                        _suggestions.value = pickFrom(pool)
                         Log.i("SnapSpot", "taste: ${_suggestions.value.size} suggestions for cell ${cellOf(at).key}, ${list.size} saves, ${System.currentTimeMillis() - t0}ms")
                         return@collectLatest
                     } catch (e: CancellationException) {
@@ -370,6 +387,23 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     delay(SUGGEST_RETRY_MS)
                 }
             }
+    }
+
+    private suspend fun pickFrom(pool: TastePool): List<Suggestion> =
+        pickSuggestions(pool.at, pool.saves, pool.candidates, dislikes = activeDislikes(c.tasteDislikes.all(), pool.saves, System.currentTimeMillis()))
+
+    /**
+     * "별로예요": remembered on the phone, and the list picked again from the same Kakao answer, so the
+     * next place of that taste takes its slot at once. The place and its kind are pushed down, not banned.
+     */
+    fun dislikeSuggestion(s: Suggestion) = viewModelScope.launch {
+        c.tasteDislikes.add(s, System.currentTimeMillis())
+        val pool = tastePool ?: run {
+            _suggestions.value = _suggestions.value.filter { it.kakaoId != s.kakaoId }
+            return@launch
+        }
+        _suggestions.value = pickFrom(pool)
+        Log.i("SnapSpot", "taste: disliked ${s.category}, now ${_suggestions.value.map { it.category }}")
     }
 
     /** Saves a suggestion as a place; it leaves the suggestions until they are asked again. */

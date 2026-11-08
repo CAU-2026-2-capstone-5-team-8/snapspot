@@ -70,5 +70,8 @@ const val TASTE_TITLE = "저장한 곳과 비슷한 근처 장소"
 /** On a suggestion's card: why it showed up. */
 const val TASTE_WHY = "저장한 곳들과 같은 종류의 장소라서 골랐어요. 저장하면 근처를 지날 때 알려 드려요."
 
+/** On a suggestion's card: shows another place of the same taste, and fewer like this one. */
+const val TASTE_DISLIKE = "별로예요, 다른 곳 보기"
+
 /** A suggestion's second line: its category ("디저트카페"), never a score. */
 fun suggestionMeta(s: Suggestion): String = s.category.ifBlank { "장소" }

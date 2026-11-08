@@ -31,6 +31,10 @@ import com.capstone.snapspot.core.distanceMeters
 import com.capstone.snapspot.core.model.Place
 import com.capstone.snapspot.core.suggestNearby
 import com.capstone.snapspot.core.tasteCandidates
+import com.capstone.snapspot.core.MAX_TASTES
+import com.capstone.snapspot.core.tasteFamily
+import com.capstone.snapspot.core.tasteGroups
+import com.capstone.snapspot.core.tasteSaves
 import com.capstone.snapspot.net.GeminiClient
 import com.capstone.snapspot.net.KakaoHttp
 import kotlinx.coroutines.runBlocking
@@ -168,7 +172,9 @@ private class MemoEmbedder(private val gemini: GeminiClient) : Embedder {
 
 private enum class Method(val label: String) { CATEGORY("카카오 분류 단계 (앱)"), FLOOR("분류 단계 + 최소 유사도 0.7 (시험)"), EMBED("Gemini 임베딩 (이전 앱)") }
 
-private class Run(val method: Method, val user: LiveUser, val spot: String, val at: Coords, val pool: List<KakaoDoc>, val shown: List<Suggestion>, val ms: Long) {
+private class Run(val method: Method, val user: LiveUser, val spot: String, val at: Coords, val pool: List<KakaoDoc>, val shown: List<Suggestion>, val ms: Long, val tastes: List<String>) {
+    /** Every one of the user's tastes (at most [MAX_TASTES]) has a place among the suggestions. */
+    val allTastes get() = tastes.all { t -> shown.any { tasteFamily(it.path) == t } }
     val byId = pool.associateBy { it.id }
     fun ruleFits(s: Suggestion) = user.fits(byId[s.kakaoId]?.category_name ?: s.path)
     val ruleHits get() = shown.count(::ruleFits)
@@ -246,11 +252,12 @@ class TasteLive {
             for (user in USERS) for (m in Method.entries) {
                 val saves = savesOf.getValue(user)
                 val scorer: TasteScorer = if (m == Method.EMBED) EmbeddingScorer(MemoEmbedder(gemini)) else CategoryScorer
-                tasteCandidates(at, saves, kakao) // Kakao answers cached first, so the time below is the method's own
+                tasteCandidates(at, tasteSaves(saves), kakao) // Kakao answers cached first, so the time below is the method's own
                 val t0 = System.nanoTime()
                 val shown = suggestNearby(at, saves, kakao, scorer, minSimilarity = if (m == Method.FLOOR) 0.7 else 0.0)
                 val ms = (System.nanoTime() - t0) / 1_000_000
-                runs += Run(m, user, spot, at, tasteCandidates(at, saves, kakao), shown, ms)
+                val tastes = tasteGroups(tasteSaves(saves)).take(MAX_TASTES).map { it.family }
+                runs += Run(m, user, spot, at, tasteCandidates(at, tasteSaves(saves), kakao), shown, ms, tastes)
             }
         }
 
@@ -292,6 +299,8 @@ class TasteLive {
             }.average()
         }
         val ms = rs.map { it.ms }.sorted()
+        val multi = rs.filter { it.tastes.size >= 2 }
+        val covered = multi.count { it.allTastes }
         val kinds = rs.filter { it.shown.isNotEmpty() }.map { r -> r.shown.map { it.category }.toSet().size.toDouble() }.average()
     }
 
@@ -307,7 +316,7 @@ class TasteLive {
         appendLine("- **카카오 분류 단계 (앱)**: 카카오 분류(\"음식점 > 카페 > 테마카페 > 디저트카페\")를 위에서부터 몇 단계 공유하는지로 비슷함을 재요. 폰 안에서 계산하고 AI를 부르지 않아요(`core/TasteCategory.kt`).")
         appendLine("- **분류 단계 + 최소 유사도 0.7**: 같은 부모만 공유하는 곳(미술관 좋아하는 사람에게 공연장)은 점수가 0.67이라 빠져요. 맞는 곳이 없으면 아무것도 안 보여 줘요.")
         appendLine("- **Gemini 임베딩 (이전 앱)**: \"이름 | 분류\"를 Gemini 임베딩으로 바꿔 비교해요.")
-        appendLine("- 모두 가장 비슷한 저장 장소 3곳의 평균을 쓰고, 다른 후보보다 0.5 표준편차 이상 튀는 곳 중 3곳을 보여 줘요. 후보는 같아요(분류마다 가까운 15곳 + 저장한 종류로 키워드 검색).")
+        appendLine("- 모두 같은 순서로 골라요. 저장한 프랜차이즈 지점은 취향에서 빼고(남은 곳이 3곳 미만이면 추천 없음), 저장한 곳을 카카오 분류 두 번째 칸으로 취향마다 묶어요(카페와 베이커리는 한 취향, 1곳뿐인 취향은 빼요). 취향마다 그 취향의 저장 장소 중 가장 비슷한 3곳의 평균으로 점수를 매기고, 다른 후보보다 0.5 표준편차 이상 튀는 곳만 남겨요. 3곳은 취향 수에 따라 3 / 2+1 / 1+1+1로 나누고, 점수가 같으면 분류가 더 구체적인 곳, 그다음 가까운 곳이에요(`core/TasteGroups.kt`). 후보는 같아요(분류마다 가까운 15곳 + 저장한 종류로 키워드 검색).")
         appendLine()
         appendLine("판정은 두 가지예요. 어느 쪽도 재는 방식 자체가 아니에요.")
         appendLine("- **블라인드 판정**: `$judgeModel`에게 사용자 설명, 저장한 곳, 세 방식의 추천을 섞어 이름표 없이 보여 주고 맞는 곳을 고르게 했어요. 측정할 때만 쓰고 앱에는 없어요.")
@@ -323,6 +332,7 @@ class TasteLive {
         row("맞는 후보가 있었는데 하나도 못 보여 준 경우") { "${it.missed}/${it.withFit}번" }
         row("추천이 하나도 없던 경우") { "${it.empty}/${it.n}번" }
         row("추천 3곳의 종류 수 (평균)") { f1(it.kinds) }
+        row("취향이 여럿인 사용자: 취향마다 하나 이상 나온 경우") { "${it.covered}/${it.multi.size}번" }
         row("같은 동네, 다른 취향끼리 추천 겹침 (평균 Jaccard)") { pct(it.overlap) }
         row("점수 매기는 시간 (보통 / 최대, 카카오 요청 제외)") { "${it.ms[it.n / 2]} / ${it.ms.last()}ms" }
         row("AI 호출 (앱에서, 추천 한 번에)") { if (it.rs.first().method == Method.EMBED) "1번 (임베딩)" else "**0번**" }

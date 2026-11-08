@@ -43,6 +43,13 @@ fun <T> varied(ranked: List<T>, limit: Int, perKind: Int = TASTE_SAME_KIND, kind
     return ranked.filter { it in picked }
 }
 
+/** [ranked] with places past the [perKind]-th of their kind moved to the end, so they come only when nothing else is left. */
+fun <T> variedOrder(ranked: List<T>, perKind: Int = TASTE_SAME_KIND, kind: (T) -> String): List<T> {
+    val count = HashMap<String, Int>()
+    val (first, rest) = ranked.partition { x -> (count.merge(kind(x), 1, Int::plus) ?: 0) <= perKind }
+    return first + rest
+}
+
 /** Keyword searches for the user's most saved kinds of place, on top of the category groups. */
 const val TASTE_QUERIES = 3
 
@@ -133,10 +140,12 @@ suspend fun tasteCandidates(here: Coords, saves: List<TasteSave>, api: KakaoApi,
 
 /**
  * Up to [limit] nearby places that stand out against the other candidates by how alike they are to
- * the user's saves (lift at least [minLift]); among equally alike places the nearer comes first, and
- * no more than [TASTE_SAME_KIND] of one kind when [vary] (off by default, see [TASTE_SAME_KIND]).
- * [minSimilarity] drops places alike only by a shared parent ("문화시설" for a gallery lover's theater).
- * Empty with fewer than [MIN_TASTE_SAVES] saves. The default [scorer] runs on the phone.
+ * one of the user's tastes (lift at least [minLift]); among equally alike places the nearer comes first.
+ * Franchise saves do not count as taste; with fewer than [MIN_TASTE_SAVES] other saves there are no
+ * suggestions. Each taste ([tasteGroups]) is ranked on its own saves and gets its share of the slots
+ * ([tasteSlots]); [dislikes] push places and kinds down ([dislikeWeight]). No more than
+ * [TASTE_SAME_KIND] of one kind when [vary] (off by default). [minSimilarity] drops places alike
+ * only by a shared parent ("문화시설" for a gallery lover's theater). The default [scorer] runs on the phone.
  */
 suspend fun suggestNearby(
     here: Coords,
@@ -148,30 +157,62 @@ suspend fun suggestNearby(
     minSimilarity: Double = 0.0,
     byTaste: Boolean = true,
     vary: Boolean = false,
+    dislikes: List<TasteDislike> = emptyList(),
 ): List<Suggestion> {
-    if (saves.size < MIN_TASTE_SAVES) return emptyList()
-    val candidates = tasteCandidates(here, saves, api, byTaste)
-    if (candidates.isEmpty()) return emptyList()
+    val own = tasteSaves(saves)
+    if (own.size < MIN_TASTE_SAVES) return emptyList()
+    val candidates = tasteCandidates(here, own, api, byTaste)
+    return pickSuggestions(here, own, candidates, scorer, limit, minLift, minSimilarity, vary, dislikes)
+}
+
+/** The saves taste is worked out from: all but franchise branches ([isFranchiseSave]). */
+fun tasteSaves(saves: List<TasteSave>): List<TasteSave> = saves.filterNot { isFranchiseSave(it) }
+
+/**
+ * [suggestNearby] after the Kakao requests: the picks from [candidates] for [saves] (already without
+ * franchise saves). Runs again on its own when the user taps "별로예요", with no new request.
+ */
+suspend fun pickSuggestions(
+    here: Coords,
+    saves: List<TasteSave>,
+    candidates: List<KakaoDoc>,
+    scorer: TasteScorer = CategoryScorer,
+    limit: Int = 3,
+    minLift: Double = 0.5,
+    minSimilarity: Double = 0.0,
+    vary: Boolean = false,
+    dislikes: List<TasteDislike> = emptyList(),
+): List<Suggestion> {
+    if (saves.size < MIN_TASTE_SAVES || candidates.isEmpty()) return emptyList()
     fun at(d: KakaoDoc) = Coords(d.y.toDouble(), d.x.toDouble())
-    val stand = scorer.rank(saves, candidates)
-        .sortedWith(compareByDescending<Scored<KakaoDoc>> { it.similarity }.thenBy { distanceMeters(here, at(it.item)) })
-        .filter { it.lift >= minLift && it.similarity >= minSimilarity }
-    val picks = if (vary) varied(stand, limit) { categoryLevels(it.item.category_name).lastOrNull().orEmpty() } else stand.take(limit)
-    return picks
-        .map { s ->
-            val d = s.item
-            Suggestion(
-                kakaoId = d.id,
-                name = d.place_name,
-                category = categoryLevels(d.category_name).lastOrNull().orEmpty(),
-                path = d.category_name,
-                address = d.road_address_name.ifEmpty { d.address_name },
-                latitude = at(d).latitude,
-                longitude = at(d).longitude,
-                placeUrl = d.place_url.ifEmpty { null },
-                meters = distanceMeters(here, at(d)),
+    val tastes = tasteGroups(saves).take(MAX_TASTES).ifEmpty { listOf(Taste("", saves)) }
+    val perTaste = tastes.map { t ->
+        // Which places fit comes from the plain scores; dislikes only push places down the order.
+        val fit = scorer.rank(t.saves, candidates).filter { it.lift >= minLift && it.similarity >= minSimilarity }
+        val stand = reweighed(fit) { dislikeWeight(it, dislikes) }
+            // Ties: the more specific Kakao kind first ("디저트카페" before a plain "카페", which is what
+            // Kakao calls any coffee shop), then the nearer place.
+            .sortedWith(
+                compareByDescending<Scored<KakaoDoc>> { Math.round(it.similarity * 1e6) }
+                    .thenByDescending { categoryLevels(it.item.category_name).size }
+                    .thenBy { distanceMeters(here, at(it.item)) },
             )
-        }
+            .map { it.item }
+        if (vary) variedOrder(stand) { categoryLevels(it.category_name).lastOrNull().orEmpty() } else stand
+    }
+    return pickByTaste(perTaste, limit, loose = { looseMeal(it, saves) }).map { d ->
+        Suggestion(
+            kakaoId = d.id,
+            name = d.place_name,
+            category = categoryLevels(d.category_name).lastOrNull().orEmpty(),
+            path = d.category_name,
+            address = d.road_address_name.ifEmpty { d.address_name },
+            latitude = at(d).latitude,
+            longitude = at(d).longitude,
+            placeUrl = d.place_url.ifEmpty { null },
+            meters = distanceMeters(here, at(d)),
+        )
+    }
 }
 
 /**
@@ -198,10 +239,13 @@ suspend fun kakaoPathOf(p: Place, api: KakaoApi): String? {
  * and the branch name starts with it ("메가MGC커피 성수역점"). Chains are what gifticons are for; taste
  * suggestions are for places like the ones the user saved by hand.
  */
-fun isFranchise(d: KakaoDoc): Boolean {
-    val levels = d.category_name.split(">").map { it.trim() }.filter { it.isNotEmpty() }
+fun isFranchise(d: KakaoDoc): Boolean = isFranchise(d.place_name, d.category_name)
+
+/** [isFranchise] by name and Kakao path, for a saved place as well as a Kakao result. */
+fun isFranchise(name: String, path: String): Boolean {
+    val levels = categoryLevels(path)
     val brand = levels.lastOrNull()?.takeIf { levels.size >= 3 }?.replace(" ", "") ?: return false
-    return brand.length >= 2 && d.place_name.replace(" ", "").startsWith(brand)
+    return brand.length >= 2 && name.replace(" ", "").startsWith(brand)
 }
 
 /** The place saved from a suggestion: no screenshot, the usual 200m alert radius. */

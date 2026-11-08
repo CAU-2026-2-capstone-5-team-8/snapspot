@@ -96,6 +96,7 @@ import com.capstone.snapspot.ui.add.PhotoSourceFab
 import com.capstone.snapspot.ui.components.BigTitle
 import com.capstone.snapspot.ui.components.ConfirmDelete
 import com.capstone.snapspot.ui.components.Dot
+import com.capstone.snapspot.ui.components.QuietButton
 import com.capstone.snapspot.ui.components.FloatingChip
 import com.capstone.snapspot.ui.components.Gap
 import com.capstone.snapspot.ui.components.NearChip
@@ -483,7 +484,7 @@ fun HomeScreen(
     }
 
     suggested?.let { sg ->
-        SuggestionCard(sg, onSave = { vm.saveSuggestion(sg); suggested = null }, onClose = { suggested = null })
+        SuggestionCard(sg, onSave = { vm.saveSuggestion(sg); suggested = null }, onDislike = { vm.dislikeSuggestion(sg); suggested = null }, onClose = { suggested = null })
     }
 
     deletingPlace?.let { p ->
@@ -568,9 +569,12 @@ private fun SuggestionRow(s: Suggestion, shape: Shape, onClick: () -> Unit) {
     }
 }
 
-/** A suggestion's card: what it is and where, with saving it as a place. Tapping outside closes it. */
+/**
+ * A suggestion's card: what it is and where, with saving it as a place, or "별로예요" to see another
+ * place of the same taste instead. Tapping outside closes it.
+ */
 @Composable
-private fun SuggestionCard(s: Suggestion, onSave: () -> Unit, onClose: () -> Unit) {
+private fun SuggestionCard(s: Suggestion, onSave: () -> Unit, onDislike: () -> Unit, onClose: () -> Unit) {
     val uri = LocalUriHandler.current
     Box(
         Modifier.fillMaxSize().background(SnapColors.ink.copy(alpha = 0.15f)).clickable(onClickLabel = "닫기", onClick = onClose),
@@ -592,6 +596,7 @@ private fun SuggestionCard(s: Suggestion, onSave: () -> Unit, onClose: () -> Uni
                 s.placeUrl?.let { url -> SecondaryButton("카카오맵에서 보기", { runCatching { uri.openUri(url) } }, Modifier.weight(1f)) }
                 PrimaryButton("저장하기", onSave, Modifier.weight(1f))
             }
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { QuietButton(TASTE_DISLIKE, onDislike) }
         }
     }
 }

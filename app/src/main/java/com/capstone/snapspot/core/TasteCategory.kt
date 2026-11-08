@@ -30,7 +30,7 @@ fun categorySimilarity(saved: String, candidate: String): Double {
 }
 
 /** Kakao's top levels, so a one-level path is told apart from a short category. */
-private val TOP_LEVELS = setOf("음식점", "문화,예술", "여행", "쇼핑", "가정,생활", "스포츠,레저", "교육,학문", "의료,건강", "서비스,산업", "교통,수송", "부동산", "금융,보험", "사회,공공기관")
+internal val TOP_LEVELS = setOf("음식점", "문화,예술", "여행", "쇼핑", "가정,생활", "스포츠,레저", "교육,학문", "의료,건강", "서비스,산업", "교통,수송", "부동산", "금융,보험", "사회,공공기관")
 
 /**
  * Every candidate scored by the mean category similarity to its [k] closest saved places, as

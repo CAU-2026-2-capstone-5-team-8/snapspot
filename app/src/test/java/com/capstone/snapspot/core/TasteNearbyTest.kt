@@ -174,19 +174,22 @@ class TasteNearbyTest {
     }
 
     @Test
-    fun `someone who saved only Starbucks gets independent coffee shops, never a Starbucks`() = runTest {
+    fun `franchise saves are not taste, so Starbucks-only saves get no suggestions and no requests`() = runTest {
         val sb = "음식점 > 카페 > 커피전문점 > 스타벅스"
-        val only = listOf(save("스타벅스 성수점", sb, "s1"), save("스타벅스 강남점", sb, "s2"), save("스타벅스 홍대점", sb, "s3"))
-        val k = FakeKakaoLocal(
-            mapOf(
-                "CE7" to listOf(doc("1", "동네로스터리", "음식점 > 카페 > 커피전문점"), doc("2", "디저트집", dessert), doc("3", "그냥카페", "음식점 > 카페")),
-                "FD6" to listOf(doc("4", "술집", "음식점 > 술집"), doc("5", "분식", "음식점 > 분식"), doc("6", "중식", "음식점 > 중식")),
-            ),
-            mapOf("스타벅스" to listOf(doc("9", "스타벅스 성수역점", sb))),
-        )
-        val out = suggestNearby(here, only, k)
-        assertEquals("1", out.first().kakaoId)
-        assertTrue(out.none { it.name.startsWith("스타벅스") }, out.toString())
+        val only = listOf(save("스타벅스 성수점", sb, "s1"), save("스타벅스 강남점", sb, "s2"), save("투썸플레이스 홍대역점", "음식점 > 카페 > 커피전문점 > 투썸플레이스", "s3"))
+        val k = FakeKakaoLocal(mapOf("CE7" to listOf(doc("1", "동네로스터리", "음식점 > 카페 > 커피전문점"), doc("2", "디저트집", dessert))))
+        assertTrue(suggestNearby(here, only, k).isEmpty())
+        assertTrue(k.asked.isEmpty() && k.queries.isEmpty())
+    }
+
+    @Test
+    fun `franchise saves drop out but the user's own places still count`() = runTest {
+        val sb = "음식점 > 카페 > 커피전문점 > 스타벅스"
+        val mixed = saves + listOf(save("스타벅스 성수점", sb, "s1"), save("스타벅스 강남점", sb, "s2"))
+        val out = suggestNearby(here, mixed, kakao)
+        assertEquals(listOf("1", "9"), out.take(2).map { it.kakaoId })
+        // Only the user's own kinds are searched, never the chain.
+        assertTrue(kakao.queries.none { it["query"] == "스타벅스" }, kakao.queries.toString())
     }
 
     @Test
