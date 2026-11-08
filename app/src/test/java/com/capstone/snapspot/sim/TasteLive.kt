@@ -182,6 +182,19 @@ private class Run(val method: Method, val user: LiveUser, val spot: String, val 
     val nearest3 get() = pool.sortedBy { distanceMeters(at, Coords(it.y.toDouble(), it.x.toDouble())) }.take(3)
 }
 
+/**
+ * Places a person judged by hand (docs/taste-human.tsv): (spot, user label, place name) → "O", "△" or "X".
+ * A fixed answer sheet, so a change is scored the same way every run (the blind judge flips about 12%).
+ */
+private fun humanLabels(): Map<Triple<String, String, String>, String> {
+    val f = File(System.getProperty("taste.human").orEmpty())
+    if (!f.isFile) return emptyMap()
+    return f.readLines().drop(1).mapNotNull { line ->
+        val c = line.split("\t")
+        if (c.size < 5) null else Triple(c[0], c[1], c[2]) to c[4]
+    }.toMap()
+}
+
 /** A Gemini model picking, blind, which places suit a user. Measurement only. */
 private class BlindJudge(private val key: String, private val model: String, private val http: OkHttpClient) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -298,6 +311,11 @@ class TasteLive {
                     .map { (a, b) -> (a intersect b).size.toDouble() / (a union b).size }
             }.average()
         }
+        val human = humanLabels()
+        private fun label(r: Run, s: Suggestion) = human[Triple(r.spot, r.user.label, s.name)]
+        val humanOk = rs.sumOf { r -> r.shown.count { label(r, it) == "O" } }
+        val humanNot = rs.sumOf { r -> r.shown.count { label(r, it).let { l -> l != null && l != "O" } } }
+        val humanNone = shown - humanOk - humanNot
         val ms = rs.map { it.ms }.sorted()
         val multi = rs.filter { it.tastes.size >= 2 }
         val covered = multi.count { it.allTastes }
@@ -328,6 +346,7 @@ class TasteLive {
         appendLine("|---|${Method.entries.joinToString("") { "---:|" }}")
         row("취향 적중률: 블라인드 판정") { "${pct(it.blind, it.shown)} (${it.blind}/${it.shown})" }
         row("취향 적중률: 분류 규칙") { "${pct(it.rule, it.shown)} (${it.rule}/${it.shown})" }
+        if (c.human.isNotEmpty()) row("사람 판정 정답표: 괜찮아요 / 애매·아니에요 / 표에 없음") { "${it.humanOk} / ${it.humanNot} / ${it.humanNone}곳" }
         row("비교: 가까운 순 3곳 / 무작위 3곳 (분류 규칙)") { "${pct(it.nearRule, it.nearShown)} / ${pct(it.randomExp)}" }
         row("맞는 후보가 있었는데 하나도 못 보여 준 경우") { "${it.missed}/${it.withFit}번" }
         row("추천이 하나도 없던 경우") { "${it.empty}/${it.n}번" }
