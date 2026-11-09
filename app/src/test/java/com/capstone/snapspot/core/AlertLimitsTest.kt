@@ -1,0 +1,76 @@
+package com.capstone.snapspot.core
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Test
+
+class AlertLimitsTest {
+    private val here = Coords(37.5446, 127.0565)
+    private fun north(meters: Double) = Coords(here.latitude + meters / 111_320.0, here.longitude)
+    private val h = 60 * 60 * 1000L
+    private fun rec(agoMs: Long, at: Coords? = here) = AlertRecord(NOW - agoMs, at?.latitude, at?.longitude)
+
+    @Test
+    fun `an empty log limits nothing`() {
+        assertNull(limitReason(emptyList(), here, NOW, urgent = false, itemCreatedAt = emptyList()))
+    }
+
+    @Test
+    fun `the same region stays quiet for 18 hours, then speaks again`() {
+        // 4h ago: past the 3h gap, still inside the 18h region limit
+        assertEquals("region_limit", limitReason(listOf(rec(4 * h)), here, NOW, false, emptyList()))
+        assertEquals("region_limit", limitReason(listOf(rec(18 * h - 1)), here, NOW, false, emptyList()))
+        assertNull(limitReason(listOf(rec(18 * h)), here, NOW, false, emptyList()))
+    }
+
+    @Test
+    fun `region means within 1km of the last alert`() {
+        assertEquals("region_limit", limitReason(listOf(rec(5 * h)), north(990.0), NOW, false, emptyList()))
+        assertNull(limitReason(listOf(rec(5 * h)), north(1010.0), NOW, false, emptyList()))
+    }
+
+    @Test
+    fun `another region still waits for the minimum gap of 3 hours`() {
+        val far = north(5_000.0)
+        assertEquals("min_gap", limitReason(listOf(rec(3 * h - 1)), far, NOW, false, emptyList()))
+        assertNull(limitReason(listOf(rec(3 * h)), far, NOW, false, emptyList()))
+    }
+
+    @Test
+    fun `three alerts in 24 hours is the cap`() {
+        val far = north(20_000.0)
+        val three = listOf(rec(20 * h, north(3_000.0)), rec(12 * h, north(6_000.0)), rec(4 * h, north(9_000.0)))
+        assertEquals("daily_cap", limitReason(three, far, NOW, false, emptyList()))
+        // the oldest slips out of the 24h window: 2 left, so another may go
+        val slipped = listOf(rec(24 * h, north(3_000.0))) + three.drop(1)
+        assertNull(limitReason(slipped, far, NOW, false, emptyList()))
+    }
+
+    @Test
+    fun `an urgent coupon passes the cap, the gap and the region limit`() {
+        val three = listOf(rec(20 * h), rec(12 * h), rec(1 * h))
+        assertNull(limitReason(three, here, NOW, urgent = true, itemCreatedAt = emptyList()))
+    }
+
+    @Test
+    fun `an item saved after the last alert of the region passes the region limit only`() {
+        val log = listOf(rec(5 * h))
+        assertNull(limitReason(log, here, NOW, false, itemCreatedAt = listOf(NOW - 1 * h)))
+        assertEquals("region_limit", limitReason(log, here, NOW, false, itemCreatedAt = listOf(NOW - 6 * h)))
+        // but not the gap or the cap
+        assertEquals("min_gap", limitReason(listOf(rec(1 * h)), here, NOW, false, itemCreatedAt = listOf(NOW - 30 * 60_000L)))
+    }
+
+    @Test
+    fun `an alert without a position counts for the cap and the gap but not for a region`() {
+        assertNull(limitReason(listOf(rec(5 * h, at = null)), here, NOW, false, emptyList()))
+        assertEquals("min_gap", limitReason(listOf(rec(1 * h, at = null)), here, NOW, false, emptyList()))
+        assertNull(limitReason(listOf(rec(5 * h)), null, NOW, false, emptyList()))
+    }
+
+    @Test
+    fun `records older than a day are pruned`() {
+        val log = listOf(rec(25 * h), rec(24 * h), rec(23 * h))
+        assertEquals(listOf(NOW - 23 * h), pruneAlertLog(log, NOW).map { it.at })
+    }
+}

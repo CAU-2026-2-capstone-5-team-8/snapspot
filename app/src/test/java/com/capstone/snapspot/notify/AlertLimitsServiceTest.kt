@@ -1,0 +1,181 @@
+package com.capstone.snapspot.notify
+
+import com.capstone.snapspot.core.NOW
+import com.capstone.snapspot.core.brandKey
+import com.capstone.snapspot.core.coupon
+import com.capstone.snapspot.core.place
+import com.capstone.snapspot.data.AlertLogStore
+import com.capstone.snapspot.data.Repository
+import com.capstone.snapspot.data.WindowBranch
+import com.capstone.snapspot.data.WindowState
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+
+/** Daily cap, minimum gap, region limit and the one-alert-per-region digest, through [AlertService]. */
+class AlertLimitsServiceTest {
+    @TempDir
+    lateinit var dir: File
+
+    private val h = 60 * 60 * 1000L
+    private var now = NOW
+    private val sb = brandKey("스타벅스")
+    private val ed = brandKey("이디야")
+
+    private fun service(repo: Repository, notifier: Notifier = AlertServiceTest.FakeNotifier(), log: AlertLogStore? = AlertLogStore(File(dir, "log"))) =
+        AlertService(repo, notifier, log = log) { now }
+
+    /** Places `km` kilometers north of 어니언 성수, far enough apart to be different regions. */
+    private fun spot(id: String, km: Double) = place(id = id, latitude = 37.5447 + km / 111.32, longitude = 127.0582)
+
+    private suspend fun window(repo: Repository, vararg branches: Triple<String, String, Pair<Double, Double>>) {
+        val map = branches.associate { (region, brand, at) -> region to WindowBranch("$brand 지점", brandKey(brand), at.first, at.second, false) }
+        repo.saveWindow(WindowState(NOW, null, 90, emptyMap(), map, 0))
+    }
+
+    @Test
+    fun `the same region stays quiet after an alert, even once the place cooldown has passed`() = runTest {
+        val repo = Repository(dir)
+        val notifier = AlertServiceTest.FakeNotifier()
+        val svc = service(repo, notifier)
+        repo.upsertPlace(spot("p1", 0.0))
+        repo.upsertPlace(spot("p2", 0.4))
+        assertTrue(svc.onPlaceEnter("p1")) // p1 and p2 are one region: this is one digest of both
+        assertEquals(1, notifier.shown.size)
+        now += 7 * h
+        assertFalse(svc.onPlaceEnter("p2"))
+        assertEquals(1, notifier.shown.size)
+    }
+
+    @Test
+    fun `another region waits for the 3 hour gap`() = runTest {
+        val repo = Repository(dir)
+        val notifier = AlertServiceTest.FakeNotifier()
+        val svc = service(repo, notifier)
+        repo.upsertPlace(spot("a", 0.0))
+        repo.upsertPlace(spot("b", 8.0))
+        assertTrue(svc.onPlaceEnter("a"))
+        now += 1 * h
+        assertFalse(svc.onPlaceEnter("b"))
+        now += 2 * h
+        assertTrue(svc.onPlaceEnter("b"))
+        assertEquals(2, notifier.shown.size)
+    }
+
+    @Test
+    fun `a fourth alert within a day is dropped`() = runTest {
+        val repo = Repository(dir)
+        val notifier = AlertServiceTest.FakeNotifier()
+        val svc = service(repo, notifier)
+        listOf("a" to 0.0, "b" to 8.0, "c" to 16.0, "d" to 24.0).forEach { (id, km) -> repo.upsertPlace(spot(id, km)) }
+        for (id in listOf("a", "b", "c")) {
+            assertTrue(svc.onPlaceEnter(id))
+            now += 3 * h
+        }
+        assertFalse(svc.onPlaceEnter("d"))
+        assertEquals(3, notifier.shown.size)
+        now += 15 * h // the first alert is more than a day old now
+        assertTrue(svc.onPlaceEnter("d"))
+    }
+
+    @Test
+    fun `a coupon ending within 3 days passes the cap and the gap`() = runTest {
+        val repo = Repository(dir)
+        val notifier = AlertServiceTest.FakeNotifier()
+        val svc = service(repo, notifier)
+        listOf("a" to 0.0, "b" to 8.0, "c" to 16.0).forEach { (id, km) -> repo.upsertPlace(spot(id, km)) }
+        for (id in listOf("a", "b", "c")) {
+            assertTrue(svc.onPlaceEnter(id))
+            now += 3 * h
+        }
+        now -= 3 * h // the third alert was just now
+        repo.upsertCoupon(coupon(id = "urgent", brand = "스타벅스", expiresAt = "2026-10-11"))
+        window(repo, Triple("b|$sb|1", "스타벅스", 38.0 to 127.2))
+        assertTrue(svc.onBranchEnter("b|$sb|1"))
+        assertEquals("snapspot://coupon/urgent", notifier.shown.last().third)
+    }
+
+    @Test
+    fun `an item saved after the last alert of the region passes the region limit`() = runTest {
+        val repo = Repository(dir)
+        val svc = service(repo)
+        repo.upsertPlace(spot("p1", 0.0))
+        assertTrue(svc.onPlaceEnter("p1"))
+        now += 7 * h
+        repo.upsertPlace(spot("p2", 0.4).copy(createdAt = now - 1 * h))
+        assertTrue(svc.onPlaceEnter("p2"))
+    }
+
+    @Test
+    fun `coupons of two brands near each other come as one alert`() = runTest {
+        val repo = Repository(dir)
+        val notifier = AlertServiceTest.FakeNotifier()
+        val svc = service(repo, notifier)
+        repo.upsertCoupon(coupon(id = "c1", brand = "스타벅스", benefit = "아메리카노", expiresAt = "2026-12-31"))
+        repo.upsertCoupon(coupon(id = "c2", brand = "이디야", benefit = "라떼", expiresAt = "2026-11-30"))
+        window(repo, Triple("b|$sb|1", "스타벅스", 37.5446 to 127.0565), Triple("b|$ed|2", "이디야", 37.5450 to 127.0570))
+        assertTrue(svc.onBranchEnter("b|$sb|1"))
+        assertEquals(1, notifier.shown.size)
+        assertEquals("📍 근처예요: 쿠폰 2장", notifier.shown.single().first)
+        assertEquals("snapspot://coupon/c2", notifier.shown.single().third) // the one ending first
+        assertTrue(repo.coupons.value.all { it.lastNotifiedAt == now })
+        assertFalse(svc.onBranchEnter("b|$ed|2")) // already told: brand cooldown, no second alert
+        assertEquals(1, notifier.shown.size)
+    }
+
+    @Test
+    fun `a coupon and a saved place nearby come as one alert`() = runTest {
+        val repo = Repository(dir)
+        val notifier = AlertServiceTest.FakeNotifier()
+        val svc = service(repo, notifier)
+        repo.upsertCoupon(coupon(id = "c1", brand = "스타벅스", expiresAt = "2026-12-31"))
+        repo.upsertPlace(place(id = "p1", latitude = 37.5450, longitude = 127.0570))
+        window(repo, Triple("b|$sb|1", "스타벅스", 37.5446 to 127.0565))
+        assertTrue(svc.onBranchEnter("b|$sb|1"))
+        assertEquals("📍 근처예요: 쿠폰 1장, 저장한 곳 1곳", notifier.shown.single().first)
+        assertEquals(now, repo.places.value.single().lastNotifiedAt)
+    }
+
+    @Test
+    fun `without a log nothing is limited, as before`() = runTest {
+        val repo = Repository(dir)
+        val notifier = AlertServiceTest.FakeNotifier()
+        val svc = service(repo, notifier, log = null)
+        listOf("a" to 0.0, "b" to 8.0, "c" to 16.0, "d" to 24.0).forEach { (id, km) -> repo.upsertPlace(spot(id, km)) }
+        for (id in listOf("a", "b", "c", "d")) assertTrue(svc.onPlaceEnter(id))
+        assertEquals(4, notifier.shown.size)
+    }
+
+    @Test
+    fun `a preview ignores the limits and leaves no record`() = runTest {
+        val repo = Repository(dir)
+        val log = AlertLogStore(File(dir, "log"))
+        val svc = service(repo, log = log)
+        repo.upsertPlace(spot("a", 0.0))
+        assertTrue(svc.onPlaceEnter("a"))
+        assertEquals(1, log.all().size)
+        assertTrue(svc.onPlaceEnter("a", force = true))
+        assertEquals(1, log.all().size)
+    }
+
+    @Test
+    fun `a post that was blocked uses up no limit`() = runTest {
+        val repo = Repository(dir)
+        val log = AlertLogStore(File(dir, "log"))
+        var result = PostResult.PERMISSION_BLOCKED
+        val notifier = object : Notifier {
+            override fun show(id: Int, title: String, body: String, deepLink: String) = result
+        }
+        val svc = service(repo, notifier, log)
+        repo.upsertPlace(spot("a", 0.0))
+        assertFalse(svc.onPlaceEnter("a"))
+        assertEquals(0, log.all().size)
+        result = PostResult.REQUEST_ACCEPTED
+        assertTrue(svc.onPlaceEnter("a"))
+        assertEquals(1, log.all().size)
+    }
+}

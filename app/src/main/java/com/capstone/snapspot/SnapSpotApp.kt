@@ -9,6 +9,7 @@ import com.capstone.snapspot.diagnostics.EventSink
 import com.capstone.snapspot.diagnostics.JsonlEventSink
 import com.capstone.snapspot.geofence.RegistrationStore
 import com.capstone.snapspot.core.fallbackBundleName
+import com.capstone.snapspot.data.AlertLogStore
 import com.capstone.snapspot.data.FileBranchCache
 import com.capstone.snapspot.data.PendingStore
 import com.capstone.snapspot.data.RegionNames
@@ -48,6 +49,8 @@ class AppContainer(ctx: Context) {
     val reader = ShotReader(gemini)
     val branchCache = FileBranchCache(dir)
     val pending = PendingStore(dir)
+    /** When and where alerts were posted: the daily cap, minimum gap and region limit read it. */
+    val alertLog = AlertLogStore(dir)
     val regionNames = RegionNames(dir)
     /** Kakao category paths of saved places, for taste suggestions (worked out on the phone, no AI). */
     val tasteCategories = TasteCategories(dir)
@@ -56,7 +59,7 @@ class AppContainer(ctx: Context) {
     /** Set by the home screen's lifecycle; read by [AlertService]. */
     @Volatile var onScreen = false
     val alerts = AlertService(repo, AndroidNotifier(ctx), onScreen = { onScreen }, bundleName = { b -> regionNames.cached(b.center) ?: fallbackBundleName(b) },
-        history = history, branchName = registration::branchName)
+        history = history, branchName = registration::branchName, log = alertLog)
     val geofenceSync = GeofenceSync(ctx, repo, kakao, branchCache, registration, history)
     val location = LocationTracker(ctx)
 }
