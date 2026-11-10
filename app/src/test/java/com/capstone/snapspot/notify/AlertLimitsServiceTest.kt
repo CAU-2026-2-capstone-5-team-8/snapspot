@@ -100,6 +100,64 @@ class AlertLimitsServiceTest {
     }
 
     @Test
+    fun `a place ending within 3 days passes the region limit, one ending later does not`() = runTest {
+        val repo = Repository(dir)
+        val svc = service(repo)
+        repo.upsertPlace(spot("p1", 0.0))
+        assertTrue(svc.onPlaceEnter("p1"))
+        now += 7 * h // past the place cooldown, still inside the 18h region limit
+        repo.upsertPlace(spot("later", 0.4).copy(endDate = "2026-10-14")) // 4 days left
+        assertFalse(svc.onPlaceEnter("later"))
+        repo.upsertPlace(spot("soon", 0.4).copy(endDate = "2026-10-13")) // 3 days left
+        assertTrue(svc.onPlaceEnter("soon"))
+    }
+
+    @Test
+    fun `a place ending within 3 days passes the daily cap and the gap, one ending later does not`() = runTest {
+        val repo = Repository(dir)
+        val notifier = AlertServiceTest.FakeNotifier()
+        val svc = service(repo, notifier)
+        listOf("a" to 0.0, "b" to 8.0, "c" to 16.0).forEach { (id, km) -> repo.upsertPlace(spot(id, km)) }
+        for (id in listOf("a", "b", "c")) {
+            assertTrue(svc.onPlaceEnter(id))
+            now += 3 * h
+        }
+        now -= 3 * h // the third alert was just now: cap reached and gap not over
+        repo.upsertPlace(spot("later", 24.0).copy(endDate = "2026-10-14"))
+        assertFalse(svc.onPlaceEnter("later"))
+        repo.upsertPlace(spot("soon", 32.0).copy(endDate = "2026-10-13"))
+        assertTrue(svc.onPlaceEnter("soon"))
+        assertEquals(4, notifier.shown.size)
+    }
+
+    @Test
+    fun `a neighborhood alert goes out when just one of its places ends within 3 days`() = runTest {
+        val repo = Repository(dir)
+        val svc = service(repo)
+        repo.upsertPlace(spot("far", 8.0))
+        assertTrue(svc.onPlaceEnter("far")) // starts the 3 hour gap
+        now += 1 * h
+        repo.upsertPlace(place(id = "a", name = "어니언 성수", latitude = 37.5446, longitude = 127.0560))
+        repo.upsertPlace(place(id = "b", name = "로우키", latitude = 37.5450, longitude = 127.0565))
+        repo.upsertPlace(place(id = "c", name = "무비랜드", latitude = 37.5455, longitude = 127.0570))
+        assertFalse(svc.onPlaceEnter("a")) // three places 700m apart make a bundle; the gap holds it back
+        repo.upsertPlace(place(id = "b", name = "로우키", latitude = 37.5450, longitude = 127.0565, endDate = "2026-10-12"))
+        assertTrue(svc.onPlaceEnter("a"))
+    }
+
+    @Test
+    fun `a place ending soon is still held back by its own 6 hour cooldown`() = runTest {
+        val repo = Repository(dir)
+        val svc = service(repo)
+        repo.upsertPlace(spot("u", 0.0).copy(endDate = "2026-10-13"))
+        assertTrue(svc.onPlaceEnter("u"))
+        now += 4 * h // the gap and the region limit would not stop it, the place cooldown does
+        assertFalse(svc.onPlaceEnter("u"))
+        now += 3 * h
+        assertTrue(svc.onPlaceEnter("u"))
+    }
+
+    @Test
     fun `an item saved after the last alert of the region passes the region limit`() = runTest {
         val repo = Repository(dir)
         val svc = service(repo)

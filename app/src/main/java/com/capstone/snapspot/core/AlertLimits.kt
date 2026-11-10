@@ -36,7 +36,7 @@ fun lastRegionAlert(log: List<AlertRecord>, here: Coords?, now: Long): Long? {
 
 /**
  * Why an alert must not go out now, or null when it may: `"daily_cap"`, `"min_gap"` or `"region_limit"`.
- * `urgent` (a coupon ends within [URGENT_DAYS] days) passes all three. An item saved after the region's
+ * `urgent` (a coupon or a place ends within [URGENT_DAYS] days) passes all three. An item saved after the region's
  * last alert (`itemCreatedAt`) passes the region rule only, since the user has not heard of it yet.
  * A skipped alert is dropped, never queued.
  */

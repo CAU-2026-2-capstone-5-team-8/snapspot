@@ -18,6 +18,7 @@ import com.capstone.snapspot.core.digestText
 import com.capstone.snapspot.core.distanceMeters
 import com.capstone.snapspot.core.fallbackBundleName
 import com.capstone.snapspot.core.isActive
+import com.capstone.snapspot.core.isPlaceUrgent
 import com.capstone.snapspot.core.isUrgent
 import com.capstone.snapspot.core.limitReason
 import com.capstone.snapspot.core.model.Coupon
@@ -81,7 +82,7 @@ class AlertService(
      */
     private suspend fun limited(here: Coords?, now: Long, coupons: List<Coupon>, places: List<Place>): String? {
         val store = log ?: return null
-        val urgent = coupons.any { isUrgent(it, now) }
+        val urgent = coupons.any { isUrgent(it, now) } || places.any { isPlaceUrgent(it, now) }
         return limitReason(store.all(), here, now, urgent, coupons.map { it.createdAt } + places.map { it.createdAt })
     }
 
