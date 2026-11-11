@@ -31,7 +31,12 @@ import com.capstone.snapspot.core.tasteSaves
 import com.capstone.snapspot.BuildConfig
 import com.capstone.snapspot.core.WalkPath
 import com.capstone.snapspot.core.branchSpotId
+import com.capstone.snapspot.core.BrandChoice
+import com.capstone.snapspot.core.BrandGroup
 import com.capstone.snapspot.core.brandGroups
+import com.capstone.snapspot.core.routeBrandChoices
+import com.capstone.snapspot.core.routeBrands
+import com.capstone.snapspot.core.toggleCourseBrand
 import com.capstone.snapspot.core.brandKey
 import com.capstone.snapspot.core.bundles
 import com.capstone.snapspot.core.cellOf
@@ -102,6 +107,8 @@ data class BundleItem(
     val selection: RouteSelection? = null,
     val routeReady: Boolean = false,
     val orderedPlaceIds: List<String> = emptyList(),
+    /** The coupon brands the course can take stops from, for the chips under the switch. */
+    val brandChoices: List<BrandChoice> = emptyList(),
 ) {
     val line: List<Coords> get() = listOfNotNull(start) + route.order.indices.map { i -> stopAt(route.order[i], route.picks[i]) }
     val walkKey: String get() = walkKey(start, route.order.indices.map { i -> stopAt(route.order[i], route.picks[i]) })
@@ -116,7 +123,13 @@ data class RoutePlaceRequest(
     val token: Long = System.nanoTime(),
 )
 
-private data class RouteOptions(val withCoupons: Set<String>, val selection: RouteSelection?, val brands: List<String>, val openBundleId: String?)
+private data class RouteOptions(
+    val withCoupons: Set<String>, val selection: RouteSelection?, val groups: List<BrandGroup>, val openBundleId: String?,
+    /** Per course: the brands the user left out of its coupon stops. */
+    val left: Map<String, Set<String>> = emptyMap(),
+) {
+    fun brandsFor(bundleId: String): List<String> = routeBrands(groups, left[bundleId].orEmpty())
+}
 private data class CourseCouponKey(val bundleId: String, val stops: List<Coords>, val brands: List<String>, val edited: Boolean)
 private data class CourseCouponRequest(val key: CourseCouponKey, val places: List<Place>)
 
@@ -191,9 +204,15 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private val _withCoupons = MutableStateFlow<Set<String>>(emptySet())
     val withCoupons: StateFlow<Set<String>> = _withCoupons.asStateFlow()
     private val _routeSelection = MutableStateFlow<RouteSelection?>(null)
-    private val routeOptions = combine(_withCoupons, _routeSelection, c.repo.coupons, here, _openBundle) { on, selection, coupons, _, open ->
-        RouteOptions(on, selection, brandGroups(coupons, System.currentTimeMillis()).map { it.brand }, open)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, RouteOptions(emptySet(), null, emptyList(), null))
+    private val _brandsLeft = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+    private val routeOptions = combine(_withCoupons, _routeSelection, c.repo.coupons, here, _openBundle, _brandsLeft) { values ->
+        @Suppress("UNCHECKED_CAST") val on = values[0] as Set<String>
+        val selection = values[1] as RouteSelection?
+        @Suppress("UNCHECKED_CAST") val coupons = values[2] as List<Coupon>
+        val open = values[4] as String?
+        @Suppress("UNCHECKED_CAST") val left = values[5] as Map<String, Set<String>>
+        RouteOptions(on, selection, brandGroups(coupons, System.currentTimeMillis()), open, left)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, RouteOptions(emptySet(), null, emptyList(), null, emptyMap()))
     private val couponStops = MutableStateFlow<Map<CourseCouponKey, CouponFetch>>(emptyMap())
 
     /** Start from the user only when they are in the neighborhood (within 1km of a member). */
@@ -209,8 +228,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             val orderedStops = orderedIds.map { id -> places.indexOfFirst { it.id == id } }
             val edited = places.map { it.id }.toSet() != b.places.map { it.id }.toSet()
             val start = walkingRouteStart(places, at)
-            val withCoupons = b.id in options.withCoupons && options.brands.isNotEmpty()
-            val key = CourseCouponKey(b.id, places.map { Coords(it.latitude, it.longitude) }, options.brands, edited)
+            val brands = options.brandsFor(b.id)
+            val withCoupons = b.id in options.withCoupons && brands.isNotEmpty()
+            val key = CourseCouponKey(b.id, places.map { Coords(it.latitude, it.longitude) }, brands, edited)
             val fetched = if (withCoupons) found[key] else null
             val coupons = fetched?.stops.orEmpty()
             val stops: List<Stop> = stopsOf(places.map { Coords(it.latitude, it.longitude) }) +
@@ -223,6 +243,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 couponsFailed = (fetched?.failed ?: 0) > 0, routePlaces = places, edited = edited,
                 selectionUnavailable = unavailable, couponsLoading = withCoupons && fetched == null,
                 selection = selection, routeReady = ready, orderedPlaceIds = orderedIds,
+                brandChoices = routeBrandChoices(options.groups, options.left[b.id].orEmpty()),
             )
         }
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -297,9 +318,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         // answer is tied to its places and usable brands, so it cannot leak into another course.
         viewModelScope.launch(Dispatchers.IO) {
             combine(openCourse, routeOptions) { item, options ->
-                if (item == null || item.selection != options.selection || item.bundle.id !in options.withCoupons || options.brands.isEmpty()) null
+                if (item == null || item.selection != options.selection || item.bundle.id !in options.withCoupons || options.brandsFor(item.bundle.id).isEmpty()) null
                 else CourseCouponRequest(
-                    CourseCouponKey(item.bundle.id, item.routePlaces.map { Coords(it.latitude, it.longitude) }, options.brands, item.edited),
+                    CourseCouponKey(item.bundle.id, item.routePlaces.map { Coords(it.latitude, it.longitude) }, options.brandsFor(item.bundle.id), item.edited),
                     item.routePlaces,
                 )
             }.distinctUntilChangedBy { it?.key }.collectLatest { request ->
@@ -480,6 +501,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         val on = _withCoupons.value
         val keep = on.mapNotNull { next(it) }.toSet()
         if (keep != on) _withCoupons.value = keep
+        val left = _brandsLeft.value
+        val keptLeft = left.mapNotNull { (id, keys) -> next(id)?.let { it to keys } }.toMap()
+        if (keptLeft != left) _brandsLeft.value = keptLeft
         lastMembers = members
     }
 
@@ -494,6 +518,12 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleCoupons(bundleId: String) {
         val on = bundleId !in _withCoupons.value
         _withCoupons.value = if (on) _withCoupons.value + bundleId else _withCoupons.value - bundleId
+    }
+
+    /** Leaves a brand out of this course's coupon stops, or puts it back; the course re-plans on its own. */
+    fun toggleCourseBrand(bundleId: String, brandKey: String) {
+        val all = _brandsLeft.value
+        _brandsLeft.value = all + (bundleId to toggleCourseBrand(all[bundleId].orEmpty(), brandKey))
     }
 
     fun refreshPerms() {

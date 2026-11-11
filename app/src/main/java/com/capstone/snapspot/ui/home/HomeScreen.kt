@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -77,6 +79,7 @@ import com.capstone.snapspot.core.BRANCH_RADIUS_M
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.MAP_MIN_SEARCH_ZOOM
 import com.capstone.snapspot.core.URGENT_DAYS
+import com.capstone.snapspot.core.BrandChoice
 import com.capstone.snapspot.core.brandKey
 import com.capstone.snapspot.core.brandKeyOfRegion
 import com.capstone.snapspot.core.couponsForBrand
@@ -335,6 +338,9 @@ fun HomeScreen(
                                     ),
                                 )
                             }
+                        }
+                        if (open.bundle.id in couponsOn && open.brandChoices.isNotEmpty()) item(key = "bundle-brands") {
+                            BrandChips(open.brandChoices, tones, onToggle = { vm.toggleCourseBrand(open.bundle.id, it) })
                         }
                         item(key = "bundle-edit") {
                             Column(Modifier.padding(bottom = SnapSpace.gap), verticalArrangement = Arrangement.spacedBy(SnapSpace.gap)) {
@@ -602,6 +608,34 @@ private fun SuggestionCard(s: Suggestion, onSave: () -> Unit, onDislike: () -> U
             }
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { QuietButton(TASTE_DISLIKE, onDislike) }
         }
+    }
+}
+
+/** The coupon brands a course can take stops from: tap one to leave it out or put it back. All are in by default. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BrandChips(choices: List<BrandChoice>, tones: Map<String, Int>, onToggle: (String) -> Unit) {
+    Column(Modifier.padding(bottom = SnapSpace.gap), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            choices.forEach { c ->
+                val shape = RoundedCornerShape(50)
+                Row(
+                    Modifier
+                        .clip(shape)
+                        .background(if (c.on) SnapColors.ink else SnapColors.surface)
+                        .border(1.dp, if (c.on) SnapColors.ink else SnapColors.line, shape)
+                        .clickable(onClickLabel = if (c.on) "${c.brand} 빼기" else "${c.brand} 넣기") { onToggle(c.key) }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(brandTone(tones[c.key] ?: 0)))
+                    Text(c.brand, style = SnapType.label, color = if (c.on) SnapColors.surface else SnapColors.ink)
+                    if (c.urgent) Text("임박", style = SnapType.meta, color = SnapColors.urgent)
+                }
+            }
+        }
+        if (choices.none { it.on }) Text("고른 브랜드가 없어요. 장소만으로 코스를 만들어요.", style = SnapType.meta)
     }
 }
 

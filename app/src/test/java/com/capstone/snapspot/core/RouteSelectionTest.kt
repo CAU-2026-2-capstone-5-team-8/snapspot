@@ -126,3 +126,51 @@ class RouteSelectionTest {
         }
     }
 }
+
+class RouteBrandsTest {
+    private fun group(key: String, brand: String = key, tier: Tier = Tier.NORMAL, rank: Int = 0) = BrandGroup(key, brand, tier, rank)
+    private val groups = listOf(group("starbucks", "스타벅스", Tier.URGENT, 0), group("oliveyoung", "올리브영", rank = 1), group("cu", "CU", rank = 2))
+
+    @Test
+    fun `every brand is in the course by default`() {
+        assertEquals(listOf("스타벅스", "올리브영", "CU"), routeBrands(groups, emptySet()))
+        assertEquals(listOf(true, true, true), routeBrandChoices(groups, emptySet()).map { it.on })
+    }
+
+    @Test
+    fun `a brand left out is not asked for but its chip stays`() {
+        assertEquals(listOf("스타벅스", "CU"), routeBrands(groups, setOf("oliveyoung")))
+        val choices = routeBrandChoices(groups, setOf("oliveyoung"))
+        assertEquals(listOf("스타벅스", "올리브영", "CU"), choices.map { it.brand })
+        assertEquals(listOf(true, false, true), choices.map { it.on })
+    }
+
+    @Test
+    fun `leaving out every brand leaves no brand query`() {
+        assertEquals(emptyList<String>(), routeBrands(groups, setOf("starbucks", "oliveyoung", "cu")))
+    }
+
+    @Test
+    fun `a key that is not a brand of the groups changes nothing`() {
+        assertEquals(listOf("스타벅스", "올리브영", "CU"), routeBrands(groups, setOf("gone")))
+    }
+
+    @Test
+    fun `an urgent brand is marked`() {
+        assertEquals(listOf(true, false, false), routeBrandChoices(groups, emptySet()).map { it.urgent })
+    }
+
+    @Test
+    fun `tapping a chip twice puts the brand back`() {
+        val once = toggleCourseBrand(emptySet(), "cu")
+        assertEquals(setOf("cu"), once)
+        assertEquals(emptySet<String>(), toggleCourseBrand(once, "cu"))
+        assertEquals(setOf("cu", "oliveyoung"), toggleCourseBrand(once, "oliveyoung"))
+    }
+
+    @Test
+    fun `a brand that gets its first coupon later is in by default`() {
+        val later = groups + group("gs25", "GS25", rank = 3)
+        assertEquals(listOf("스타벅스", "CU", "GS25"), routeBrands(later, setOf("oliveyoung")))
+    }
+}
