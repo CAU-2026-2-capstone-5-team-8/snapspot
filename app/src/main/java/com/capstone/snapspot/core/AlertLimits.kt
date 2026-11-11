@@ -25,10 +25,19 @@ const val URGENT_EXTRA_PER_DAY = 3
 
 /**
  * An alert that was really posted. No position when the event carried none. `urgent`: it went out on the
- * extra allowance for urgent items (older records without the field read as normal).
+ * extra allowance for urgent items. `place`: it was a place alert (a place, a neighborhood of places, or
+ * a digest of places only); the rest are coupon alerts. Each kind is counted against its own limits, so a
+ * place alert never holds back a coupon alert nearby (and the other way round). Older records without
+ * these fields read as normal coupon alerts.
  */
 @Serializable
-data class AlertRecord(val at: Long, val latitude: Double? = null, val longitude: Double? = null, val urgent: Boolean = false) {
+data class AlertRecord(
+    val at: Long,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val urgent: Boolean = false,
+    val place: Boolean = false,
+) {
     val position: Coords? get() = if (latitude != null && longitude != null) Coords(latitude, longitude) else null
 }
 
@@ -45,11 +54,12 @@ fun lastRegionAlert(log: List<AlertRecord>, here: Coords?, now: Long): Long? {
 
 /**
  * The normal limits: `"daily_cap"`, `"min_gap"` or `"region_limit"`, or null when an alert may go out.
- * Alerts that used the urgent allowance are not counted here. An item saved after the region's last alert
- * (`itemCreatedAt`) passes the region rule only, since the user has not heard of it yet.
+ * Only alerts of the same kind count (`place` = a place alert, else a coupon alert), and alerts that used
+ * the urgent allowance are not counted. An item saved after the region's last alert (`itemCreatedAt`)
+ * passes the region rule only, since the user has not heard of it yet.
  */
-fun normalLimitReason(log: List<AlertRecord>, here: Coords?, now: Long, itemCreatedAt: List<Long>): String? {
-    val normal = log.filterNot { it.urgent }
+fun normalLimitReason(log: List<AlertRecord>, here: Coords?, now: Long, itemCreatedAt: List<Long>, place: Boolean = false): String? {
+    val normal = log.filter { !it.urgent && it.place == place }
     if (normal.count { now - it.at < DAILY_WINDOW_MS } >= DAILY_ALERT_CAP) return "daily_cap"
     val last = normal.maxOfOrNull { it.at }
     if (last != null && now - last < MIN_ALERT_GAP_MS) return "min_gap"
@@ -58,7 +68,7 @@ fun normalLimitReason(log: List<AlertRecord>, here: Coords?, now: Long, itemCrea
     return "region_limit"
 }
 
-/** How many alerts went out on the urgent allowance in the last [DAILY_WINDOW_MS]. */
+/** How many alerts went out on the urgent allowance in the last [DAILY_WINDOW_MS], of either kind. */
 fun urgentAlertsInLastDay(log: List<AlertRecord>, now: Long): Int = log.count { it.urgent && now - it.at < DAILY_WINDOW_MS }
 
 /**
@@ -67,12 +77,15 @@ fun urgentAlertsInLastDay(log: List<AlertRecord>, now: Long): Int = log.count { 
  * on the urgent allowance, up to [URGENT_EXTRA_PER_DAY] per day; after that the reason is `"urgent_cap"`.
  * A skipped alert is dropped, never queued.
  */
-fun limitReason(log: List<AlertRecord>, here: Coords?, now: Long, urgent: Boolean, itemCreatedAt: List<Long>): String? {
-    val normal = normalLimitReason(log, here, now, itemCreatedAt) ?: return null
+fun limitReason(
+    log: List<AlertRecord>, here: Coords?, now: Long, urgent: Boolean, itemCreatedAt: List<Long>, place: Boolean = false,
+): String? {
+    val normal = normalLimitReason(log, here, now, itemCreatedAt, place) ?: return null
     if (!urgent) return normal
     return if (urgentAlertsInLastDay(log, now) < URGENT_EXTRA_PER_DAY) null else "urgent_cap"
 }
 
 /** True when this alert goes out only because of the urgent allowance, so its record must say `urgent`. */
-fun usesUrgentQuota(log: List<AlertRecord>, here: Coords?, now: Long, urgent: Boolean, itemCreatedAt: List<Long>): Boolean =
-    urgent && normalLimitReason(log, here, now, itemCreatedAt) != null
+fun usesUrgentQuota(
+    log: List<AlertRecord>, here: Coords?, now: Long, urgent: Boolean, itemCreatedAt: List<Long>, place: Boolean = false,
+): Boolean = urgent && normalLimitReason(log, here, now, itemCreatedAt, place) != null

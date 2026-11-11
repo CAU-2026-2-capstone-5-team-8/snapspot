@@ -168,6 +168,95 @@ class AlertLimitsServiceTest {
         assertEquals("📍 저장해 둔 카페 근처예요", notifier.shown.last().first)
     }
 
+    /** Three saved places 700m apart in a chain: one neighborhood of places. */
+    private suspend fun seongsu(repo: Repository) {
+        repo.upsertPlace(place(id = "a", name = "어니언 성수", latitude = 37.5446, longitude = 127.0560))
+        repo.upsertPlace(place(id = "b", name = "로우키", latitude = 37.5450, longitude = 127.0565))
+        repo.upsertPlace(place(id = "c", name = "무비랜드", latitude = 37.5455, longitude = 127.0570))
+    }
+
+    @Test
+    fun `a neighborhood alert no longer holds back the coupon alert of a branch nearby`() = runTest {
+        val repo = Repository(dir)
+        val notifier = AlertServiceTest.FakeNotifier()
+        val svc = service(repo, notifier)
+        seongsu(repo)
+        repo.upsertCoupon(coupon(id = "c1", brand = "스타벅스", expiresAt = "2026-12-31"))
+        window(repo, Triple("b|$sb|1", "스타벅스", 37.5446 to 127.0565))
+        assertTrue(svc.onPlaceEnter("a"))
+        assertTrue(notifier.shown.single().third.startsWith("snapspot://bundle/")) // the neighborhood alert
+        now += 20 * 60_000L // minutes later, inside the old 3 hour gap and the 1km region
+        assertTrue(svc.onBranchEnter("b|$sb|1"))
+        assertEquals(2, notifier.shown.size)
+        assertEquals("snapspot://coupon/c1", notifier.shown.last().third)
+    }
+
+    @Test
+    fun `when the coupon side goes first, the digest takes the neighborhood too and nothing doubles`() = runTest {
+        val repo = Repository(dir)
+        val notifier = AlertServiceTest.FakeNotifier()
+        val svc = service(repo, notifier)
+        seongsu(repo)
+        repo.upsertCoupon(coupon(id = "c1", brand = "스타벅스", expiresAt = "2026-12-31"))
+        window(repo, Triple("b|$sb|1", "스타벅스", 37.5446 to 127.0565))
+        assertTrue(svc.onBranchEnter("b|$sb|1"))
+        assertEquals(1, notifier.shown.size)
+        assertFalse(svc.onPlaceEnter("a")) // the places were told about already
+        assertEquals(1, notifier.shown.size)
+    }
+
+    @Test
+    fun `using up the place limits does not stop coupon alerts, and using up the coupon limits does not stop place alerts`() = runTest {
+        val repo = Repository(dir)
+        val notifier = AlertServiceTest.FakeNotifier()
+        val svc = service(repo, notifier)
+        useUpNormalLimits(repo, svc) // three place alerts, the place cap is reached
+        repo.upsertPlace(spot("again", 40.0))
+        assertFalse(svc.onPlaceEnter("again")) // the place side is still stopped
+        repo.upsertCoupon(coupon(id = "k1", brand = "스타벅스", expiresAt = "2026-12-31"))
+        window(repo, Triple("b|$sb|1", "스타벅스", 38.2 to 127.3))
+        assertTrue(svc.onBranchEnter("b|$sb|1")) // the coupon side is not
+        // the other way round, with a fresh log
+        val repo2 = Repository(File(dir, "second"))
+        val svc2 = service(repo2, notifier, log = AlertLogStore(File(dir, "log2")))
+        val brands = listOf("스타벅스" to 38.0, "이디야" to 38.2, "메가커피" to 38.4, "투썸플레이스" to 38.6)
+        brands.forEachIndexed { i, (brand, _) ->
+            repo2.upsertCoupon(coupon(id = "q$i", brand = brand, expiresAt = "2026-12-31"))
+        }
+        repo2.saveWindow(WindowState(NOW, null, 90, emptyMap(), brands.mapIndexed { i, (brand, lat) ->
+            "b|${brandKey(brand)}|$i" to WindowBranch("$brand 지점", brandKey(brand), lat, 127.3, false)
+        }.toMap(), 0))
+        for (i in 0..2) {
+            assertTrue(svc2.onBranchEnter("b|${brandKey(brands[i].first)}|$i"))
+            now += 3 * h
+        }
+        now -= 3 * h
+        assertFalse(svc2.onBranchEnter("b|${brandKey(brands[3].first)}|3")) // the coupon cap is reached
+        repo2.upsertPlace(spot("free", 0.0))
+        assertTrue(svc2.onPlaceEnter("free")) // a place alert still goes out
+    }
+
+    @Test
+    fun `each kind of alert is recorded under its own kind`() = runTest {
+        suspend fun kindOf(sub: String, setup: suspend (Repository) -> Unit, enter: suspend (AlertService) -> Boolean): Boolean {
+            val repo = Repository(File(dir, "repo-$sub"))
+            val store = AlertLogStore(File(dir, "log-$sub"))
+            setup(repo)
+            assertTrue(enter(service(repo, log = store)))
+            return store.all().single().place
+        }
+        // a place, a neighborhood of places and a digest of places only: place alerts
+        assertTrue(kindOf("place", { it.upsertPlace(spot("p", 0.0)) }, { it.onPlaceEnter("p") }))
+        assertTrue(kindOf("bundle", { seongsu(it) }, { it.onPlaceEnter("a") }))
+        assertTrue(kindOf("places", { it.upsertPlace(spot("p1", 0.0)); it.upsertPlace(spot("p2", 0.4)) }, { it.onPlaceEnter("p1") }))
+        // a coupon, and a digest with a coupon in it: coupon alerts
+        suspend fun addCoupon(r: Repository) = r.upsertCoupon(coupon(id = "k", brand = "스타벅스", expiresAt = "2026-12-31"))
+        assertEquals(false, kindOf("coupon", { addCoupon(it); window(it, Triple("b|$sb|1", "스타벅스", 37.5446 to 127.0565)) }, { it.onBranchEnter("b|$sb|1") }))
+        assertEquals(false, kindOf("mixed", {
+            addCoupon(it); it.upsertPlace(spot("near", 0.3)); window(it, Triple("b|$sb|1", "스타벅스", 37.5447 to 127.0582))
+        }, { it.onBranchEnter("b|$sb|1") }))
+    }
+
     @Test
     fun `a place ending within 3 days passes the region limit, one ending later does not`() = runTest {
         val repo = Repository(dir)

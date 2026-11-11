@@ -81,21 +81,24 @@ class AlertService(
      * Daily cap, minimum gap and region limit (core/AlertLimits.kt). Null = may go out. Previews and a
      * service without a log are never limited. A limited alert is dropped, not queued.
      */
-    private suspend fun limited(here: Coords?, now: Long, coupons: List<Coupon>, places: List<Place>): Limit {
+    private suspend fun limited(here: Coords?, now: Long, coupons: List<Coupon>, places: List<Place>, place: Boolean): Limit {
         val store = log ?: return Limit(null)
         val urgent = coupons.any { isUrgent(it, now) } || places.any { isPlaceUrgent(it, now) }
         val records = store.all()
         val created = coupons.map { it.createdAt } + places.map { it.createdAt }
-        val reason = limitReason(records, here, now, urgent, created)
-        return Limit(reason, reason == null && usesUrgentQuota(records, here, now, urgent, created))
+        val reason = limitReason(records, here, now, urgent, created, place)
+        return Limit(reason, reason == null && usesUrgentQuota(records, here, now, urgent, created, place), place)
     }
 
-    /** `reason` null = may go out; `urgentQuota` = it goes out only on the extra allowance for urgent items. */
-    private class Limit(val reason: String?, val urgentQuota: Boolean = false)
+    /**
+     * `reason` null = may go out; `urgentQuota` = it goes out only on the extra allowance for urgent items;
+     * `place` = which kind of alert it is (a place alert or a coupon alert), counted against its own limits.
+     */
+    private class Limit(val reason: String?, val urgentQuota: Boolean = false, val place: Boolean = false)
 
-    /** Remembers a posted alert's position and time for the limits; `urgent` when it used the urgent allowance. */
-    private suspend fun record(here: Coords?, now: Long, urgent: Boolean) {
-        log?.add(AlertRecord(now, here?.latitude, here?.longitude, urgent))
+    /** Remembers a posted alert's position, time and kind for the limits; `urgent` when it used the urgent allowance. */
+    private suspend fun record(here: Coords?, now: Long, limit: Limit) {
+        log?.add(AlertRecord(now, here?.latitude, here?.longitude, limit.urgentQuota, limit.place))
     }
 
     /** Brands that have a registered branch within the region radius of `entry`. */
@@ -105,14 +108,14 @@ class AlertService(
             .map { it.brandKey }.toSet()
 
     /** One alert for the whole region: coupons of several brands and saved places together. */
-    private suspend fun postDigest(d: Digest, entry: Coords, now: Long, t: Trace, urgentQuota: Boolean): Boolean {
+    private suspend fun postDigest(d: Digest, entry: Coords, now: Long, t: Trace, limit: Limit): Boolean {
         val (title, body) = digestText(d, now)
         if (!post(d.coupons.firstOrNull()?.id?.hashCode() ?: d.places.first().id.hashCode(), title, body, digestLink(d, now), t, false)) return false
         val couponIds = repo.coupons.value.filter { brandKey(it.brand) in d.brandKeys && isActive(it, now) }.map { it.id }
         cooldown {
             if (couponIds.isNotEmpty()) repo.updateCoupons(couponIds) { it.copy(lastNotifiedAt = now) }
             if (d.places.isNotEmpty()) repo.markPlacesNotified(d.places.map { it.id }.toSet(), now)
-            record(entry, now, urgentQuota)
+            record(entry, now, limit)
         }
         return true
     }
@@ -128,13 +131,14 @@ class AlertService(
         if (bundle != null) {
             if (!force && bundle.places.any { p -> p.lastNotifiedAt?.let { now - it < PLACE_COOLDOWN_MS } == true })
                 return@withLock suppressed(t, "bundle_cooldown")
-            val limit = if (force) Limit(null) else limited(here, now, emptyList(), bundle.places)
+            // A neighborhood of saved places is a place alert: it has its own limits, apart from coupon alerts.
+            val limit = if (force) Limit(null) else limited(here, now, emptyList(), bundle.places, place = true)
             limit.reason?.let { return@withLock suppressed(t, it) }
             val (title, body) = bundleAlertText(bundleName(bundle), bundle, placeId, now)
             if (!post(bundle.id.hashCode(), title, body, "snapspot://bundle/$placeId", t, force)) return@withLock false
             if (!force) cooldown {
                 repo.markPlacesNotified(bundle.places.map { it.id }.toSet(), now)
-                record(here, now, limit.urgentQuota)
+                record(here, now, limit)
             }
             return@withLock true
         }
@@ -144,18 +148,19 @@ class AlertService(
             // Coupons of nearby brands and saved places around here go out together as one alert.
             val digest = regionDigest(here, places, repo.coupons.value, nearBrandKeys(here), now)
             if (digest.size >= 2) {
-                val digestLimit = limited(here, now, digest.coupons, digest.places)
+                // With a coupon in it, it counts as a coupon alert; places only, as a place alert.
+                val digestLimit = limited(here, now, digest.coupons, digest.places, place = digest.coupons.isEmpty())
                 digestLimit.reason?.let { return@withLock suppressed(t, it) }
-                return@withLock postDigest(digest, here, now, t, digestLimit.urgentQuota)
+                return@withLock postDigest(digest, here, now, t, digestLimit)
             }
-            limit = limited(here, now, emptyList(), listOf(place))
+            limit = limited(here, now, emptyList(), listOf(place), place = true)
             limit.reason?.let { return@withLock suppressed(t, it) }
         }
         val (title, body) = placeAlertText(place, now)
         if (!post(place.id.hashCode(), title, body, "snapspot://place/${place.id}", t, force)) return@withLock false
         if (!force) cooldown {
             repo.markPlaceNotified(place.id, now)
-            record(here, now, limit.urgentQuota)
+            record(here, now, limit)
         }
         true
     }
@@ -175,19 +180,19 @@ class AlertService(
             // Other brands' coupons and saved places around this branch go out together as one alert.
             val digest = regionDigest(here, repo.places.value, coupons, nearBrandKeys(here) + key, now)
             if (digest.size >= 2) {
-                val digestLimit = limited(here, now, digest.coupons, digest.places)
+                val digestLimit = limited(here, now, digest.coupons, digest.places, place = digest.coupons.isEmpty())
                 digestLimit.reason?.let { return@withLock suppressed(t, it) }
-                return@withLock postDigest(digest, here, now, t, digestLimit.urgentQuota)
+                return@withLock postDigest(digest, here, now, t, digestLimit)
             }
         }
-        val limit = if (force) Limit(null) else limited(here, now, usable, emptyList())
+        val limit = if (force) Limit(null) else limited(here, now, usable, emptyList(), place = false)
         limit.reason?.let { return@withLock suppressed(t, it) }
         val name = branchName(regionId, trace.attemptId) ?: branch?.name ?: usable.first().brand
         val (title, body) = couponAlertText(name, usable, now)
         if (!post(key.hashCode(), title, body, "snapspot://coupon/${usable.first().id}", t, force)) return@withLock false
         if (!force) cooldown {
             repo.updateCoupons(usable.map { it.id }) { it.copy(lastNotifiedAt = now) }
-            record(here, now, limit.urgentQuota)
+            record(here, now, limit)
         }
         true
     }

@@ -90,6 +90,53 @@ class AlertLimitsTest {
         assertNull(normalLimitReason(onlyExtras, here, NOW, emptyList()))
     }
 
+    private fun placeRec(agoMs: Long, at: Coords? = here) = AlertRecord(NOW - agoMs, at?.latitude, at?.longitude, place = true)
+
+    @Test
+    fun `place alerts and coupon alerts are counted apart, in both directions`() {
+        val threeCoupons = listOf(rec(20 * h), rec(12 * h), rec(5 * h))
+        assertEquals("daily_cap", limitReason(threeCoupons, here, NOW, false, emptyList()))
+        assertNull(limitReason(threeCoupons, here, NOW, false, emptyList(), place = true))
+        val threePlaces = listOf(placeRec(20 * h), placeRec(12 * h), placeRec(5 * h))
+        assertEquals("daily_cap", limitReason(threePlaces, here, NOW, false, emptyList(), place = true))
+        assertNull(limitReason(threePlaces, here, NOW, false, emptyList()))
+    }
+
+    @Test
+    fun `the gap and the region limit of one kind do not hold back the other kind`() {
+        val couponNearby = listOf(rec(1 * h))
+        assertEquals("min_gap", limitReason(couponNearby, here, NOW, false, emptyList()))
+        assertNull(limitReason(couponNearby, here, NOW, false, emptyList(), place = true))
+        val placeNearby = listOf(placeRec(5 * h))
+        assertEquals("region_limit", limitReason(placeNearby, here, NOW, false, emptyList(), place = true))
+        assertNull(limitReason(placeNearby, here, NOW, false, emptyList()))
+    }
+
+    @Test
+    fun `records without a kind read as coupon alerts`() {
+        assertEquals("min_gap", limitReason(listOf(rec(1 * h)), here, NOW, false, emptyList(), place = false))
+        assertNull(limitReason(listOf(rec(1 * h)), here, NOW, false, emptyList(), place = true))
+    }
+
+    @Test
+    fun `the urgent allowance is shared by both kinds`() {
+        val threePlaces = listOf(placeRec(20 * h), placeRec(12 * h), placeRec(5 * h))
+        val extras = listOf(urgentRec(10 * h), urgentRec(6 * h)) + AlertRecord(NOW - 2 * h, here.latitude, here.longitude, urgent = true, place = true)
+        assertEquals(3, urgentAlertsInLastDay(extras, NOW))
+        // a place alert and a coupon alert alike find the allowance used up
+        assertEquals("urgent_cap", limitReason(threePlaces + extras, here, NOW, true, emptyList(), place = true))
+        val threeCoupons = listOf(rec(20 * h), rec(12 * h), rec(5 * h))
+        assertEquals("urgent_cap", limitReason(threeCoupons + extras, here, NOW, true, emptyList()))
+    }
+
+    @Test
+    fun `the urgent allowance is spent only when the limits of that alert's own kind stop it`() {
+        val threePlaces = listOf(placeRec(20 * h), placeRec(12 * h), placeRec(5 * h))
+        assertTrue(usesUrgentQuota(threePlaces, here, NOW, urgent = true, itemCreatedAt = emptyList(), place = true))
+        assertEquals(false, usesUrgentQuota(threePlaces, here, NOW, urgent = true, itemCreatedAt = emptyList(), place = false))
+        assertNull(limitReason(threePlaces, here, NOW, true, emptyList(), place = false))
+    }
+
     @Test
     fun `an item saved after the last alert of the region passes the region limit only`() {
         val log = listOf(rec(5 * h))
