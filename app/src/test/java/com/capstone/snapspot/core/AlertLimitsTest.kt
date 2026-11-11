@@ -138,6 +138,42 @@ class AlertLimitsTest {
     }
 
     @Test
+    fun `evidence counts the alerts of its own kind only, with the minutes since the last one`() {
+        val log = listOf(rec(20 * h), rec(5 * h), placeRec(1 * h), urgentRec(2 * h))
+        val coupon = limitEvidence(log, here, NOW, place = false, urgent = false, coupons = 2, places = 1)
+        assertEquals("coupon", coupon.kind)
+        assertEquals(2, coupon.normalToday)
+        assertEquals(300, coupon.sinceLastMin)
+        assertEquals(1, coupon.urgentToday) // the allowance is shared by both kinds
+        assertEquals(2, coupon.coupons)
+        assertEquals(1, coupon.places)
+        val place = limitEvidence(log, here, NOW, place = true, urgent = true, coupons = 0, places = 3)
+        assertEquals("place", place.kind)
+        assertEquals(1, place.normalToday)
+        assertEquals(60, place.sinceLastMin)
+        assertTrue(place.urgent)
+    }
+
+    @Test
+    fun `evidence says nothing about the last alert or the distance when there is none`() {
+        val none = limitEvidence(emptyList(), here, NOW, place = false, urgent = false, coupons = 1, places = 0)
+        assertEquals(0, none.normalToday)
+        assertNull(none.sinceLastMin)
+        assertNull(none.nearestM)
+        // no position of the new alert, or an alert older than the 18 hour region limit
+        assertNull(limitEvidence(listOf(rec(2 * h)), null, NOW, place = false, urgent = false, coupons = 1, places = 0).nearestM)
+        assertNull(limitEvidence(listOf(rec(19 * h)), here, NOW, place = false, urgent = false, coupons = 1, places = 0).nearestM)
+    }
+
+    @Test
+    fun `evidence gives the distance to the nearest alert of the last 18 hours, even beyond the region radius`() {
+        val log = listOf(rec(2 * h, at = north(1500.0)), rec(3 * h, at = north(4000.0)))
+        // the test helper moves 111,320 m per degree, haversine uses a slightly different earth: allow a few meters
+        assertEquals(1500.0, limitEvidence(log, here, NOW, place = false, urgent = false, coupons = 1, places = 0).nearestM!!.toDouble(), 5.0)
+        assertEquals(500.0, limitEvidence(log, north(1000.0), NOW, place = false, urgent = false, coupons = 1, places = 0).nearestM!!.toDouble(), 5.0)
+    }
+
+    @Test
     fun `an item saved after the last alert of the region passes the region limit only`() {
         val log = listOf(rec(5 * h))
         assertNull(limitReason(log, here, NOW, false, itemCreatedAt = listOf(NOW - 1 * h)))

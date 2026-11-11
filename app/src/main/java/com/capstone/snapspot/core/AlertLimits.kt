@@ -4,6 +4,7 @@
  */
 package com.capstone.snapspot.core
 
+import com.capstone.snapspot.diagnostics.LimitEvidence
 import kotlinx.serialization.Serializable
 
 /** Within this distance of the last alert's position, and within [REGION_LIMIT_MS], it is the same region. */
@@ -83,6 +84,31 @@ fun limitReason(
     val normal = normalLimitReason(log, here, now, itemCreatedAt, place) ?: return null
     if (!urgent) return normal
     return if (urgentAlertsInLastDay(log, now) < URGENT_EXTRA_PER_DAY) null else "urgent_cap"
+}
+
+/**
+ * What the limits saw, for the developer diagnostics (docs/알림-한도-측정.md). Counts the same records the
+ * normal limits count: alerts of this `place` kind that did not use the urgent allowance.
+ */
+fun limitEvidence(
+    log: List<AlertRecord>, here: Coords?, now: Long, place: Boolean, urgent: Boolean, coupons: Int, places: Int,
+): LimitEvidence {
+    val normal = log.filter { !it.urgent && it.place == place }
+    val last = normal.maxOfOrNull { it.at }
+    val nearest = if (here == null) null else normal
+        .filter { now - it.at < REGION_LIMIT_MS }
+        .mapNotNull { r -> r.position?.let { distanceMeters(it, here) } }
+        .minOrNull()
+    return LimitEvidence(
+        kind = if (place) "place" else "coupon",
+        urgent = urgent,
+        normalToday = normal.count { now - it.at < DAILY_WINDOW_MS },
+        urgentToday = urgentAlertsInLastDay(log, now),
+        sinceLastMin = last?.let { ((now - it) / 60_000L).toInt() },
+        nearestM = nearest?.toInt(),
+        coupons = coupons,
+        places = places,
+    )
 }
 
 /** True when this alert goes out only because of the urgent allowance, so its record must say `urgent`. */
