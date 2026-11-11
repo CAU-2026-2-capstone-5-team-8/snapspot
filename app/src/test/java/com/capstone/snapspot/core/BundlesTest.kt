@@ -72,6 +72,22 @@ class BundlesTest {
     }
 
     @Test
+    fun `a bundle with a place ending within 3 days puts it first with its deadline and marks the title`() {
+        val b = bundles(listOf(at("a", 0.0, name = "어니언 성수"), at("b", 300.0, name = "무비랜드", endDate = "2026-10-12"), at("c", 100.0, name = "로우키")), NOW).single()
+        val (title, body) = bundleAlertText("성수동", b, "a", NOW)
+        assertEquals("⏰ 마감 임박 · 성수동에 가 볼 곳 3곳이 있어요", title)
+        assertEquals("무비랜드(D-2), 어니언 성수 외 1곳", body)
+    }
+
+    @Test
+    fun `a bundle without urgent places keeps its plain alert`() {
+        val b = bundles(listOf(at("a", 0.0, name = "어니언 성수"), at("b", 300.0, name = "무비랜드", endDate = "2026-10-14"), at("c", 100.0, name = "로우키")), NOW).single()
+        val (title, body) = bundleAlertText("성수동", b, "a", NOW)
+        assertEquals("📍 성수동에 가 볼 곳 3곳이 있어요", title)
+        assertEquals("어니언 성수, 로우키 외 1곳", body)
+    }
+
+    @Test
     fun `fallback name uses the place nearest the center`() {
         val b = bundles(listOf(at("a", 0.0, name = "가"), at("b", 100.0, name = "나"), at("c", 200.0, name = "다")), NOW).single()
         assertEquals("나 근처", fallbackBundleName(b))

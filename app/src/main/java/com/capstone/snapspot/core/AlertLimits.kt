@@ -1,0 +1,91 @@
+/**
+ * How often alerts may reach the user (docs/수정사항.pdf, 알림 피로도). Pure, so tests cover every rule.
+ * Walking through a neighborhood should cost one alert, not one per brand, and a busy day a few, not dozens.
+ */
+package com.capstone.snapspot.core
+
+import kotlinx.serialization.Serializable
+
+/** Within this distance of the last alert's position, and within [REGION_LIMIT_MS], it is the same region. */
+const val REGION_RADIUS_M = 1000.0
+const val REGION_LIMIT_MS = 18 * 60 * 60 * 1000L
+
+/** At most this many alerts in any [DAILY_WINDOW_MS]. */
+const val DAILY_ALERT_CAP = 3
+const val DAILY_WINDOW_MS = 24 * 60 * 60 * 1000L
+
+/** Between two alerts, wherever they are. */
+const val MIN_ALERT_GAP_MS = 3 * 60 * 60 * 1000L
+
+/**
+ * Alerts that hold an item ending within [URGENT_DAYS] days may go out this many more times per
+ * [DAILY_WINDOW_MS] once the normal limits above stop them. They do not use up the normal limits.
+ */
+const val URGENT_EXTRA_PER_DAY = 3
+
+/**
+ * An alert that was really posted. No position when the event carried none. `urgent`: it went out on the
+ * extra allowance for urgent items. `place`: it was a place alert (a place, a neighborhood of places, or
+ * a digest of places only); the rest are coupon alerts. Each kind is counted against its own limits, so a
+ * place alert never holds back a coupon alert nearby (and the other way round). Older records without
+ * these fields read as normal coupon alerts.
+ */
+@Serializable
+data class AlertRecord(
+    val at: Long,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val urgent: Boolean = false,
+    val place: Boolean = false,
+) {
+    val position: Coords? get() = if (latitude != null && longitude != null) Coords(latitude, longitude) else null
+}
+
+/** Records still needed for the rules; older ones can go. */
+fun pruneAlertLog(log: List<AlertRecord>, now: Long): List<AlertRecord> = log.filter { now - it.at < DAILY_WINDOW_MS }
+
+/** The latest alert still counting for this region, or null when the region is quiet. */
+fun lastRegionAlert(log: List<AlertRecord>, here: Coords?, now: Long): Long? {
+    if (here == null) return null
+    return log.filter { r ->
+        now - r.at < REGION_LIMIT_MS && r.position?.let { distanceMeters(it, here) <= REGION_RADIUS_M } == true
+    }.maxOfOrNull { it.at }
+}
+
+/**
+ * The normal limits: `"daily_cap"`, `"min_gap"` or `"region_limit"`, or null when an alert may go out.
+ * Only alerts of the same kind count (`place` = a place alert, else a coupon alert), and alerts that used
+ * the urgent allowance are not counted. An item saved after the region's last alert (`itemCreatedAt`)
+ * passes the region rule only, since the user has not heard of it yet.
+ */
+fun normalLimitReason(log: List<AlertRecord>, here: Coords?, now: Long, itemCreatedAt: List<Long>, place: Boolean = false): String? {
+    val normal = log.filter { !it.urgent && it.place == place }
+    if (normal.count { now - it.at < DAILY_WINDOW_MS } >= DAILY_ALERT_CAP) return "daily_cap"
+    val last = normal.maxOfOrNull { it.at }
+    if (last != null && now - last < MIN_ALERT_GAP_MS) return "min_gap"
+    val regionLast = lastRegionAlert(normal, here, now) ?: return null
+    if (itemCreatedAt.any { it > regionLast }) return null
+    return "region_limit"
+}
+
+/** How many alerts went out on the urgent allowance in the last [DAILY_WINDOW_MS], of either kind. */
+fun urgentAlertsInLastDay(log: List<AlertRecord>, now: Long): Int = log.count { it.urgent && now - it.at < DAILY_WINDOW_MS }
+
+/**
+ * Why an alert must not go out now, or null when it may. The normal limits come first. An alert that holds
+ * an `urgent` item (a coupon or a place ending within [URGENT_DAYS] days) that they stop may still go out
+ * on the urgent allowance, up to [URGENT_EXTRA_PER_DAY] per day; after that the reason is `"urgent_cap"`.
+ * A skipped alert is dropped, never queued.
+ */
+fun limitReason(
+    log: List<AlertRecord>, here: Coords?, now: Long, urgent: Boolean, itemCreatedAt: List<Long>, place: Boolean = false,
+): String? {
+    val normal = normalLimitReason(log, here, now, itemCreatedAt, place) ?: return null
+    if (!urgent) return normal
+    return if (urgentAlertsInLastDay(log, now) < URGENT_EXTRA_PER_DAY) null else "urgent_cap"
+}
+
+/** True when this alert goes out only because of the urgent allowance, so its record must say `urgent`. */
+fun usesUrgentQuota(
+    log: List<AlertRecord>, here: Coords?, now: Long, urgent: Boolean, itemCreatedAt: List<Long>, place: Boolean = false,
+): Boolean = urgent && normalLimitReason(log, here, now, itemCreatedAt, place) != null

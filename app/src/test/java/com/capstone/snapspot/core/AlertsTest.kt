@@ -47,8 +47,39 @@ class AlertsTest {
     @Test
     fun `coupon alert shows D-day for urgent coupons`() {
         val (title, body) = couponAlertText("스타벅스 뚝섬역", listOf(coupon(expiresAt = "2026-10-12")), NOW)
-        assertEquals("🎟️ 스타벅스 뚝섬역 근처예요", title)
+        assertEquals("⏰ 마감 임박 · 스타벅스 뚝섬역 근처예요", title)
         assertEquals("스타벅스 아메리카노 · 10월 12일까지 · D-2", body)
+    }
+
+    @Test
+    fun `a coupon that is not urgent keeps the plain title`() {
+        assertEquals("🎟️ 스타벅스 뚝섬역 근처예요", couponAlertText("스타벅스 뚝섬역", listOf(coupon(expiresAt = "2026-10-14")), NOW).first)
+        assertEquals("🎟️ 스타벅스 뚝섬역 근처예요", couponAlertText("스타벅스 뚝섬역", listOf(coupon()), NOW).first)
+    }
+
+    @Test
+    fun `place alert marks a place that ends within 3 days with the title and the deadline`() {
+        assertEquals(
+            "⏰ 마감 임박 · 저장해 둔 카페 근처예요" to "어니언 성수 · D-3",
+            placeAlertText(place(endDate = "2026-10-13"), NOW),
+        )
+        assertEquals("어니언 성수 · 소금빵 맛집 · D-1", placeAlertText(place(note = "소금빵 맛집", endDate = "2026-10-11"), NOW).second)
+        assertEquals("어니언 성수 · 오늘 종료", placeAlertText(place(endDate = "2026-10-10"), NOW).second)
+    }
+
+    @Test
+    fun `place alert stays plain when the end date is 4 days away or there is none`() {
+        assertEquals("📍 저장해 둔 카페 근처예요" to "어니언 성수", placeAlertText(place(endDate = "2026-10-14"), NOW))
+        assertEquals("📍 저장해 둔 카페 근처예요" to "어니언 성수", placeAlertText(place(), NOW))
+    }
+
+    @Test
+    fun `deadline labels count days and say today on the last day`() {
+        assertEquals("D-2", deadlineLabel(2, "만료"))
+        assertEquals("오늘 만료", deadlineLabel(0, "만료"))
+        assertEquals("오늘 종료", deadlineLabel(0, "종료"))
+        assertEquals("스타벅스(D-2)", withDeadline("스타벅스", "D-2"))
+        assertEquals("스타벅스", withDeadline("스타벅스", null))
     }
 
     @Test
