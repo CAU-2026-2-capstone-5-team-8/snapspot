@@ -53,11 +53,15 @@ private fun Place.at() = Coords(latitude, longitude)
 fun fallbackBundleName(b: Bundle): String = "${b.places.minBy { distanceMeters(it.at(), b.center) }.name} 근처"
 
 /** No walking time or route here: those live on the home screen. */
-fun bundleAlertText(name: String, b: Bundle, enteredId: String): Pair<String, String> {
+fun bundleAlertText(name: String, b: Bundle, enteredId: String, now: Long = System.currentTimeMillis()): Pair<String, String> {
     val entered = b.places.first { it.id == enteredId }
     val rest = b.places.filter { it.id != enteredId }.sortedBy { distanceMeters(entered.at(), it.at()) }
-    val body = "${entered.name}, ${rest.first().name}" + if (b.places.size > 2) " 외 ${b.places.size - 2}곳" else ""
-    return "📍 ${name}에 가 볼 곳 ${b.places.size}곳이 있어요" to body
+    // Places ending within 3 days come first (fewest days left first), marked with their deadline.
+    val (urgent, others) = (listOf(entered) + rest).partition { isPlaceUrgent(it, now) }
+    val ordered = urgent.sortedBy { placeDaysLeft(it, now) ?: Int.MAX_VALUE } + others
+    val body = ordered.take(2).joinToString(", ") { withDeadline(it.name, placeDeadline(it, now)) } +
+        if (b.places.size > 2) " 외 ${b.places.size - 2}곳" else ""
+    return alertTitle("📍", "${name}에 가 볼 곳 ${b.places.size}곳이 있어요", urgent.isNotEmpty()) to body
 }
 
 /**

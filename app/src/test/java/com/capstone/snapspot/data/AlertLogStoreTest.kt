@@ -14,6 +14,20 @@ class AlertLogStoreTest {
     lateinit var dir: File
 
     @Test
+    fun `a log written before the urgent allowance existed still loads, as normal alerts`() = runTest {
+        File(dir, "alert_log.json").writeText("""[{"at":$NOW,"latitude":37.5,"longitude":127.0}]""")
+        val record = AlertLogStore(dir).all().single()
+        assertEquals(false, record.urgent)
+        assertEquals(37.5, record.latitude)
+    }
+
+    @Test
+    fun `the urgent flag is kept across a restart`() = runTest {
+        AlertLogStore(dir).add(AlertRecord(NOW, 37.5, 127.0, urgent = true))
+        assertEquals(true, AlertLogStore(dir).all().single().urgent)
+    }
+
+    @Test
     fun `records survive a restart`() = runTest {
         AlertLogStore(dir).add(AlertRecord(NOW, 37.5, 127.0))
         AlertLogStore(dir).add(AlertRecord(NOW + 1000))

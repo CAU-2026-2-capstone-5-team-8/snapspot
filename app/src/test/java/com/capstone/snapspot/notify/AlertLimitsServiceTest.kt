@@ -99,6 +99,75 @@ class AlertLimitsServiceTest {
         assertEquals("snapspot://coupon/urgent", notifier.shown.last().third)
     }
 
+    /** Three normal alerts a, b and c, so that the daily cap is used up and the gap has not passed. */
+    private suspend fun useUpNormalLimits(repo: Repository, svc: AlertService) {
+        listOf("a" to 0.0, "b" to 8.0, "c" to 16.0).forEach { (id, km) -> repo.upsertPlace(spot(id, km)) }
+        for (id in listOf("a", "b", "c")) {
+            assertTrue(svc.onPlaceEnter(id))
+            now += 3 * h
+        }
+        now -= 3 * h // the third alert was just now
+    }
+
+    private fun soon(id: String, km: Double) = spot(id, km).copy(endDate = "2026-10-13") // 3 days left
+
+    @Test
+    fun `urgent alerts go out on an extra allowance of 3 a day once the normal limits stop everything`() = runTest {
+        val repo = Repository(dir)
+        val notifier = AlertServiceTest.FakeNotifier()
+        val svc = service(repo, notifier)
+        useUpNormalLimits(repo, svc)
+        listOf("u1" to 24.0, "u2" to 32.0, "u3" to 40.0, "u4" to 48.0).forEach { (id, km) -> repo.upsertPlace(soon(id, km)) }
+        repo.upsertPlace(spot("calm", 56.0)) // not urgent: the normal limits still hold it back
+        assertFalse(svc.onPlaceEnter("calm"))
+        assertTrue(svc.onPlaceEnter("u1"))
+        assertTrue(svc.onPlaceEnter("u2"))
+        assertTrue(svc.onPlaceEnter("u3"))
+        assertFalse(svc.onPlaceEnter("u4")) // the fourth extra within a day
+        assertEquals(6, notifier.shown.size)
+        assertTrue(notifier.shown.takeLast(3).all { it.first.startsWith("⏰ 마감 임박 · ") })
+        now += 24 * h
+        assertTrue(svc.onPlaceEnter("u4")) // a day later
+    }
+
+    @Test
+    fun `an extra alert uses up the extra allowance, not the normal one`() = runTest {
+        val repo = Repository(dir)
+        val log = AlertLogStore(File(dir, "log"))
+        val svc = service(repo, log = log)
+        useUpNormalLimits(repo, svc)
+        repo.upsertPlace(soon("u1", 24.0))
+        assertTrue(svc.onPlaceEnter("u1"))
+        val records = log.all()
+        assertEquals(3, records.count { !it.urgent })
+        assertEquals(1, records.count { it.urgent })
+    }
+
+    @Test
+    fun `an urgent alert that the normal limits allow does not spend the extra allowance`() = runTest {
+        val repo = Repository(dir)
+        val log = AlertLogStore(File(dir, "log"))
+        val svc = service(repo, log = log)
+        repo.upsertPlace(soon("u1", 0.0))
+        assertTrue(svc.onPlaceEnter("u1"))
+        assertEquals(false, log.all().single().urgent)
+    }
+
+    @Test
+    fun `the alert for a place ending soon says so in the title and shows the days left`() = runTest {
+        val repo = Repository(dir)
+        val notifier = AlertServiceTest.FakeNotifier()
+        val svc = service(repo, notifier)
+        repo.upsertPlace(soon("u1", 0.0))
+        repo.upsertPlace(spot("calm", 20.0))
+        assertTrue(svc.onPlaceEnter("u1"))
+        assertEquals("⏰ 마감 임박 · 저장해 둔 카페 근처예요", notifier.shown.last().first)
+        assertTrue(notifier.shown.last().second.endsWith("· D-3"))
+        now += 4 * h
+        assertTrue(svc.onPlaceEnter("calm"))
+        assertEquals("📍 저장해 둔 카페 근처예요", notifier.shown.last().first)
+    }
+
     @Test
     fun `a place ending within 3 days passes the region limit, one ending later does not`() = runTest {
         val repo = Repository(dir)

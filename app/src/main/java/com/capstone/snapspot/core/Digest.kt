@@ -28,16 +28,41 @@ fun regionDigest(entry: Coords, places: List<Place>, coupons: List<Coupon>, near
     return Digest(brandCoupons, nearPlaces)
 }
 
-fun digestText(d: Digest): Pair<String, String> {
+/** True when a coupon or a place in the digest ends within [URGENT_DAYS] days. */
+fun digestHasUrgent(d: Digest, now: Long): Boolean = d.coupons.any { isUrgent(it, now) } || d.places.any { isPlaceUrgent(it, now) }
+
+private class Entry(val name: String, val label: String?, val days: Int)
+
+/** Urgent items first, fewest days left first, then the rest in the digest's own order. */
+private fun entries(d: Digest, now: Long): List<Entry> {
+    val all = d.coupons.map { Entry("${it.brand} ${it.benefit}", couponDeadline(it, now), daysLeft(it, now) ?: Int.MAX_VALUE) } +
+        d.places.map { Entry(it.name, placeDeadline(it, now), placeDaysLeft(it, now) ?: Int.MAX_VALUE) }
+    val (urgent, rest) = all.partition { it.label != null }
+    return urgent.sortedBy { it.days } + rest
+}
+
+fun digestText(d: Digest, now: Long): Pair<String, String> {
     val parts = listOfNotNull(
         d.coupons.size.takeIf { it > 0 }?.let { "쿠폰 ${it}장" },
         d.places.size.takeIf { it > 0 }?.let { "저장한 곳 ${it}곳" },
     )
-    val names = d.coupons.map { "${it.brand} ${it.benefit}" } + d.places.map { it.name }
+    val names = entries(d, now).map { withDeadline(it.name, it.label) }
     val body = names.take(2).joinToString(", ") + if (names.size > 2) " 외 ${names.size - 2}개" else ""
-    return "📍 근처예요: ${parts.joinToString(", ")}" to body
+    return alertTitle("📍", "근처예요: ${parts.joinToString(", ")}", digestHasUrgent(d, now)) to body
 }
 
-/** The most urgent coupon opens (its screen swipes through the rest), else the nearest place. */
-fun digestLink(d: Digest): String =
-    d.coupons.firstOrNull()?.let { "snapspot://coupon/${it.id}" } ?: "snapspot://place/${d.places.first().id}"
+/**
+ * The most urgent item opens (a coupon wins a tie; a coupon's screen swipes through the rest). With
+ * nothing urgent: the soonest-expiring coupon, else the nearest place.
+ */
+fun digestLink(d: Digest, now: Long): String {
+    val coupon = d.coupons.filter { isUrgent(it, now) }.minByOrNull { daysLeft(it, now) ?: Int.MAX_VALUE }
+    val place = d.places.filter { isPlaceUrgent(it, now) }.minByOrNull { placeDaysLeft(it, now) ?: Int.MAX_VALUE }
+    val couponDays = coupon?.let { daysLeft(it, now) } ?: Int.MAX_VALUE
+    val placeDays = place?.let { placeDaysLeft(it, now) } ?: Int.MAX_VALUE
+    return when {
+        place != null && (coupon == null || placeDays < couponDays) -> "snapspot://place/${place.id}"
+        coupon != null -> "snapspot://coupon/${coupon.id}"
+        else -> d.coupons.firstOrNull()?.let { "snapspot://coupon/${it.id}" } ?: "snapspot://place/${d.places.first().id}"
+    }
+}

@@ -17,9 +17,18 @@ const val DAILY_WINDOW_MS = 24 * 60 * 60 * 1000L
 /** Between two alerts, wherever they are. */
 const val MIN_ALERT_GAP_MS = 3 * 60 * 60 * 1000L
 
-/** An alert that was really posted. No position when the event carried none. */
+/**
+ * Alerts that hold an item ending within [URGENT_DAYS] days may go out this many more times per
+ * [DAILY_WINDOW_MS] once the normal limits above stop them. They do not use up the normal limits.
+ */
+const val URGENT_EXTRA_PER_DAY = 3
+
+/**
+ * An alert that was really posted. No position when the event carried none. `urgent`: it went out on the
+ * extra allowance for urgent items (older records without the field read as normal).
+ */
 @Serializable
-data class AlertRecord(val at: Long, val latitude: Double? = null, val longitude: Double? = null) {
+data class AlertRecord(val at: Long, val latitude: Double? = null, val longitude: Double? = null, val urgent: Boolean = false) {
     val position: Coords? get() = if (latitude != null && longitude != null) Coords(latitude, longitude) else null
 }
 
@@ -35,17 +44,35 @@ fun lastRegionAlert(log: List<AlertRecord>, here: Coords?, now: Long): Long? {
 }
 
 /**
- * Why an alert must not go out now, or null when it may: `"daily_cap"`, `"min_gap"` or `"region_limit"`.
- * `urgent` (a coupon or a place ends within [URGENT_DAYS] days) passes all three. An item saved after the region's
- * last alert (`itemCreatedAt`) passes the region rule only, since the user has not heard of it yet.
- * A skipped alert is dropped, never queued.
+ * The normal limits: `"daily_cap"`, `"min_gap"` or `"region_limit"`, or null when an alert may go out.
+ * Alerts that used the urgent allowance are not counted here. An item saved after the region's last alert
+ * (`itemCreatedAt`) passes the region rule only, since the user has not heard of it yet.
  */
-fun limitReason(log: List<AlertRecord>, here: Coords?, now: Long, urgent: Boolean, itemCreatedAt: List<Long>): String? {
-    if (urgent) return null
-    if (log.count { now - it.at < DAILY_WINDOW_MS } >= DAILY_ALERT_CAP) return "daily_cap"
-    val last = log.maxOfOrNull { it.at }
+fun normalLimitReason(log: List<AlertRecord>, here: Coords?, now: Long, itemCreatedAt: List<Long>): String? {
+    val normal = log.filterNot { it.urgent }
+    if (normal.count { now - it.at < DAILY_WINDOW_MS } >= DAILY_ALERT_CAP) return "daily_cap"
+    val last = normal.maxOfOrNull { it.at }
     if (last != null && now - last < MIN_ALERT_GAP_MS) return "min_gap"
-    val regionLast = lastRegionAlert(log, here, now) ?: return null
+    val regionLast = lastRegionAlert(normal, here, now) ?: return null
     if (itemCreatedAt.any { it > regionLast }) return null
     return "region_limit"
 }
+
+/** How many alerts went out on the urgent allowance in the last [DAILY_WINDOW_MS]. */
+fun urgentAlertsInLastDay(log: List<AlertRecord>, now: Long): Int = log.count { it.urgent && now - it.at < DAILY_WINDOW_MS }
+
+/**
+ * Why an alert must not go out now, or null when it may. The normal limits come first. An alert that holds
+ * an `urgent` item (a coupon or a place ending within [URGENT_DAYS] days) that they stop may still go out
+ * on the urgent allowance, up to [URGENT_EXTRA_PER_DAY] per day; after that the reason is `"urgent_cap"`.
+ * A skipped alert is dropped, never queued.
+ */
+fun limitReason(log: List<AlertRecord>, here: Coords?, now: Long, urgent: Boolean, itemCreatedAt: List<Long>): String? {
+    val normal = normalLimitReason(log, here, now, itemCreatedAt) ?: return null
+    if (!urgent) return normal
+    return if (urgentAlertsInLastDay(log, now) < URGENT_EXTRA_PER_DAY) null else "urgent_cap"
+}
+
+/** True when this alert goes out only because of the urgent allowance, so its record must say `urgent`. */
+fun usesUrgentQuota(log: List<AlertRecord>, here: Coords?, now: Long, urgent: Boolean, itemCreatedAt: List<Long>): Boolean =
+    urgent && normalLimitReason(log, here, now, itemCreatedAt) != null

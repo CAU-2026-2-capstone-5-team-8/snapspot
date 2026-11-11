@@ -2,6 +2,7 @@ package com.capstone.snapspot.core
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class AlertLimitsTest {
@@ -50,6 +51,43 @@ class AlertLimitsTest {
     fun `an urgent coupon passes the cap, the gap and the region limit`() {
         val three = listOf(rec(20 * h), rec(12 * h), rec(1 * h))
         assertNull(limitReason(three, here, NOW, urgent = true, itemCreatedAt = emptyList()))
+    }
+
+    private fun urgentRec(agoMs: Long, at: Coords? = here) = AlertRecord(NOW - agoMs, at?.latitude, at?.longitude, urgent = true)
+
+    @Test
+    fun `an urgent alert stopped by the normal limits uses the extra allowance, up to 3 a day`() {
+        val three = listOf(rec(20 * h), rec(12 * h), rec(1 * h)) // the normal cap is used up
+        assertTrue(usesUrgentQuota(three, here, NOW, urgent = true, itemCreatedAt = emptyList()))
+        assertNull(limitReason(three, here, NOW, true, emptyList()))
+        val twoExtra = three + listOf(urgentRec(10 * h), urgentRec(5 * h))
+        assertNull(limitReason(twoExtra, here, NOW, true, emptyList())) // the third extra
+        val threeExtra = twoExtra + urgentRec(2 * h)
+        assertEquals("urgent_cap", limitReason(threeExtra, here, NOW, true, emptyList())) // the fourth
+        // a normal alert is still stopped by the normal limits, not by the extra count
+        assertEquals("daily_cap", limitReason(threeExtra, here, NOW, false, emptyList()))
+    }
+
+    @Test
+    fun `the extra allowance comes back once the oldest extra alert is a day old`() {
+        val three = listOf(rec(20 * h), rec(12 * h), rec(1 * h))
+        val extras = listOf(urgentRec(24 * h), urgentRec(10 * h), urgentRec(5 * h))
+        assertNull(limitReason(three + extras, here, NOW, true, emptyList()))
+        assertEquals(2, urgentAlertsInLastDay(three + extras, NOW))
+    }
+
+    @Test
+    fun `an urgent alert the normal limits let through does not spend the extra allowance`() {
+        assertEquals(false, usesUrgentQuota(emptyList(), here, NOW, urgent = true, itemCreatedAt = emptyList()))
+        assertEquals(false, usesUrgentQuota(listOf(rec(20 * h)), here, NOW, urgent = true, itemCreatedAt = emptyList()))
+        assertEquals(false, usesUrgentQuota(listOf(rec(1 * h)), here, NOW, urgent = false, itemCreatedAt = emptyList()))
+    }
+
+    @Test
+    fun `extra alerts do not count against the normal cap, gap or region`() {
+        val onlyExtras = listOf(urgentRec(1 * h), urgentRec(2 * h), urgentRec(3 * h))
+        assertNull(limitReason(onlyExtras, here, NOW, false, emptyList()))
+        assertNull(normalLimitReason(onlyExtras, here, NOW, emptyList()))
     }
 
     @Test
