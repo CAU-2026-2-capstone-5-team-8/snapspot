@@ -27,7 +27,7 @@ class LimitEvidenceJsonTest {
         history.record(
             "notification_suppressed", Trace(regionId = "p1"), "min_gap",
             limit = LimitEvidence(kind = "place", urgent = true, urgentQuota = false, normalToday = 2, urgentToday = 1,
-                sinceLastMin = 90, nearestM = 640, coupons = 1, places = 2),
+                sinceLastMin = 90, nearestM = 640, coupons = 1, places = 2, regionLimitHours = 12),
         )
         val event = lines().single()
         assertEquals("notification_suppressed", event["type"]!!.jsonPrimitive.content)
@@ -42,6 +42,7 @@ class LimitEvidenceJsonTest {
         assertEquals(640, limit["nearestM"]!!.jsonPrimitive.int)
         assertEquals(1, limit["coupons"]!!.jsonPrimitive.int)
         assertEquals(2, limit["places"]!!.jsonPrimitive.int)
+        assertEquals(12, limit["regionLimitHours"]!!.jsonPrimitive.int)
         assertTrue(event["timeMs"]!!.jsonPrimitive.content.toLong() > 0)
     }
 

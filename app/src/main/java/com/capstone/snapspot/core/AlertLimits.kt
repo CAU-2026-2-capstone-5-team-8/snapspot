@@ -7,9 +7,24 @@ package com.capstone.snapspot.core
 import com.capstone.snapspot.diagnostics.LimitEvidence
 import kotlinx.serialization.Serializable
 
-/** Within this distance of the last alert's position, and within [REGION_LIMIT_MS], it is the same region. */
+/** Within this distance of the last alert's position, and within the region time, it is the same region. */
 const val REGION_RADIUS_M = 1000.0
+
+/** The default region time (18 hours). The user can pick another one: [REGION_HOURS_MIN]..[REGION_HOURS_MAX]. */
 const val REGION_LIMIT_MS = 18 * 60 * 60 * 1000L
+const val REGION_HOURS_DEFAULT = 18
+
+/**
+ * Shortest region time worth offering: two alerts of one kind are at least [MIN_ALERT_GAP_MS] (3 hours) apart
+ * anyway. Longest: the alert log only keeps [DAILY_WINDOW_MS] (24 hours), so a longer time could not be honored.
+ */
+const val REGION_HOURS_MIN = 3
+const val REGION_HOURS_MAX = 24
+
+/** The user's region time in hours, kept inside [REGION_HOURS_MIN]..[REGION_HOURS_MAX]. */
+fun clampRegionHours(hours: Int): Int = hours.coerceIn(REGION_HOURS_MIN, REGION_HOURS_MAX)
+
+fun regionLimitMs(hours: Int): Long = clampRegionHours(hours) * 60 * 60 * 1000L
 
 /** At most this many alerts in any [DAILY_WINDOW_MS]. */
 const val DAILY_ALERT_CAP = 3
@@ -45,11 +60,11 @@ data class AlertRecord(
 /** Records still needed for the rules; older ones can go. */
 fun pruneAlertLog(log: List<AlertRecord>, now: Long): List<AlertRecord> = log.filter { now - it.at < DAILY_WINDOW_MS }
 
-/** The latest alert still counting for this region, or null when the region is quiet. */
-fun lastRegionAlert(log: List<AlertRecord>, here: Coords?, now: Long): Long? {
+/** The latest alert still counting for this region (within `regionLimitMs`), or null when the region is quiet. */
+fun lastRegionAlert(log: List<AlertRecord>, here: Coords?, now: Long, regionLimitMs: Long = REGION_LIMIT_MS): Long? {
     if (here == null) return null
     return log.filter { r ->
-        now - r.at < REGION_LIMIT_MS && r.position?.let { distanceMeters(it, here) <= REGION_RADIUS_M } == true
+        now - r.at < regionLimitMs && r.position?.let { distanceMeters(it, here) <= REGION_RADIUS_M } == true
     }.maxOfOrNull { it.at }
 }
 
@@ -57,14 +72,18 @@ fun lastRegionAlert(log: List<AlertRecord>, here: Coords?, now: Long): Long? {
  * The normal limits: `"daily_cap"`, `"min_gap"` or `"region_limit"`, or null when an alert may go out.
  * Only alerts of the same kind count (`place` = a place alert, else a coupon alert), and alerts that used
  * the urgent allowance are not counted. An item saved after the region's last alert (`itemCreatedAt`)
- * passes the region rule only, since the user has not heard of it yet.
+ * passes the region rule only, since the user has not heard of it yet. `regionLimitMs` is how long a region
+ * stays quiet (the user's setting, [REGION_LIMIT_MS] by default).
  */
-fun normalLimitReason(log: List<AlertRecord>, here: Coords?, now: Long, itemCreatedAt: List<Long>, place: Boolean = false): String? {
+fun normalLimitReason(
+    log: List<AlertRecord>, here: Coords?, now: Long, itemCreatedAt: List<Long>, place: Boolean = false,
+    regionLimitMs: Long = REGION_LIMIT_MS,
+): String? {
     val normal = log.filter { !it.urgent && it.place == place }
     if (normal.count { now - it.at < DAILY_WINDOW_MS } >= DAILY_ALERT_CAP) return "daily_cap"
     val last = normal.maxOfOrNull { it.at }
     if (last != null && now - last < MIN_ALERT_GAP_MS) return "min_gap"
-    val regionLast = lastRegionAlert(normal, here, now) ?: return null
+    val regionLast = lastRegionAlert(normal, here, now, regionLimitMs) ?: return null
     if (itemCreatedAt.any { it > regionLast }) return null
     return "region_limit"
 }
@@ -80,8 +99,9 @@ fun urgentAlertsInLastDay(log: List<AlertRecord>, now: Long): Int = log.count { 
  */
 fun limitReason(
     log: List<AlertRecord>, here: Coords?, now: Long, urgent: Boolean, itemCreatedAt: List<Long>, place: Boolean = false,
+    regionLimitMs: Long = REGION_LIMIT_MS,
 ): String? {
-    val normal = normalLimitReason(log, here, now, itemCreatedAt, place) ?: return null
+    val normal = normalLimitReason(log, here, now, itemCreatedAt, place, regionLimitMs) ?: return null
     if (!urgent) return normal
     return if (urgentAlertsInLastDay(log, now) < URGENT_EXTRA_PER_DAY) null else "urgent_cap"
 }
@@ -92,11 +112,12 @@ fun limitReason(
  */
 fun limitEvidence(
     log: List<AlertRecord>, here: Coords?, now: Long, place: Boolean, urgent: Boolean, coupons: Int, places: Int,
+    regionLimitMs: Long = REGION_LIMIT_MS,
 ): LimitEvidence {
     val normal = log.filter { !it.urgent && it.place == place }
     val last = normal.maxOfOrNull { it.at }
     val nearest = if (here == null) null else normal
-        .filter { now - it.at < REGION_LIMIT_MS }
+        .filter { now - it.at < regionLimitMs }
         .mapNotNull { r -> r.position?.let { distanceMeters(it, here) } }
         .minOrNull()
     return LimitEvidence(
@@ -108,10 +129,12 @@ fun limitEvidence(
         nearestM = nearest?.toInt(),
         coupons = coupons,
         places = places,
+        regionLimitHours = (regionLimitMs / (60 * 60 * 1000L)).toInt(),
     )
 }
 
 /** True when this alert goes out only because of the urgent allowance, so its record must say `urgent`. */
 fun usesUrgentQuota(
     log: List<AlertRecord>, here: Coords?, now: Long, urgent: Boolean, itemCreatedAt: List<Long>, place: Boolean = false,
-): Boolean = urgent && normalLimitReason(log, here, now, itemCreatedAt, place) != null
+    regionLimitMs: Long = REGION_LIMIT_MS,
+): Boolean = urgent && normalLimitReason(log, here, now, itemCreatedAt, place, regionLimitMs) != null

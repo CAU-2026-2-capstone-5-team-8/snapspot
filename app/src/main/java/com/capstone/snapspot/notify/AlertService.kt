@@ -5,6 +5,7 @@ import com.capstone.snapspot.core.Bundle
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.Digest
 import com.capstone.snapspot.core.PLACE_COOLDOWN_MS
+import com.capstone.snapspot.core.REGION_LIMIT_MS
 import com.capstone.snapspot.core.REGION_RADIUS_M
 import com.capstone.snapspot.core.brandCoolingDown
 import com.capstone.snapspot.core.bundleAlertText
@@ -57,6 +58,8 @@ class AlertService(
     private val branchName: (String, String?) -> String? = { _, _ -> null },
     /** Where and when alerts were posted, for the daily cap, minimum gap and region limit; null = no limits. */
     private val log: AlertLogStore? = null,
+    /** How long a region stays quiet after an alert: the user's setting, read at every decision. */
+    private val regionLimitMs: () -> Long = { REGION_LIMIT_MS },
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = Mutex()
@@ -88,9 +91,10 @@ class AlertService(
         val urgent = coupons.any { isUrgent(it, now) } || places.any { isPlaceUrgent(it, now) }
         val records = store.all()
         val created = coupons.map { it.createdAt } + places.map { it.createdAt }
-        val reason = limitReason(records, here, now, urgent, created, place)
-        val urgentQuota = reason == null && usesUrgentQuota(records, here, now, urgent, created, place)
-        val evidence = limitEvidence(records, here, now, place, urgent, coupons.size, places.size).copy(urgentQuota = urgentQuota)
+        val region = regionLimitMs()
+        val reason = limitReason(records, here, now, urgent, created, place, region)
+        val urgentQuota = reason == null && usesUrgentQuota(records, here, now, urgent, created, place, region)
+        val evidence = limitEvidence(records, here, now, place, urgent, coupons.size, places.size, region).copy(urgentQuota = urgentQuota)
         return Limit(reason, urgentQuota, place, evidence)
     }
 
