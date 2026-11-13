@@ -12,6 +12,54 @@ class AlertLimitsTest {
     private fun rec(agoMs: Long, at: Coords? = here) = AlertRecord(NOW - agoMs, at?.latitude, at?.longitude)
 
     @Test
+    fun `the region time follows the user's setting`() {
+        val seven = listOf(rec(7 * h))
+        assertEquals("region_limit", limitReason(seven, here, NOW, false, emptyList())) // the default, 18 hours
+        assertNull(limitReason(seven, here, NOW, false, emptyList(), regionLimitMs = regionLimitMs(6)))
+        val twenty = listOf(rec(20 * h))
+        assertNull(limitReason(twenty, here, NOW, false, emptyList())) // past the default 18 hours
+        assertEquals("region_limit", limitReason(twenty, here, NOW, false, emptyList(), regionLimitMs = regionLimitMs(24)))
+        // exactly at the limit it is over, as with the default
+        assertNull(limitReason(listOf(rec(6 * h)), here, NOW, false, emptyList(), regionLimitMs = regionLimitMs(6)))
+        assertEquals("region_limit", limitReason(listOf(rec(6 * h - 1)), here, NOW, false, emptyList(), regionLimitMs = regionLimitMs(6)))
+    }
+
+    @Test
+    fun `the setting only moves the region time, not the gap or the daily cap`() {
+        val short = regionLimitMs(REGION_HOURS_MIN)
+        assertEquals("min_gap", limitReason(listOf(rec(2 * h)), here, NOW, false, emptyList(), regionLimitMs = short))
+        val three = listOf(rec(20 * h), rec(12 * h), rec(4 * h))
+        assertEquals("daily_cap", limitReason(three, here, NOW, false, emptyList(), regionLimitMs = short))
+    }
+
+    @Test
+    fun `the region time is kept between 3 and 24 hours and 24 hours is within what the log keeps`() {
+        assertEquals(3, clampRegionHours(2))
+        assertEquals(3, clampRegionHours(-5))
+        assertEquals(24, clampRegionHours(25))
+        assertEquals(18, clampRegionHours(18))
+        assertEquals(18 * h, regionLimitMs(18))
+        assertEquals(REGION_LIMIT_MS, regionLimitMs(REGION_HOURS_DEFAULT))
+        assertEquals(24 * h, regionLimitMs(100)) // asking for more is held at 24 hours
+        // the log forgets alerts after a day, so a longer region time could not be honored
+        assertTrue(regionLimitMs(REGION_HOURS_MAX) <= DAILY_WINDOW_MS)
+        // and the shortest time worth offering is the gap that applies anyway
+        assertEquals(MIN_ALERT_GAP_MS, regionLimitMs(REGION_HOURS_MIN))
+    }
+
+    @Test
+    fun `evidence looks as far back as the region time and names it`() {
+        val log = listOf(rec(10 * h, at = north(300.0)))
+        val short = limitEvidence(log, here, NOW, place = false, urgent = false, coupons = 1, places = 0, regionLimitMs = regionLimitMs(6))
+        assertNull(short.nearestM) // 10 hours ago is past a 6 hour region time
+        assertEquals(6, short.regionLimitHours)
+        val long = limitEvidence(log, here, NOW, place = false, urgent = false, coupons = 1, places = 0, regionLimitMs = regionLimitMs(18))
+        assertEquals(300.0, long.nearestM!!.toDouble(), 5.0)
+        assertEquals(18, long.regionLimitHours)
+        assertEquals(18, limitEvidence(log, here, NOW, place = false, urgent = false, coupons = 1, places = 0).regionLimitHours) // default
+    }
+
+    @Test
     fun `an empty log limits nothing`() {
         assertNull(limitReason(emptyList(), here, NOW, urgent = false, itemCreatedAt = emptyList()))
     }

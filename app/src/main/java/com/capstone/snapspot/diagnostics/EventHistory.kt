@@ -48,6 +48,8 @@ data class LimitEvidence(
     val nearestM: Int? = null,
     val coupons: Int,
     val places: Int,
+    /** The region time (hours) the user had set when this was decided; 18 is the default. */
+    val regionLimitHours: Int = 18,
 )
 
 @Serializable

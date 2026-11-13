@@ -4,6 +4,7 @@ import com.capstone.snapspot.core.NOW
 import com.capstone.snapspot.core.brandKey
 import com.capstone.snapspot.core.coupon
 import com.capstone.snapspot.core.place
+import com.capstone.snapspot.core.regionLimitMs
 import com.capstone.snapspot.data.AlertLogStore
 import com.capstone.snapspot.data.Repository
 import com.capstone.snapspot.data.WindowBranch
@@ -263,6 +264,38 @@ class AlertLimitsServiceTest {
     /** A service whose diagnostic events are collected, to see what the limits report. */
     private fun watched(repo: Repository, events: MutableList<HistoryEvent>, log: AlertLogStore? = AlertLogStore(File(dir, "log"))) =
         AlertService(repo, AlertServiceTest.FakeNotifier(), history = EventHistory(EventSink { events += it }), log = log) { now }
+
+    /** A service whose region time is read from `hours` at every decision, like the user's setting. */
+    private fun withRegionHours(repo: Repository, hours: () -> Int) =
+        AlertService(repo, AlertServiceTest.FakeNotifier(), log = AlertLogStore(File(dir, "log")), regionLimitMs = { regionLimitMs(hours()) }) { now }
+
+    @Test
+    fun `a shorter region time lets the same region speak again sooner`() = runTest {
+        val repo = Repository(dir)
+        var hours = 18
+        val svc = withRegionHours(repo) { hours }
+        repo.upsertPlace(spot("p1", 0.0))
+        repo.upsertPlace(spot("p2", 0.4))
+        assertTrue(svc.onPlaceEnter("p1"))
+        now += 7 * h // past the place cooldown and the gap, inside the default 18 hours
+        assertFalse(svc.onPlaceEnter("p2"))
+        hours = 6 // the user shortens it: the next decision uses the new time
+        assertTrue(svc.onPlaceEnter("p2"))
+    }
+
+    @Test
+    fun `the default region time holds the region for 18 hours`() = runTest {
+        val repo = Repository(dir)
+        val notifier = AlertServiceTest.FakeNotifier()
+        val svc = service(repo, notifier) // no setting given: the default
+        repo.upsertPlace(spot("p1", 0.0))
+        repo.upsertPlace(spot("p2", 0.4))
+        assertTrue(svc.onPlaceEnter("p1"))
+        now += 17 * h
+        assertFalse(svc.onPlaceEnter("p2"))
+        now += 1 * h
+        assertTrue(svc.onPlaceEnter("p2"))
+    }
 
     @Test
     fun `an alert held back by a limit reports why and what the limits saw`() = runTest {

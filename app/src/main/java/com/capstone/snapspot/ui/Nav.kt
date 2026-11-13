@@ -15,6 +15,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,13 +41,16 @@ import com.capstone.snapspot.ui.add.MAX_BATCH
 import com.capstone.snapspot.ui.coupon.CouponScreen
 import com.capstone.snapspot.ui.home.HomeScreen
 import com.capstone.snapspot.ui.home.HomeViewModel
+import com.capstone.snapspot.ui.settings.IntroDialog
+import com.capstone.snapspot.ui.settings.SettingsScreen
+import com.capstone.snapspot.ui.settings.SettingsViewModel
 import com.capstone.snapspot.ui.status.StatusScreen
 import com.capstone.snapspot.ui.theme.SnapColors
 import com.capstone.snapspot.ui.theme.SnapShapes
 import com.capstone.snapspot.ui.theme.SnapType
 
 /**
- * Screens: home (map + list), add, status, coupon/{id}. `deepLink` comes from tapped notifications,
+ * Screens: home (map + list), add, status, settings, coupon/{id}. `deepLink` comes from tapped notifications,
  * `shared` from images other apps shared to SnapSpot.
  */
 @Composable
@@ -54,6 +58,8 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
     val nav = rememberNavController()
     val home: HomeViewModel = viewModel()
     val add: AddViewModel = viewModel()
+    val settingsVm: SettingsViewModel = viewModel()
+    val prefs by settingsVm.settings.collectAsState()
     val ctx = LocalContext.current
     var explainBackground by remember { mutableStateOf(false) }
     var missingKey by remember { mutableStateOf(false) }
@@ -99,12 +105,14 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
             !p.net -> ctx.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
         }
     }
-    LaunchedEffect(Unit) {
-        if (!askedOnce && !home.perms.value.fg) {
+    // The first-run explanation of the alert interval comes first; the permission prompts follow it.
+    LaunchedEffect(prefs.introSeen) {
+        if (prefs.introSeen && !askedOnce && !home.perms.value.fg) {
             askedOnce = true
             askPermissions()
         }
     }
+    if (!prefs.introSeen) IntroDialog(onDone = settingsVm::finishIntro)
 
     fun addScreenshots(uris: List<Uri>) {
         if (uris.isEmpty()) return
@@ -179,6 +187,7 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
                     else picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 },
                 onStatus = { nav.navigate("status") },
+                onSettings = { nav.navigate("settings") },
                 onCoupon = { nav.navigate("coupon/$it") },
                 onAskPermissions = ::askPermissions,
             )
@@ -208,6 +217,9 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
                 onAskPermissions = ::askPermissions,
                 onLocationSettings = { ctx.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) },
             )
+        }
+        composable("settings") {
+            SettingsScreen(vm = settingsVm, onBack = { nav.popBackStack() })
         }
         composable("coupon/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
             CouponScreen(vm = home, id = entry.arguments?.getString("id").orEmpty(), onClose = { nav.popBackStack() })
