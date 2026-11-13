@@ -17,7 +17,7 @@ import com.capstone.snapspot.ui.theme.SnapTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
-    /** snapspot://coupon/{id} or snapspot://place/{id}, from a tapped notification. */
+    /** snapspot://coupon/{id} or snapspot://place/{id} from a tapped notification; snapspot://add|route|map from a widget. */
     private val deepLink = MutableStateFlow<Uri?>(null)
     /** Images another app shared to SnapSpot (one or several). */
     private val shared = MutableStateFlow<List<Uri>?>(null)

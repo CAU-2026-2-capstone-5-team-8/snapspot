@@ -27,7 +27,12 @@ import com.capstone.snapspot.net.TmapWalk
 import com.capstone.snapspot.notify.AlertService
 import com.capstone.snapspot.notify.AndroidNotifier
 import com.capstone.snapspot.notify.ensureChannel
+import com.capstone.snapspot.ui.widget.refreshWidgetsOn
+import com.capstone.snapspot.ui.widget.updateAllWidgets
 import com.kakao.vectormap.KakaoMapSdk
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -64,7 +69,8 @@ class AppContainer(ctx: Context) {
     @Volatile var onScreen = false
     val alerts = AlertService(repo, AndroidNotifier(ctx), onScreen = { onScreen }, bundleName = { b -> regionNames.cached(b.center) ?: fallbackBundleName(b) },
         history = history, branchName = registration::branchName, log = alertLog,
-        regionLimitMs = { regionLimitMs(settings.state.value.regionHours) })
+        regionLimitMs = { regionLimitMs(settings.state.value.regionHours) },
+        pausedUntil = { settings.state.value.alertsPausedUntil })
     val geofenceSync = GeofenceSync(ctx, repo, kakao, branchCache, registration, history)
     val location = LocationTracker(ctx)
 }
@@ -83,5 +89,8 @@ class SnapSpotApp : Application() {
         ensureChannel(this)
         mapReady = BuildConfig.KAKAO_NATIVE_KEY.isNotEmpty() &&
             runCatching { KakaoMapSdk.init(this, BuildConfig.KAKAO_NATIVE_KEY) }.isSuccess
+        // Every write to gifticons or the alert window passes through these flows, so the widgets follow them.
+        CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            .refreshWidgetsOn(container.repo.coupons, container.repo.window) { updateAllWidgets(this@SnapSpotApp) }
     }
 }

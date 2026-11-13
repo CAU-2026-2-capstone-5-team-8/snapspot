@@ -158,6 +158,7 @@ dependencies {
     // On-device reading before anything goes to Gemini (image/ShotReader.kt).
     implementation(libs.mlkit.text.korean)
     implementation(libs.mlkit.barcode)
+    implementation(libs.glance.appwidget)
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
