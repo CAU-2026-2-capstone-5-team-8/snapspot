@@ -12,13 +12,31 @@ import com.capstone.snapspot.core.Bundle
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.CouponFetch
 import com.capstone.snapspot.core.CouponStop
+import com.capstone.snapspot.core.MIN_ROUTE_PLACES
 import com.capstone.snapspot.core.REFRESH_ID
 import com.capstone.snapspot.core.RouteMemo
 import com.capstone.snapspot.core.RouteResult
+import com.capstone.snapspot.core.RouteSelection
 import com.capstone.snapspot.core.Stop
+import com.capstone.snapspot.core.Suggestion
+import com.capstone.snapspot.core.MIN_TASTE_SAVES
+import com.capstone.snapspot.core.placeFromSuggestion
+import com.capstone.snapspot.core.kakaoPathOf
+import com.capstone.snapspot.core.KakaoDoc
+import com.capstone.snapspot.core.TasteSave
+import com.capstone.snapspot.core.activeDislikes
+import com.capstone.snapspot.core.pickSuggestions
+import com.capstone.snapspot.core.tasteCandidates
+import com.capstone.snapspot.core.tasteSaves
+import com.capstone.snapspot.BuildConfig
 import com.capstone.snapspot.core.WalkPath
 import com.capstone.snapspot.core.branchSpotId
+import com.capstone.snapspot.core.BrandChoice
+import com.capstone.snapspot.core.BrandGroup
 import com.capstone.snapspot.core.brandGroups
+import com.capstone.snapspot.core.routeBrandChoices
+import com.capstone.snapspot.core.routeBrands
+import com.capstone.snapspot.core.toggleCourseBrand
 import com.capstone.snapspot.core.brandKey
 import com.capstone.snapspot.core.bundles
 import com.capstone.snapspot.core.cellOf
@@ -33,11 +51,14 @@ import com.capstone.snapspot.core.model.Place
 import com.capstone.snapspot.core.nearbyBranches
 import com.capstone.snapspot.core.nearbyCouponStops
 import com.capstone.snapspot.core.needsMapSearch
-import com.capstone.snapspot.core.shortestRoute
+import com.capstone.snapspot.core.routeCouponStops
+import com.capstone.snapspot.core.selectedRoutePlaces
 import com.capstone.snapspot.core.stopsOf
 import com.capstone.snapspot.core.walkKey
 import com.capstone.snapspot.core.walkMinutes
+import com.capstone.snapspot.core.walkingRouteStart
 import com.capstone.snapspot.core.walkPath
+import com.capstone.snapspot.geofence.RegistrationPhase
 import com.capstone.snapspot.geofence.RecheckWorker
 import com.capstone.snapspot.geofence.SyncResult
 import com.capstone.snapspot.geofence.hasBackgroundLocation
@@ -51,13 +72,18 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** net: Android "Google Location Accuracy". When it is off, the OS drops every geofence. */
@@ -71,20 +97,55 @@ data class CouponItem(val coupon: Coupon, val active: Boolean, val urgent: Boole
  * Route stops: the bundle's places in order, then one stop per coupon brand (any one of its branches).
  * [line]: where the route goes in walking order (the start, if any, then the picked option of each stop).
  */
-data class BundleItem(val bundle: Bundle, val name: String, val coupons: List<CouponStop>, val route: RouteResult, val start: Coords?, val minutes: Int, val couponsFailed: Boolean) {
+data class BundleItem(
+    val bundle: Bundle, val name: String, val coupons: List<CouponStop>, val route: RouteResult,
+    val start: Coords?, val minutes: Int, val couponsFailed: Boolean,
+    val routePlaces: List<Place> = bundle.places,
+    val edited: Boolean = false,
+    val selectionUnavailable: Boolean = false,
+    val couponsLoading: Boolean = false,
+    val selection: RouteSelection? = null,
+    val routeReady: Boolean = false,
+    val orderedPlaceIds: List<String> = emptyList(),
+    /** The coupon brands the course can take stops from, for the chips under the switch. */
+    val brandChoices: List<BrandChoice> = emptyList(),
+) {
     val line: List<Coords> get() = listOfNotNull(start) + route.order.indices.map { i -> stopAt(route.order[i], route.picks[i]) }
     val walkKey: String get() = walkKey(start, route.order.indices.map { i -> stopAt(route.order[i], route.picks[i]) })
 
     private fun stopAt(stop: Int, pick: Int): Coords =
-        if (stop < bundle.places.size) bundle.places[stop].let { Coords(it.latitude, it.longitude) }
-        else coupons[stop - bundle.places.size].branches[pick].let { Coords(it.latitude, it.longitude) }
+        if (stop < routePlaces.size) routePlaces[stop].let { Coords(it.latitude, it.longitude) }
+        else coupons[stop - routePlaces.size].branches[pick].let { Coords(it.latitude, it.longitude) }
 }
+
+data class RoutePlaceRequest(
+    val bundleId: String, val initialIds: Set<String>, val initialOrderedPlaceIds: List<String> = emptyList(),
+    val token: Long = System.nanoTime(),
+)
+
+private data class RouteOptions(
+    val withCoupons: Set<String>, val selection: RouteSelection?, val groups: List<BrandGroup>, val openBundleId: String?,
+    /** Per course: the brands the user left out of its coupon stops. */
+    val left: Map<String, Set<String>> = emptyMap(),
+) {
+    fun brandsFor(bundleId: String): List<String> = routeBrands(groups, left[bundleId].orEmpty())
+}
+private data class CourseCouponKey(val bundleId: String, val stops: List<Coords>, val brands: List<String>, val edited: Boolean)
+private data class CourseCouponRequest(val key: CourseCouponKey, val places: List<Place>)
+
+/** Taste suggestions: tries per position before waiting for the next move, and the pause between them. */
+private const val SUGGEST_TRIES = 5
+private const val SUGGEST_RETRY_MS = 30_000L
+
+/** The last Kakao answer for taste suggestions, so "별로예요" can pick again without a new request. */
+private data class TastePool(val at: Coords, val saves: List<TasteSave>, val candidates: List<KakaoDoc>)
 
 /** App-wide state behind the home screen (map + list), the status screen and the coupon screen. */
 class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private val c = (app as SnapSpotApp).container
     val here: StateFlow<Coords?> = c.location.here
     val window = c.repo.window
+    val registration = c.registration.state
 
     private val _perms = MutableStateFlow(Perms())
     val perms: StateFlow<Perms> = _perms.asStateFlow()
@@ -129,6 +190,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _openBundle = MutableStateFlow<String?>(null)
     val openBundle: StateFlow<String?> = _openBundle.asStateFlow()
+    private val _routePicker = MutableStateFlow<RoutePlaceRequest?>(null)
+    val routePicker: StateFlow<RoutePlaceRequest?> = _routePicker.asStateFlow()
+    private var firstLocationRequest: Job? = null
 
     /** Routes solved recently: position updates away from a bundle do not solve it again. */
     private val routeMemo = RouteMemo(32)
@@ -139,20 +203,57 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     /** Bundles whose "쿠폰 쓸 곳 포함" switch is on, and the branches found for them (null = the fetch failed). */
     private val _withCoupons = MutableStateFlow<Set<String>>(emptySet())
     val withCoupons: StateFlow<Set<String>> = _withCoupons.asStateFlow()
-    private val couponStops = MutableStateFlow<Map<String, CouponFetch>>(emptyMap())
+    private val _routeSelection = MutableStateFlow<RouteSelection?>(null)
+    private val _brandsLeft = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+    private val routeOptions = combine(_withCoupons, _routeSelection, c.repo.coupons, here, _openBundle, _brandsLeft) { values ->
+        @Suppress("UNCHECKED_CAST") val on = values[0] as Set<String>
+        val selection = values[1] as RouteSelection?
+        @Suppress("UNCHECKED_CAST") val coupons = values[2] as List<Coupon>
+        val open = values[4] as String?
+        @Suppress("UNCHECKED_CAST") val left = values[5] as Map<String, Set<String>>
+        RouteOptions(on, selection, brandGroups(coupons, System.currentTimeMillis()), open, left)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, RouteOptions(emptySet(), null, emptyList(), null, emptyMap()))
+    private val couponStops = MutableStateFlow<Map<CourseCouponKey, CouponFetch>>(emptyMap())
 
     /** Start from the user only when they are in the neighborhood (within 1km of a member). */
-    val bundles: StateFlow<List<BundleItem>> = combine(c.repo.places, here, c.regionNames.names, _withCoupons, couponStops) { list, at, _, on, found ->
-        bundles(list, System.currentTimeMillis(), at).map { b ->
-            val start = at?.takeIf { a -> b.places.any { distanceMeters(a, Coords(it.latitude, it.longitude)) <= 1000 } }
-            val coupons = if (b.id in on) found[b.id]?.stops.orEmpty() else emptyList()
-            val stops: List<Stop> = stopsOf(b.places.map { Coords(it.latitude, it.longitude) }) +
+    val bundles: StateFlow<List<BundleItem>> = combine(c.repo.places, here, c.regionNames.names, routeOptions, couponStops) { list, at, _, options, found ->
+        val now = System.currentTimeMillis()
+        bundles(list, now, at).map { b ->
+            val selection = options.selection?.takeIf { it.bundleId == b.id }
+            val requested = selection?.let { selectedRoutePlaces(list, it.placeIds, now) }
+            val unavailable = requested != null && requested.size < MIN_ROUTE_PLACES
+            val places = requested ?: b.places
+            val availableIds = places.map { it.id }.toSet()
+            val orderedIds = selection?.orderedPlaceIds.orEmpty().filter { it in availableIds }.distinct()
+            val orderedStops = orderedIds.map { id -> places.indexOfFirst { it.id == id } }
+            val edited = places.map { it.id }.toSet() != b.places.map { it.id }.toSet()
+            val start = walkingRouteStart(places, at)
+            val brands = options.brandsFor(b.id)
+            val withCoupons = b.id in options.withCoupons && brands.isNotEmpty()
+            val key = CourseCouponKey(b.id, places.map { Coords(it.latitude, it.longitude) }, brands, edited)
+            val fetched = if (withCoupons) found[key] else null
+            val coupons = fetched?.stops.orEmpty()
+            val stops: List<Stop> = stopsOf(places.map { Coords(it.latitude, it.longitude) }) +
                 coupons.map { cs -> cs.branches.map { Coords(it.latitude, it.longitude) } }
-            val route = routeMemo.route(stops, start, ::shortestRoute)
-            val failed = b.id in on && (found[b.id]?.failed ?: 0) > 0
-            BundleItem(b, c.regionNames.cached(b.center) ?: fallbackBundleName(b), coupons, route, start, walkMinutes(route.meters), failed)
+            // Home cards are candidates. Solve only after the user confirms their places.
+            val ready = options.openBundleId == b.id && selection != null && !unavailable
+            val route = if (ready) routeMemo.routeOrdered(stops, start, orderedStops) else RouteResult(emptyList(), emptyList(), 0.0)
+            BundleItem(
+                b, c.regionNames.cached(b.center) ?: fallbackBundleName(b), coupons, route, start, walkMinutes(route.meters),
+                couponsFailed = (fetched?.failed ?: 0) > 0, routePlaces = places, edited = edited,
+                selectionUnavailable = unavailable, couponsLoading = withCoupons && fetched == null,
+                selection = selection, routeReady = ready, orderedPlaceIds = orderedIds,
+                brandChoices = routeBrandChoices(options.groups, options.left[b.id].orEmpty()),
+            )
         }
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    // Ignore an older calculation while a newly confirmed selection is being solved.
+    private val currentCourse = combine(_openBundle, _routeSelection, bundles) { id, selection, items ->
+        items.firstOrNull { it.bundle.id == id && it.selection == selection && selection != null }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val openCourse: StateFlow<BundleItem?> = currentCourse.map { it?.takeIf { course -> course.routeReady } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /** Street paths of opened bundles by [BundleItem.walkKey]; a bundle without one is drawn straight. */
     private val _walks = MutableStateFlow<Map<String, WalkPath>>(emptyMap())
@@ -167,10 +268,15 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     val hereName: StateFlow<String?> = combine(here, c.regionNames.names) { at, _ -> at?.let { c.regionNames.cached(it) } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    /** Regions registered right now, refresh region excluded. */
-    val watching: StateFlow<Int> = combine(window, perms) { w, p ->
-        if (!p.net || w == null) 0 else w.byGroup.values.sum()
+    /** Latest confirmed registration request count, refresh excluded; never a claim of OS liveness. */
+    val watching: StateFlow<Int> = combine(registration, perms) { r, p ->
+        if (!p.net || !p.fg || !p.bg || r.latest?.confirmed != true) 0 else r.latest.window.byGroup.values.sum()
     }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+
+    /** Nearby places like the saved ones, for the places tab (empty until there are enough saves). */
+    private val _suggestions = MutableStateFlow<List<Suggestion>>(emptyList())
+    val suggestions: StateFlow<List<Suggestion>> = _suggestions.asStateFlow()
+    @Volatile private var tastePool: TastePool? = null
 
     init {
         refreshPerms()
@@ -188,17 +294,55 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
         // Saved data or the first position changes what the window registers.
         viewModelScope.launch {
-            combine(c.repo.places, c.repo.coupons, here.map { it != null }, perms.map { it.fg }) { pl, cp, known, fg ->
-                listOf(pl.map { it.id to it.radius }, cp.filter { it.usedAt == null }.map { it.id }, known, fg)
+            combine(c.repo.places, c.repo.coupons, here.map { it != null }, perms.map { Triple(it.fg, it.bg, it.net) }) { pl, cp, known, access ->
+                listOf(pl.map { it.id to it.radius }, cp.filter { it.usedAt == null }.map { it.id }, known, access)
             }.distinctUntilChanged().collect { if (_perms.value.fg) resync() }
         }
+        // Suggestions: asked again when the user enters another ~1km cell or the saved names change.
+        viewModelScope.launch { watchSuggestions() }
         // A bundle's id changes when places come and go: keep its card open and its coupon switch on.
         viewModelScope.launch {
             bundles.collect { items -> follow(items.map { it.bundle }) }
         }
+        // If saved places disappear during a course, ask again instead of adding unchosen places.
+        viewModelScope.launch {
+            currentCourse.collect { item ->
+                if (item?.selectionUnavailable == true) {
+                    chooseRoutePlaces(item.bundle.id)
+                    _openBundle.value = null
+                    _routeSelection.value = null
+                }
+            }
+        }
+        // Only the open course needs branches. Selection changes cancel obsolete requests; a cached
+        // answer is tied to its places and usable brands, so it cannot leak into another course.
+        viewModelScope.launch(Dispatchers.IO) {
+            combine(openCourse, routeOptions) { item, options ->
+                if (item == null || item.selection != options.selection || item.bundle.id !in options.withCoupons || options.brandsFor(item.bundle.id).isEmpty()) null
+                else CourseCouponRequest(
+                    CourseCouponKey(item.bundle.id, item.routePlaces.map { Coords(it.latitude, it.longitude) }, options.brandsFor(item.bundle.id), item.edited),
+                    item.routePlaces,
+                )
+            }.distinctUntilChangedBy { it?.key }.collectLatest { request ->
+                if (request == null) return@collectLatest
+                val now = System.currentTimeMillis()
+                val found = if (request.key.edited) {
+                    routeCouponStops(request.places, request.key.brands) { brand, at ->
+                        nearbyBranches(brand, at, c.kakao, c.branchCache, now).branches
+                    }
+                } else {
+                    val center = Bundle(request.key.bundleId, request.places).center
+                    nearbyCouponStops(request.places, center, request.key.brands) { brand ->
+                        nearbyBranches(brand, center, c.kakao, c.branchCache, now).branches
+                    }
+                }
+                couponStops.value = (couponStops.value + (request.key to found)).entries.toList().takeLast(32)
+                    .associate { it.key to it.value }
+            }
+        }
         // The open bundle's walk along the streets: asked once per stop order and start (snapped to ~100m).
         viewModelScope.launch {
-            combine(_openBundle, bundles) { id, items -> items.firstOrNull { it.bundle.id == id } }
+            openCourse
                 .distinctUntilChanged { a, b -> a?.walkKey == b?.walkKey }
                 .collect { item ->
                     if (item == null) return@collect
@@ -230,56 +374,156 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun toggleBundle(id: String) {
+    @OptIn(FlowPreview::class)
+    private suspend fun watchSuggestions() {
+        if (BuildConfig.KAKAO_REST_KEY.isEmpty()) return
+        combine(here.filterNotNull(), c.repo.places) { at, list -> at to list }
+            .distinctUntilChanged { a, b -> cellOf(a.first).key == cellOf(b.first).key && a.second.map { it.id to it.category } == b.second.map { it.id to it.category } }
+            .debounce(1_000)
+            .collectLatest { (at, list) ->
+                if (list.size < MIN_TASTE_SAVES) {
+                    _suggestions.value = emptyList()
+                    return@collectLatest
+                }
+                // Offline or a failed call: try again a few times, until the user moves or the saves change.
+                repeat(SUGGEST_TRIES) { attempt ->
+                    try {
+                        val t0 = System.currentTimeMillis()
+                        val saves = tasteSaves(c.tasteCategories.saves(list) { kakaoPathOf(it, c.kakao) })
+                        if (saves.size < MIN_TASTE_SAVES) {
+                            // Franchise saves are not taste (core/TasteGroups.kt).
+                            tastePool = null
+                            _suggestions.value = emptyList()
+                            return@collectLatest
+                        }
+                        val pool = TastePool(at, saves, tasteCandidates(at, saves, c.kakao))
+                        tastePool = pool
+                        _suggestions.value = pickFrom(pool)
+                        Log.i("SnapSpot", "taste: ${_suggestions.value.size} suggestions for cell ${cellOf(at).key}, ${list.size} saves, ${System.currentTimeMillis() - t0}ms")
+                        return@collectLatest
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w("SnapSpot", "taste suggestions failed (try ${attempt + 1})", e)
+                        // The old list was for where the user was before; distances would be wrong.
+                        _suggestions.value = emptyList()
+                    }
+                    delay(SUGGEST_RETRY_MS)
+                }
+            }
+    }
+
+    private suspend fun pickFrom(pool: TastePool): List<Suggestion> =
+        pickSuggestions(pool.at, pool.saves, pool.candidates, dislikes = activeDislikes(c.tasteDislikes.all(), pool.saves, System.currentTimeMillis()))
+
+    /**
+     * "별로예요": remembered on the phone, and the list picked again from the same Kakao answer, so the
+     * next place of that taste takes its slot at once. The place and its kind are pushed down, not banned.
+     */
+    fun dislikeSuggestion(s: Suggestion) = viewModelScope.launch {
+        c.tasteDislikes.add(s, System.currentTimeMillis())
+        val pool = tastePool ?: run {
+            _suggestions.value = _suggestions.value.filter { it.kakaoId != s.kakaoId }
+            return@launch
+        }
+        _suggestions.value = pickFrom(pool)
+        Log.i("SnapSpot", "taste: disliked ${s.category}, now ${_suggestions.value.map { it.category }}")
+    }
+
+    /** Saves a suggestion as a place; it leaves the suggestions until they are asked again. */
+    fun saveSuggestion(s: Suggestion) = viewModelScope.launch {
+        val now = System.currentTimeMillis()
+        _suggestions.value = _suggestions.value.filter { it.kakaoId != s.kakaoId }
+        val place = placeFromSuggestion(s, "p_${now.toString(36)}", now)
+        c.tasteCategories.put(place.id, s.path)
+        c.repo.upsertPlace(place)
+    }
+
+    fun closeRoute() {
+        _openBundle.value = null
+        _routeSelection.value = null
+        _routePicker.value = null
+    }
+
+    fun chooseRoutePlaces(bundleId: String) {
+        val source = bundles.value.firstOrNull { it.bundle.id == bundleId }?.bundle ?: return
+        val selection = _routeSelection.value?.takeIf { it.bundleId == bundleId }
+        val initial = selection?.placeIds ?: source.places.map { it.id }.toSet()
+        _routePicker.value = RoutePlaceRequest(bundleId, initial, selection?.orderedPlaceIds.orEmpty())
+        // A fresh install or GPS-only device may not have a cached/balanced position yet.
+        if (here.value == null && _perms.value.fg && firstLocationRequest?.isActive != true) {
+            firstLocationRequest = viewModelScope.launch { c.location.current() }
+        }
+    }
+
+    fun dismissRoutePlacePicker() {
+        _routePicker.value = null
+    }
+
+    /** Editing affects this course only; the source bundle still drives neighborhood alerts. */
+    fun applyRoutePlaces(ids: List<String>): Boolean {
+        val request = _routePicker.value ?: return false
+        val source = bundles.value.firstOrNull { it.bundle.id == request.bundleId }?.bundle ?: return false
+        val places = selectedRoutePlaces(c.repo.places.value, ids.toSet(), System.currentTimeMillis())
+        if (places.size < MIN_ROUTE_PLACES) return false
+        val selected = places.map { it.id }.toSet()
+        val order = ids.distinct().filter { it in selected }
+        _routeSelection.value = RouteSelection(source.id, selected, order)
         _following.value = false
-        // The map fits the opened bundle's route into view by itself (SpotMap).
-        _openBundle.value = if (_openBundle.value == id) null else id
+        _selected.value = null
+        _openBundle.value = source.id
+        _routePicker.value = null
+        return true
     }
 
     /** From a bundle notification: open the bundle the place is in, or just the place if the bundle is gone. */
     fun openBundleFor(placeId: String) {
         val item = bundles.value.firstOrNull { b -> b.bundle.places.any { it.id == placeId } }
-        if (item == null) focusOn(placeId) else if (_openBundle.value != item.bundle.id) toggleBundle(item.bundle.id)
+        if (item == null) focusOn(placeId) else if (_openBundle.value != item.bundle.id) chooseRoutePlaces(item.bundle.id)
     }
 
     private fun follow(now: List<Bundle>) {
         val members = now.associate { b -> b.id to b.places.map { it.id }.toSet() }
         val moved = followBundles(lastMembers, now)
         fun next(id: String) = if (members[id] != null && members[id] == lastMembers[id]) id else moved[id]
-        _openBundle.value?.let { id -> if (members[id] != lastMembers[id]) _openBundle.value = next(id) }
+        _openBundle.value?.let { id ->
+            if (members[id] != lastMembers[id]) {
+                val next = next(id)
+                _openBundle.value = next
+                _routeSelection.value = _routeSelection.value?.let { selection -> next?.let { selection.copy(bundleId = it) } }
+            }
+        }
+        _routePicker.value?.let { request ->
+            if (members[request.bundleId] != lastMembers[request.bundleId]) {
+                _routePicker.value = next(request.bundleId)?.let { request.copy(bundleId = it) }
+            }
+        }
         val on = _withCoupons.value
         val keep = on.mapNotNull { next(it) }.toSet()
-        if (keep != on || on.any { members[it] != lastMembers[it] }) {
-            // Branches were filtered against the old places: fetch again for bundles whose members changed.
-            couponStops.value = couponStops.value.filterKeys { it in keep && members[it] == lastMembers[it] }
-            _withCoupons.value = keep
-            for (id in keep) if (id !in couponStops.value) fetchCoupons(id)
-        }
+        if (keep != on) _withCoupons.value = keep
+        val left = _brandsLeft.value
+        val keptLeft = left.mapNotNull { (id, keys) -> next(id)?.let { it to keys } }.toMap()
+        if (keptLeft != left) _brandsLeft.value = keptLeft
         lastMembers = members
     }
 
     /** Shows the alert this bundle sends, as if entering its first stop (does not use up the real alert). */
     fun previewBundle(id: String) = viewModelScope.launch {
         val b = bundles.value.firstOrNull { it.bundle.id == id } ?: return@launch
-        val first = b.route.order.firstOrNull { it < b.bundle.places.size }?.let { b.bundle.places[it].id } ?: return@launch
+        val first = b.bundle.places.firstOrNull()?.id ?: return@launch
         c.alerts.onPlaceEnter(first, force = true)
     }
 
-    /** Coupon stops on/off for a bundle; on fetches each brand's branches within 500m of its places (nearest 8 to the center). */
+    /** The open course's branch request follows this switch and its selected places. */
     fun toggleCoupons(bundleId: String) {
         val on = bundleId !in _withCoupons.value
         _withCoupons.value = if (on) _withCoupons.value + bundleId else _withCoupons.value - bundleId
-        if (on) fetchCoupons(bundleId)
     }
 
-    private fun fetchCoupons(bundleId: String) {
-        val b = bundles.value.firstOrNull { it.bundle.id == bundleId }?.bundle ?: return
-        viewModelScope.launch {
-            val now = System.currentTimeMillis()
-            val brands = brandGroups(c.repo.coupons.value, now).map { it.brand }
-            val found = nearbyCouponStops(b.places, b.center, brands) { brand -> nearbyBranches(brand, b.center, c.kakao, c.branchCache, now).branches }
-            couponStops.value = couponStops.value + (bundleId to found)
-        }
+    /** Leaves a brand out of this course's coupon stops, or puts it back; the course re-plans on its own. */
+    fun toggleCourseBrand(bundleId: String, brandKey: String) {
+        val all = _brandsLeft.value
+        _brandsLeft.value = all + (bundleId to toggleCourseBrand(all[bundleId].orEmpty(), brandKey))
     }
 
     fun refreshPerms() {
@@ -295,6 +539,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         refreshPerms()
         viewModelScope.launch {
             c.repo.reload()
+            // A background failure can occur without a permission change while the app is away.
+            if (_perms.value.fg && c.registration.state.value.latest?.phase in setOf(
+                    RegistrationPhase.FAILED, RegistrationPhase.CANCELLED, RegistrationPhase.INVALIDATED)) resync()
             // Held alerts whose recheck chain broke (failure, process death) get picked up again.
             if (c.pending.all().isNotEmpty()) RecheckWorker.schedule(getApplication(), ExistingWorkPolicy.KEEP)
         }

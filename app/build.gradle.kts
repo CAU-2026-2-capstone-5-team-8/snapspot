@@ -72,6 +72,49 @@ android {
                 it.testLogging.showStandardStreams = true
                 it.outputs.upToDateWhen { false }
             }
+            // ./gradlew :app:testDebugUnitTest -PtasteBench [-PtasteWrite]: taste recommendation accuracy, real Gemini embeddings (docs/taste.md).
+            if (project.hasProperty("tasteBench")) {
+                it.filter.includeTestsMatching("*TasteBench*")
+                it.systemProperty("taste.run", "true")
+                it.systemProperty("taste.write", project.hasProperty("tasteWrite").toString())
+                it.systemProperty("taste.out", rootProject.file("docs/taste.md").absolutePath)
+                it.systemProperty("taste.key", localProps.getProperty("GEMINI_API_KEY") ?: System.getenv("GEMINI_API_KEY") ?: "")
+                it.testLogging.showStandardStreams = true
+                it.outputs.upToDateWhen { false }
+            }
+            // ./gradlew :app:testDebugUnitTest -PtasteFigures: README figures for taste suggestions (SVG files in docs/taste).
+            if (project.hasProperty("tasteFigures")) {
+                it.filter.includeTestsMatching("*TasteFigures*")
+                it.systemProperty("taste.figures.run", "true")
+                it.systemProperty("taste.figures.out", rootProject.file("docs/taste").absolutePath)
+                it.systemProperty("taste.kinds.table", project.file("src/main/resources/taste-kinds.tsv").absolutePath)
+                it.testLogging.showStandardStreams = true
+                it.outputs.upToDateWhen { false }
+            }
+            // ./gradlew :app:testDebugUnitTest -PtasteKinds [-PtasteKindsWrite]: kind similarity table for taste (app/src/main/resources/taste-kinds.tsv).
+            if (project.hasProperty("tasteKinds")) {
+                it.filter.includeTestsMatching("*TasteKinds*")
+                it.systemProperty("taste.kinds.run", "true")
+                it.systemProperty("taste.kinds.write", project.hasProperty("tasteKindsWrite").toString())
+                it.systemProperty("taste.kinds.out", project.file("src/main/resources/taste-kinds.tsv").absolutePath)
+                it.systemProperty("taste.key", localProps.getProperty("GEMINI_API_KEY") ?: System.getenv("GEMINI_API_KEY") ?: "")
+                it.systemProperty("taste.kakao", localProps.getProperty("KAKAO_REST_KEY") ?: System.getenv("KAKAO_REST_KEY") ?: "")
+                it.testLogging.showStandardStreams = true
+                it.outputs.upToDateWhen { false }
+            }
+            // ./gradlew :app:testDebugUnitTest -PtasteLive [-PtasteLiveWrite]: taste suggestions against real Kakao and Gemini (docs/taste-live.md).
+            if (project.hasProperty("tasteLive")) {
+                it.filter.includeTestsMatching("*TasteLive*")
+                it.systemProperty("taste.live.run", "true")
+                it.systemProperty("taste.live.write", project.hasProperty("tasteLiveWrite").toString())
+                it.systemProperty("taste.live.out", rootProject.file("docs/taste-live.md").absolutePath)
+                it.systemProperty("taste.human", rootProject.file("docs/taste-human.tsv").absolutePath)
+                it.systemProperty("taste.key", localProps.getProperty("GEMINI_API_KEY") ?: System.getenv("GEMINI_API_KEY") ?: "")
+                it.systemProperty("taste.kakao", localProps.getProperty("KAKAO_REST_KEY") ?: System.getenv("KAKAO_REST_KEY") ?: "")
+                it.systemProperty("taste.judge.model", localProps.getProperty("GEMINI_JUDGE_MODEL") ?: "")
+                it.testLogging.showStandardStreams = true
+                it.outputs.upToDateWhen { false }
+            }
             // ./gradlew :app:testDebugUnitTest -ProuteBench [-ProuteWrite]: route algorithm benchmark (docs/route.md).
             if (project.hasProperty("routeBench")) {
                 it.filter.includeTestsMatching("*RouteBench*")
@@ -94,6 +137,7 @@ kotlin {
 
 dependencies {
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.exifinterface)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)

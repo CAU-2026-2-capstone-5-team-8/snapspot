@@ -34,9 +34,25 @@ fun notificationsAllowed(ctx: Context): Boolean =
         NotificationManagerCompat.from(ctx).areNotificationsEnabled()
 
 class AndroidNotifier(private val ctx: Context) : Notifier {
-    override fun show(id: Int, title: String, body: String, deepLink: String) {
+    override fun show(id: Int, title: String, body: String, deepLink: String): PostResult = try {
         ensureChannel(ctx)
-        if (!notificationsAllowed(ctx)) return
+        if (!notificationsAllowed(ctx)) PostResult.PERMISSION_BLOCKED
+        else if (channelBlocked()) PostResult.CHANNEL_BLOCKED
+        else post(id, title, body, deepLink)
+    } catch (_: SecurityException) {
+        PostResult.PERMISSION_BLOCKED
+    } catch (_: Exception) {
+        PostResult.FAILED
+    }
+
+    private fun channelBlocked(): Boolean {
+        val manager = ctx.getSystemService(NotificationManager::class.java)
+        val channel = manager.getNotificationChannel(CHANNEL_ID) ?: return false
+        if (channel.importance == NotificationManager.IMPORTANCE_NONE) return true
+        return Build.VERSION.SDK_INT >= 28 && channel.group?.let { manager.getNotificationChannelGroup(it)?.isBlocked } == true
+    }
+
+    private fun post(id: Int, title: String, body: String, deepLink: String): PostResult {
         val open = Intent(Intent.ACTION_VIEW, Uri.parse(deepLink), ctx, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val pending = PendingIntent.getActivity(ctx, id, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -50,10 +66,7 @@ class AndroidNotifier(private val ctx: Context) : Notifier {
             .setAutoCancel(true)
             .setContentIntent(pending)
             .build()
-        try {
-            NotificationManagerCompat.from(ctx).notify(id, n)
-        } catch (_: SecurityException) {
-            // Permission revoked between the check and the post.
-        }
+        NotificationManagerCompat.from(ctx).notify(id, n)
+        return PostResult.REQUEST_ACCEPTED
     }
 }

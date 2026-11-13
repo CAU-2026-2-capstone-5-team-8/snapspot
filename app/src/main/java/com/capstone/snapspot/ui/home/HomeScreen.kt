@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -35,10 +37,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.LocationSearching
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.BottomSheetScaffold
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -78,6 +80,7 @@ import com.capstone.snapspot.core.BRANCH_RADIUS_M
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.MAP_MIN_SEARCH_ZOOM
 import com.capstone.snapspot.core.URGENT_DAYS
+import com.capstone.snapspot.core.BrandChoice
 import com.capstone.snapspot.core.brandKey
 import com.capstone.snapspot.core.brandKeyOfRegion
 import com.capstone.snapspot.core.couponsForBrand
@@ -88,13 +91,16 @@ import com.capstone.snapspot.core.formatDistance
 import com.capstone.snapspot.core.limitBranches
 import com.capstone.snapspot.core.model.Coupon
 import com.capstone.snapspot.core.model.Place
+import com.capstone.snapspot.core.Suggestion
 import com.capstone.snapspot.core.needsMapSearch
 import com.capstone.snapspot.core.placeDaysLeft
 import com.capstone.snapspot.core.placeEnded
 import com.capstone.snapspot.core.untilLabel
+import com.capstone.snapspot.ui.add.PhotoSourceFab
 import com.capstone.snapspot.ui.components.BigTitle
 import com.capstone.snapspot.ui.components.ConfirmDelete
 import com.capstone.snapspot.ui.components.Dot
+import com.capstone.snapspot.ui.components.QuietButton
 import com.capstone.snapspot.ui.components.FloatingChip
 import com.capstone.snapspot.ui.components.Gap
 import com.capstone.snapspot.ui.components.NearChip
@@ -142,8 +148,10 @@ private fun groupShape(i: Int, n: Int): Shape {
 @Composable
 fun HomeScreen(
     vm: HomeViewModel,
-    onAdd: () -> Unit,
+    onCamera: () -> Unit,
+    onGallery: () -> Unit,
     onStatus: () -> Unit,
+    onSettings: () -> Unit,
     onCoupon: (String) -> Unit,
     onAskPermissions: () -> Unit,
 ) {
@@ -154,17 +162,23 @@ fun HomeScreen(
     val win by vm.window.collectAsState()
     val perms by vm.perms.collectAsState()
     val watching by vm.watching.collectAsState()
+    val registration by vm.registration.collectAsState()
     val focus by vm.focus.collectAsState()
     val selected by vm.selected.collectAsState()
     val bundleItems by vm.bundles.collectAsState()
     val openBundle by vm.openBundle.collectAsState()
+    val course by vm.openCourse.collectAsState()
+    val routePicker by vm.routePicker.collectAsState()
     val couponsOn by vm.withCoupons.collectAsState()
     val walks by vm.walks.collectAsState()
     val found by vm.mapBranches.collectAsState()
     val following by vm.following.collectAsState()
     val camera by vm.camera.collectAsState()
     val searchAt by vm.mapSearchAt.collectAsState()
-    val open = bundleItems.firstOrNull { it.bundle.id == openBundle }
+    val suggestions by vm.suggestions.collectAsState()
+    // The suggestion whose card is up, after its row was tapped.
+    var suggested by remember { mutableStateOf<Suggestion?>(null) }
+    val open = course
     var tab by rememberSaveable { mutableStateOf(Tab.PLACES) }
     var deletingPlace by remember { mutableStateOf<Place?>(null) }
     var deletingCoupon by remember { mutableStateOf<Coupon?>(null) }
@@ -179,8 +193,9 @@ fun HomeScreen(
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     // Back closes an open route instead of leaving the app.
-    BackHandler(enabled = open != null) { open?.let { vm.toggleBundle(it.bundle.id) } }
+    BackHandler(enabled = openBundle != null) { vm.closeRoute() }
     BackHandler(enabled = info != null) { info = null }
+    BackHandler(enabled = suggested != null) { suggested = null }
     // Row taps and bundle opens move the map: collapse the sheet so the result is visible.
     val showMap: () -> Unit = { scope.launch { sheet.bottomSheetState.partialExpand() } }
 
@@ -243,7 +258,7 @@ fun HomeScreen(
                         bottom = 96.dp + navBottom + collapsedListPadding(sheetHeight, peek, sheet.bottomSheetState.targetValue == SheetValue.PartiallyExpanded),
                     ),
                 ) {
-                    if (open == null) {
+                    if (openBundle == null) {
                         // Header rows: keep in step with listHeader().
                         item(key = "headline") {
                             val h = homeHeadline(hereName, near.size, places.size, perms.alertsOn)
@@ -271,7 +286,7 @@ fun HomeScreen(
                         if (bundleItems.isNotEmpty()) item(key = "bundles") {
                             LazyRow(Modifier.padding(bottom = SnapSpace.gap), horizontalArrangement = Arrangement.spacedBy(SnapSpace.gap)) {
                                 items(bundleItems, key = { it.bundle.id }) { b ->
-                                    BundleCard(b, walks[b.walkKey]?.minutes ?: b.minutes, Modifier.fillParentMaxWidth(if (bundleItems.size == 1) 1f else 0.86f)) { vm.toggleBundle(b.bundle.id); showMap() }
+                                    BundleCard(b, Modifier.fillParentMaxWidth(if (bundleItems.size == 1) 1f else 0.86f)) { info = null; vm.chooseRoutePlaces(b.bundle.id) }
                                 }
                             }
                         }
@@ -296,13 +311,21 @@ fun HomeScreen(
                                     onClick = { vm.focusOn(p.id); showMap() }, onLongClick = { deletingPlace = p },
                                 )
                             }
+                            if (suggestions.isNotEmpty()) {
+                                item(key = "taste-head") {
+                                    Text(TASTE_TITLE, style = SnapType.title.copy(fontSize = 15.sp), modifier = Modifier.padding(start = 4.dp, top = SnapSpace.gutter, bottom = SnapSpace.gap))
+                                }
+                                itemsIndexed(suggestions, key = { _, sg -> "taste-${sg.kakaoId}" }) { i, sg ->
+                                    SuggestionRow(sg, groupShape(i, suggestions.size)) { suggested = sg }
+                                }
+                            }
                         } else {
                             if (coupons.isEmpty()) item(key = "empty") { Empty("저장한 기프티콘이 없어요", "기프티콘 스크린샷을 넣으면 그 브랜드 지점 근처에서 알려 드려요.") }
                             itemsIndexed(coupons, key = { _, c -> c.coupon.id }) { i, item ->
                                 TicketRow(item, tones[brandKey(item.coupon.brand)] ?: 0, now, groupShape(i, coupons.size), onClick = { onCoupon(item.coupon.id) }, onLongClick = { deletingCoupon = item.coupon })
                             }
                         }
-                    } else {
+                    } else if (open != null) {
                         item(key = "bundle-head") {
                             Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp, bottom = 12.dp), verticalAlignment = Alignment.Bottom) {
                                 BigTitle("가 볼 곳 ${open.route.order.size}곳", "걸어서 ${walks[open.walkKey]?.minutes ?: open.minutes}분", Modifier.weight(1f))
@@ -317,6 +340,25 @@ fun HomeScreen(
                                     ),
                                 )
                             }
+                        }
+                        if (open.bundle.id in couponsOn && open.brandChoices.isNotEmpty()) item(key = "bundle-brands") {
+                            BrandChips(open.brandChoices, tones, onToggle = { vm.toggleCourseBrand(open.bundle.id, it) })
+                        }
+                        item(key = "bundle-edit") {
+                            Column(Modifier.padding(bottom = SnapSpace.gap), verticalArrangement = Arrangement.spacedBy(SnapSpace.gap)) {
+                                SecondaryButton("코스 변경", { info = null; vm.chooseRoutePlaces(open.bundle.id) }, Modifier.fillMaxWidth())
+                                Text("골라 둔 ${open.routePlaces.size}곳으로 만든 이번 코스예요.", style = SnapType.meta)
+                                if (open.orderedPlaceIds.isNotEmpty()) {
+                                    val names = open.orderedPlaceIds.mapNotNull { id -> open.routePlaces.firstOrNull { it.id == id }?.name }
+                                    Text("장소 순서 · ${names.joinToString(" → ")}", style = SnapType.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                        item(key = "route-start") {
+                            RouteStartNotice(open.start != null, locationKnown = here != null)
+                        }
+                        if (open.couponsLoading) item(key = "bundle-loading") {
+                            Notice("이 코스에서 쓸 기프티콘 지점을 찾고 있어요.", modifier = Modifier.padding(bottom = SnapSpace.gap))
                         }
                         if (open.couponsFailed) item(key = "bundle-failed") {
                             Notice(
@@ -333,12 +375,16 @@ fun HomeScreen(
                         }
                         item(key = "bundle-preview") {
                             Text(
-                                "알림 미리 보기",
+                                "동네 알림 미리 보기",
                                 style = SnapType.button.copy(color = SnapColors.ink2),
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.fillMaxWidth().padding(top = SnapSpace.gap).clip(SnapShapes.card)
                                     .clickable { vm.previewBundle(open.bundle.id) }.padding(vertical = 14.dp),
                             )
+                        }
+                    } else {
+                        item(key = "route-solving") {
+                            Notice("선택한 장소로 동선을 만들고 있어요.", modifier = Modifier.padding(vertical = SnapSpace.gap))
                         }
                     }
                 }
@@ -374,17 +420,23 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (open == null) {
+                    if (openBundle == null) {
                         FloatingChip(Modifier.weight(1f, fill = false)) { Text("SnapSpot", style = SnapType.logo) }
                     } else {
-                        FloatingChip(Modifier.weight(1f, fill = false), onClick = { vm.toggleBundle(open.bundle.id) }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "묶음 닫기", tint = SnapColors.ink, modifier = Modifier.size(18.dp))
+                        FloatingChip(Modifier.weight(1f, fill = false), onClick = { vm.closeRoute() }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "코스 닫기", tint = SnapColors.ink, modifier = Modifier.size(18.dp))
                             Gap(6.dp)
-                            Text(bundleTitle(open.name), style = SnapType.title.copy(fontSize = 15.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("내가 고른 코스", style = SnapType.title.copy(fontSize = 15.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     Gap(8.dp)
-                    WatchChip(perms.alertsOn, watching, onStatus)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        WatchChip(perms.alertsOn, registration.latest?.confirmed == true, watching, onStatus)
+                        Gap(8.dp)
+                        FloatingChip(onClick = onSettings) {
+                            Icon(Icons.Filled.Settings, contentDescription = "설정", tint = SnapColors.ink, modifier = Modifier.size(18.dp))
+                        }
+                    }
                 }
                 Box(
                     Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 60.dp, end = 12.dp).size(44.dp)
@@ -401,7 +453,7 @@ fun HomeScreen(
                 }
                 // After moving the map by hand far from the last search: look up gifticon branches there.
                 val rest = camera
-                if (open == null && !following && rest != null && coupons.any { it.active }) {
+                if (openBundle == null && !following && rest != null && coupons.any { it.active }) {
                     val chip = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 64.dp)
                     if (rest.second < MAP_MIN_SEARCH_ZOOM) {
                         FloatingChip(chip) { Text("지도를 확대하면 지점을 찾을 수 있어요", style = SnapType.label) }
@@ -415,21 +467,42 @@ fun HomeScreen(
                 }
             }
         }
-        if (open == null) {
-            Box(
-                Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp).size(56.dp)
-                    .shadow(6.dp, SnapShapes.card).clip(SnapShapes.card).background(SnapColors.ink).clickable(onClick = onAdd),
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Filled.Add, contentDescription = "스크린샷 추가", tint = SnapColors.lime, modifier = Modifier.size(28.dp)) }
+        if (openBundle == null) {
+            PhotoSourceFab(onCamera = onCamera, onGallery = onGallery)
         }
         places.firstOrNull { it.id == info }?.let { p ->
             val bundle = bundleItems.firstOrNull { b -> b.bundle.places.any { it.id == p.id } }
             PlaceCard(
                 p, now,
-                onRoute = bundle?.takeIf { it.bundle.id != openBundle }?.let { b -> { info = null; vm.toggleBundle(b.bundle.id); showMap() } },
+                onRoute = bundle?.takeIf { it.bundle.id != openBundle }?.let { b -> { info = null; vm.chooseRoutePlaces(b.bundle.id) } },
                 onClose = { info = null },
             )
         }
+    }
+
+    routePicker?.let { request ->
+        val source = bundleItems.firstOrNull { it.bundle.id == request.bundleId }
+        if (source != null) {
+            RoutePlacePicker(
+                requestId = request.token,
+                places = places,
+                originalIds = source.bundle.places.map { it.id }.toSet(),
+                initialIds = request.initialIds,
+                initialOrderedPlaceIds = request.initialOrderedPlaceIds,
+                here = here,
+                now = now,
+                onDismiss = vm::dismissRoutePlacePicker,
+                onApply = { ids ->
+                    vm.applyRoutePlaces(ids).also { applied ->
+                        if (applied) showMap()
+                    }
+                },
+            )
+        }
+    }
+
+    suggested?.let { sg ->
+        SuggestionCard(sg, onSave = { vm.saveSuggestion(sg); suggested = null }, onDislike = { vm.dislikeSuggestion(sg); suggested = null }, onClose = { suggested = null })
     }
 
     deletingPlace?.let { p ->
@@ -491,7 +564,7 @@ private fun PlaceCard(p: Place, now: Long, onRoute: (() -> Unit)?, onClose: () -
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(SnapSpace.gap)) {
                 p.placeUrl?.let { url -> SecondaryButton("카카오맵에서 보기", { runCatching { uri.openUri(url) } }, Modifier.weight(1f)) }
-                if (onRoute != null) PrimaryButton("동선 보기", onRoute, Modifier.weight(1f))
+                if (onRoute != null) PrimaryButton("코스 만들기", onRoute, Modifier.weight(1f))
                 else SecondaryButton("닫기", onClose, Modifier.weight(1f))
             }
         }
@@ -499,11 +572,87 @@ private fun PlaceCard(p: Place, now: Long, onRoute: (() -> Unit)?, onClose: () -
 }
 
 @Composable
-private fun WatchChip(on: Boolean, watching: Int, onClick: () -> Unit) {
+private fun SuggestionRow(s: Suggestion, shape: Shape, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(SnapColors.surface).clickable(onClick = onClick)
+            .padding(horizontal = SnapSpace.card, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(s.name, style = SnapType.title.copy(fontSize = 15.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(suggestionMeta(s), style = SnapType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(formatDistance(s.meters), style = SnapType.label)
+    }
+}
+
+/**
+ * A suggestion's card: what it is and where, with saving it as a place, or "별로예요" to see another
+ * place of the same taste instead. Tapping outside closes it.
+ */
+@Composable
+private fun SuggestionCard(s: Suggestion, onSave: () -> Unit, onDislike: () -> Unit, onClose: () -> Unit) {
+    val uri = LocalUriHandler.current
+    Box(
+        Modifier.fillMaxSize().background(SnapColors.ink.copy(alpha = 0.15f)).clickable(onClickLabel = "닫기", onClick = onClose),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Column(
+            Modifier.shadow(8.dp, SnapShapes.sheet).fillMaxWidth().clip(SnapShapes.sheet).background(SnapColors.surface)
+                .clickable(enabled = false, onClick = {}).navigationBarsPadding().padding(start = SnapSpace.gutter, end = SnapSpace.gutter, bottom = SnapSpace.gutter),
+            verticalArrangement = Arrangement.spacedBy(SnapSpace.gutter),
+        ) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { SheetHandle() }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(s.name, style = SnapType.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(suggestionMeta(s), style = SnapType.label)
+                if (s.address.isNotBlank()) Text(s.address, style = SnapType.body.copy(fontSize = 14.sp, color = SnapColors.ink2))
+                Text(TASTE_WHY, style = SnapType.meta)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(SnapSpace.gap)) {
+                s.placeUrl?.let { url -> SecondaryButton("카카오맵에서 보기", { runCatching { uri.openUri(url) } }, Modifier.weight(1f)) }
+                PrimaryButton("저장하기", onSave, Modifier.weight(1f))
+            }
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { QuietButton(TASTE_DISLIKE, onDislike) }
+        }
+    }
+}
+
+/** The coupon brands a course can take stops from: tap one to leave it out or put it back. All are in by default. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BrandChips(choices: List<BrandChoice>, tones: Map<String, Int>, onToggle: (String) -> Unit) {
+    Column(Modifier.padding(bottom = SnapSpace.gap), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            choices.forEach { c ->
+                val shape = RoundedCornerShape(50)
+                Row(
+                    Modifier
+                        .clip(shape)
+                        .background(if (c.on) SnapColors.ink else SnapColors.surface)
+                        .border(1.dp, if (c.on) SnapColors.ink else SnapColors.line, shape)
+                        .clickable(onClickLabel = if (c.on) "${c.brand} 빼기" else "${c.brand} 넣기") { onToggle(c.key) }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(brandTone(tones[c.key] ?: 0)))
+                    Text(c.brand, style = SnapType.label, color = if (c.on) SnapColors.surface else SnapColors.ink)
+                    if (c.urgent) Text("임박", style = SnapType.meta, color = SnapColors.urgent)
+                }
+            }
+        }
+        if (choices.none { it.on }) Text("고른 브랜드가 없어요. 장소만으로 코스를 만들어요.", style = SnapType.meta)
+    }
+}
+
+@Composable
+private fun WatchChip(on: Boolean, registered: Boolean, watching: Int, onClick: () -> Unit) {
     FloatingChip(onClick = onClick) {
-        Dot(if (on) SnapColors.limeDeep else SnapColors.urgent)
+        Dot(if (on && registered) SnapColors.limeDeep else SnapColors.urgent)
         Gap(6.dp)
-        Text(if (on) "알림 ${watching}곳 ›" else "알림 꺼짐 ›", style = SnapType.label.copy(color = SnapColors.ink), maxLines = 1)
+        Text(if (!on) "알림 꺼짐 ›" else if (registered) "등록 ${watching}곳 ›" else "등록 확인 필요 ›", style = SnapType.label.copy(color = SnapColors.ink), maxLines = 1)
     }
 }
 
@@ -579,11 +728,11 @@ private class RouteStop(val placeId: String?, val name: String, val at: Coords, 
 private fun routeStops(b: BundleItem): List<RouteStop> = b.route.order.indices.map { i ->
     val s = b.route.order[i]
     val k = b.route.picks[i]
-    if (s < b.bundle.places.size) {
-        val p = b.bundle.places[s]
+    if (s < b.routePlaces.size) {
+        val p = b.routePlaces[s]
         RouteStop(p.id, p.name, Coords(p.latitude, p.longitude))
     } else {
-        val cs = b.coupons[s - b.bundle.places.size]
+        val cs = b.coupons[s - b.routePlaces.size]
         val br = cs.branches[k]
         RouteStop(null, br.name, Coords(br.latitude, br.longitude), cs.brand)
     }
@@ -621,18 +770,18 @@ private fun StopNumber(n: Int, couponTone: Int?) {
 }
 
 @Composable
-private fun BundleCard(b: BundleItem, minutes: Int, modifier: Modifier, onOpen: () -> Unit) {
+private fun BundleCard(b: BundleItem, modifier: Modifier, onOpen: () -> Unit) {
     Row(
         modifier.clip(SnapShapes.card).background(SnapColors.surface).clickable(onClick = onOpen).padding(SnapSpace.card),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(bundleTitle(b.name), style = SnapType.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("가 볼 곳 ${b.route.order.size}곳 · 걸어서 ${minutes}분", style = SnapType.meta, maxLines = 1)
+            Text("${b.name}에 저장한 ${b.bundle.places.size}곳", style = SnapType.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text("오늘 갈 곳을 골라보세요", style = SnapType.meta, maxLines = 1)
         }
         Text(
-            "동선 보기",
+            "코스 만들기",
             style = SnapType.meta.copy(fontWeight = FontWeight.ExtraBold, color = SnapColors.lime),
             modifier = Modifier.clip(SnapShapes.small).background(SnapColors.ink).padding(horizontal = 10.dp, vertical = 8.dp),
         )

@@ -5,6 +5,7 @@
 package com.capstone.snapspot.core
 
 import kotlinx.serialization.Serializable
+import com.capstone.snapspot.diagnostics.Trace
 
 /** 10 km/h (2.8 m/s). Walking is about 1.4 m/s, a jog about 2.8; city buses average 5–8 m/s. */
 const val VEHICLE_SPEED_MPS = 2.8f
@@ -21,7 +22,13 @@ const val PENDING_NEAR_M = 1000.0
 fun isVehicleSpeed(speed: Float?): Boolean = speed != null && speed >= VEHICLE_SPEED_MPS
 
 /** A position with the speed it was moving at, if known (m/s). */
-data class Fix(val at: Coords, val speed: Float?)
+data class Fix(
+    val at: Coords,
+    val speed: Float?,
+    val timeMs: Long? = null,
+    val elapsedMs: Long? = null,
+    val accuracyM: Float? = null,
+)
 
 @Serializable
 data class PendingAlert(
@@ -33,6 +40,8 @@ data class PendingAlert(
     val longitude: Double,
     /** When it was first held; [PENDING_MAX_MS] runs from here. */
     val since: Long,
+    /** Correlation only; old pending.json entries decode without it. */
+    val trace: Trace? = null,
     /** The step counter (steps since boot) when the current check window began; null when it could not be read. */
     val stepBase: Long? = null,
     /** When [stepBase] was read (ms). */
@@ -44,7 +53,10 @@ enum class PendingDecision { ALERT, RECHECK, DROP }
 /** Steps per minute that count as walking. A bus shakes the sensor into a few steps, never this many. */
 const val STEP_WALK_PER_MIN = 10f
 
-/** A jog or run: with this many steps a fast fix is a runner, not a vehicle. */
+/**
+ * With this many steps a fast fix is not a vehicle. Ordinary walking is already about 100 steps a minute, so this
+ * does not tell a runner from a walker: it says "clearly stepping", whatever the speed reads.
+ */
 const val STEP_RUN_PER_MIN = 100f
 
 /** A slow arrival waits this long before the first step check. */
@@ -63,6 +75,12 @@ fun stepRate(base: Long?, baseAt: Long?, nowSteps: Long?, now: Long): Float? {
     if (ms < STEP_MIN_WINDOW_MS || nowSteps < base) return null
     return (nowSteps - base) * 60_000f / ms
 }
+
+/** Steps per minute of a held alert's current window, given a fresh counter reading. */
+fun stepRateOf(p: PendingAlert, nowSteps: Long?, now: Long): Float? = stepRate(p.stepBase, p.stepAt, nowSteps, now)
+
+/** A position is only worth asking for when steps are unknown or say the user is walking: sitting needs no GPS. */
+fun needsPosition(stepsPerMin: Float?): Boolean = stepsPerMin == null || stepsPerMin >= STEP_WALK_PER_MIN
 
 /** What to do when a geofence is entered. */
 enum class EntryAction { ALERT_NOW, HOLD, HOLD_AND_CHECK_STEPS }
@@ -87,8 +105,8 @@ fun decidePending(p: PendingAlert, fix: Fix?, now: Long, onScreen: Boolean = fal
     if (now - p.since > PENDING_MAX_MS) return PendingDecision.DROP
     // Still sitting: no need for a position at all.
     if (stepsPerMin != null && stepsPerMin < STEP_WALK_PER_MIN) return PendingDecision.RECHECK
-    val running = stepsPerMin != null && stepsPerMin >= STEP_RUN_PER_MIN
-    if (fix == null || (isVehicleSpeed(fix.speed) && !running)) return PendingDecision.RECHECK
+    val stepping = stepsPerMin != null && stepsPerMin >= STEP_RUN_PER_MIN
+    if (fix == null || (isVehicleSpeed(fix.speed) && !stepping)) return PendingDecision.RECHECK
     val near = distanceMeters(fix.at, Coords(p.latitude, p.longitude)) <= PENDING_NEAR_M
     return when {
         !near -> PendingDecision.DROP

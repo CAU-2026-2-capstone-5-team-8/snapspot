@@ -43,6 +43,9 @@ fun isUrgent(c: Coupon, now: Long): Boolean {
     return d <= URGENT_DAYS
 }
 
+/** A place whose end date is [URGENT_DAYS] days away or less. Ended places and places without an end date are not. */
+fun isPlaceUrgent(p: Place, now: Long): Boolean = placeDaysLeft(p, now)?.let { it <= URGENT_DAYS } ?: false
+
 /** Active coupons of one brand, soonest-expiring first. */
 fun couponsForBrand(coupons: List<Coupon>, key: String, now: Long): List<Coupon> =
     coupons.filter { brandKey(it.brand) == key && isActive(it, now) }.sortedBy { it.expiresAt ?: "9999" }

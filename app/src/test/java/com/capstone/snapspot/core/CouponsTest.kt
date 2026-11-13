@@ -56,6 +56,15 @@ class CouponsTest {
     }
 
     @Test
+    fun `a place is urgent when it ends within 3 days, not before the end date is near and not after`() {
+        assertTrue(isPlaceUrgent(place(endDate = "2026-10-10"), NOW)) // ends today
+        assertTrue(isPlaceUrgent(place(endDate = "2026-10-13"), NOW)) // 3 days left
+        assertFalse(isPlaceUrgent(place(endDate = "2026-10-14"), NOW)) // 4 days left
+        assertFalse(isPlaceUrgent(place(endDate = "2026-10-09"), NOW)) // already ended
+        assertFalse(isPlaceUrgent(place(), NOW)) // no end date
+    }
+
+    @Test
     fun `urgent means active and expiring within 3 days`() {
         assertTrue(isUrgent(coupon(expiresAt = "2026-10-13"), NOW))
         assertFalse(isUrgent(coupon(expiresAt = "2026-10-14"), NOW))

@@ -2,11 +2,22 @@ package com.capstone.snapspot
 
 import android.app.Application
 import android.content.Context
+import android.os.SystemClock
+import android.provider.Settings
+import com.capstone.snapspot.diagnostics.EventHistory
+import com.capstone.snapspot.diagnostics.EventSink
+import com.capstone.snapspot.diagnostics.JsonlEventSink
+import com.capstone.snapspot.geofence.RegistrationStore
 import com.capstone.snapspot.core.fallbackBundleName
+import com.capstone.snapspot.core.regionLimitMs
+import com.capstone.snapspot.data.AlertLogStore
 import com.capstone.snapspot.data.FileBranchCache
 import com.capstone.snapspot.data.LastFixStore
 import com.capstone.snapspot.data.PendingStore
 import com.capstone.snapspot.data.RegionNames
+import com.capstone.snapspot.data.SettingsStore
+import com.capstone.snapspot.data.TasteCategories
+import com.capstone.snapspot.data.TasteDislikes
 import com.capstone.snapspot.data.Repository
 import com.capstone.snapspot.geofence.GeofenceSync
 import com.capstone.snapspot.image.ShotReader
@@ -29,6 +40,13 @@ class AppContainer(ctx: Context) {
     private val http = OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build()
     private val dir = File(ctx.filesDir, "store")
     val repo = Repository(dir)
+    private val bootCount = runCatching { Settings.Global.getInt(ctx.contentResolver, Settings.Global.BOOT_COUNT) }.getOrNull()
+    val history = EventHistory(
+        sink = if (BuildConfig.DEBUG) JsonlEventSink(File(ctx.filesDir, "geofence-debug")) else EventSink {},
+        elapsed = SystemClock::elapsedRealtime,
+        bootCount = bootCount,
+    )
+    val registration = RegistrationStore(dir, bootCount)
     val kakao = KakaoHttp(BuildConfig.KAKAO_REST_KEY, http)
     val walk = TmapWalk(BuildConfig.TMAP_APP_KEY, http)
     val gemini = GeminiClient(BuildConfig.GEMINI_API_KEY, BuildConfig.GEMINI_MODEL.ifEmpty { "gemini-3.5-flash-lite" }, http)
@@ -36,14 +54,25 @@ class AppContainer(ctx: Context) {
     val reader = ShotReader(gemini)
     val branchCache = FileBranchCache(dir)
     val pending = PendingStore(dir)
+    /** Where the last geofence event was, so an event without a speed gets an average speed from the one before. */
     val lastFix = LastFixStore(dir)
     /** Step counter for telling a bus jam from a walk; test doubles replace it. */
     val steps: StepSource = AndroidStepSource(ctx)
+    /** When and where alerts were posted: the daily cap, minimum gap and region limit read it. */
+    val alertLog = AlertLogStore(dir)
+    /** What the user chose (the first-run explanation, how long a region stays quiet); read by [AlertService] and the screens. */
+    val settings = SettingsStore(dir)
     val regionNames = RegionNames(dir)
+    /** Kakao category paths of saved places, for taste suggestions (worked out on the phone, no AI). */
+    val tasteCategories = TasteCategories(dir)
+    /** "별로예요" taps on taste suggestions, on the phone only. */
+    val tasteDislikes = TasteDislikes(dir)
     /** Set by the home screen's lifecycle; read by [AlertService]. */
     @Volatile var onScreen = false
-    val alerts = AlertService(repo, AndroidNotifier(ctx), onScreen = { onScreen }, bundleName = { b -> regionNames.cached(b.center) ?: fallbackBundleName(b) })
-    val geofenceSync = GeofenceSync(ctx, repo, kakao, branchCache)
+    val alerts = AlertService(repo, AndroidNotifier(ctx), onScreen = { onScreen }, bundleName = { b -> regionNames.cached(b.center) ?: fallbackBundleName(b) },
+        history = history, branchName = registration::branchName, log = alertLog,
+        regionLimitMs = { regionLimitMs(settings.state.value.regionHours) })
+    val geofenceSync = GeofenceSync(ctx, repo, kakao, branchCache, registration, history)
     val location = LocationTracker(ctx)
 }
 

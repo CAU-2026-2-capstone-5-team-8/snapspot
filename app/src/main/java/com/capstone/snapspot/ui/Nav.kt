@@ -1,6 +1,7 @@
 package com.capstone.snapspot.ui
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -35,19 +36,23 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.capstone.snapspot.image.CameraPhotos
 import com.capstone.snapspot.ui.add.AddScreen
 import com.capstone.snapspot.ui.add.AddViewModel
 import com.capstone.snapspot.ui.add.MAX_BATCH
 import com.capstone.snapspot.ui.coupon.CouponScreen
 import com.capstone.snapspot.ui.home.HomeScreen
 import com.capstone.snapspot.ui.home.HomeViewModel
+import com.capstone.snapspot.ui.settings.IntroDialog
+import com.capstone.snapspot.ui.settings.SettingsScreen
+import com.capstone.snapspot.ui.settings.SettingsViewModel
 import com.capstone.snapspot.ui.status.StatusScreen
 import com.capstone.snapspot.ui.theme.SnapColors
 import com.capstone.snapspot.ui.theme.SnapShapes
 import com.capstone.snapspot.ui.theme.SnapType
 
 /**
- * Screens: home (map + list), add, status, coupon/{id}. `deepLink` comes from tapped notifications,
+ * Screens: home (map + list), add, status, settings, coupon/{id}. `deepLink` comes from tapped notifications,
  * `shared` from images other apps shared to SnapSpot.
  */
 @Composable
@@ -55,10 +60,14 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
     val nav = rememberNavController()
     val home: HomeViewModel = viewModel()
     val add: AddViewModel = viewModel()
+    val settingsVm: SettingsViewModel = viewModel()
+    val prefs by settingsVm.settings.collectAsState()
     val ctx = LocalContext.current
     var explainBackground by remember { mutableStateOf(false) }
     var missingKey by remember { mutableStateOf(false) }
     var askedOnce by rememberSaveable { mutableStateOf(false) }
+    // The camera can recreate this activity or process while it is in the foreground.
+    var cameraUri by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Re-check permissions and reload data written by background work whenever the app comes back;
     // stop following the position while it is out of sight.
@@ -98,12 +107,14 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
             !p.net -> ctx.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
         }
     }
-    LaunchedEffect(Unit) {
-        if (!askedOnce && !home.perms.value.fg) {
+    // The first-run explanation of the alert interval comes first; the permission prompts follow it.
+    LaunchedEffect(prefs.introSeen) {
+        if (prefs.introSeen && !askedOnce && !home.perms.value.fg) {
             askedOnce = true
             askPermissions()
         }
     }
+    if (!prefs.introSeen) IntroDialog(onDone = settingsVm::finishIntro)
 
     // Step counting only sharpens the bus check, so it is asked once, after the location steps are done.
     val perms by home.perms.collectAsState()
@@ -123,6 +134,7 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
     fun addScreenshots(uris: List<Uri>) {
         if (uris.isEmpty()) return
         if (!add.hasGeminiKey()) {
+            uris.forEach { CameraPhotos.discard(ctx, it) }
             missingKey = true
             return
         }
@@ -133,6 +145,28 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_BATCH)) { uris ->
         addScreenshots(uris)
+    }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+        val uri = cameraUri?.let(Uri::parse)
+        cameraUri = null
+        if (uri != null) {
+            if (saved) addScreenshots(listOf(uri)) else CameraPhotos.discard(ctx, uri)
+        }
+    }
+
+    fun takePhoto() {
+        if (cameraUri != null) return
+        try {
+            val uri = CameraPhotos.create(ctx)
+            cameraUri = uri.toString()
+            camera.launch(uri)
+        } catch (e: Exception) {
+            cameraUri?.let { CameraPhotos.discard(ctx, Uri.parse(it)) }
+            cameraUri = null
+            val message = if (e is ActivityNotFoundException) "카메라 앱을 찾을 수 없어요. 갤러리에서 사진을 골라 주세요."
+                else "카메라를 열지 못했어요. 잠시 뒤 다시 시도해 주세요."
+            Toast.makeText(ctx, message, Toast.LENGTH_LONG).show()
+        }
     }
 
     LaunchedEffect(shared) {
@@ -162,11 +196,15 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
         composable("home") {
             HomeScreen(
                 vm = home,
-                onAdd = {
+                onCamera = {
+                    if (!add.hasGeminiKey()) missingKey = true else takePhoto()
+                },
+                onGallery = {
                     if (!add.hasGeminiKey()) missingKey = true
                     else picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 },
                 onStatus = { nav.navigate("status") },
+                onSettings = { nav.navigate("settings") },
                 onCoupon = { nav.navigate("coupon/$it") },
                 onAskPermissions = ::askPermissions,
             )
@@ -196,6 +234,9 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
                 onAskPermissions = ::askPermissions,
                 onLocationSettings = { ctx.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) },
             )
+        }
+        composable("settings") {
+            SettingsScreen(vm = settingsVm, onBack = { nav.popBackStack() })
         }
         composable("coupon/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
             CouponScreen(vm = home, id = entry.arguments?.getString("id").orEmpty(), onClose = { nav.popBackStack() })
