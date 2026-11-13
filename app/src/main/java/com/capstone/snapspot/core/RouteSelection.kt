@@ -69,3 +69,17 @@ suspend fun routeCouponStops(
     }
     return found.copy(failed = failures)
 }
+
+/** One brand chip under the course's coupon switch: `on` = its branches may be stops of this course. */
+data class BrandChoice(val key: String, val brand: String, val urgent: Boolean, val on: Boolean)
+
+/** Every brand with an active coupon, in the groups' order, marked on unless the user left it out of this course. */
+fun routeBrandChoices(groups: List<BrandGroup>, left: Set<String>): List<BrandChoice> =
+    groups.map { BrandChoice(it.key, it.brand, it.tier == Tier.URGENT, it.key !in left) }
+
+/** The brand queries for this course's coupon stops: all brands with an active coupon except the ones left out. */
+fun routeBrands(groups: List<BrandGroup>, left: Set<String>): List<String> =
+    groups.filter { it.key !in left }.map { it.brand }
+
+/** Leave a brand out of the course, or put it back. Only the brands left out are remembered, so a brand that gets its first coupon later is in by default. */
+fun toggleCourseBrand(left: Set<String>, key: String): Set<String> = if (key in left) left - key else left + key
