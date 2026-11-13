@@ -26,26 +26,26 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.capstone.snapspot.R
-import com.capstone.snapspot.ui.theme.MonoColors
+import com.capstone.snapspot.ui.theme.WidgetColors
 
 /**
- * "모노 화이트": the one look every SnapSpot widget shares. White surface, black as the only emphasis, red only
- * for an urgent D-day. No app lime, no brand colors, no number badges, no oversized numbers.
+ * The one look every SnapSpot widget shares, in the app's colors ([WidgetColors]): white card, ink text, the app's
+ * orange for an urgent D-day, lime only on ink blocks. No brand colors, no number badges, no oversized numbers.
  *
  * Rounded corners come from drawables, not `cornerRadius`: that modifier does nothing below Android 12, and the
- * team's test phone (LG G7+) runs Android 10.
+ * team's test phone (LG G7+) runs Android 8.
  */
 object Mono {
-    val surface = MonoColors.surface
-    val ink = MonoColors.ink
-    val muted = MonoColors.muted
-    val line = MonoColors.line
+    val surface = WidgetColors.surface
+    val ink = WidgetColors.ink
+    val muted = WidgetColors.muted
+    val line = WidgetColors.line
     /** Chips, the selected list row, the barcode well. */
-    val fill = MonoColors.fill
+    val fill = WidgetColors.fill
     /** Unchecked circle outline, inactive page dot. */
-    val faint = MonoColors.faint
-    val urgent = MonoColors.urgent
-    val onInk = MonoColors.onInk
+    val faint = WidgetColors.faint
+    val urgent = WidgetColors.urgent
+    val onInk = WidgetColors.onInk
 
     val pad = 16.dp
     val rowGap = 8.dp

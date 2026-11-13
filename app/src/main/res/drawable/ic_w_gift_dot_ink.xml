@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 기프티콘 widget: a day's dot in the 이번 주 strip. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
-    <solid android:color="#FF111214" />
+    <solid android:color="#FF191F28" />
 </shape>

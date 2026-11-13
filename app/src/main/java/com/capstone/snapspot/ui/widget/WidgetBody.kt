@@ -38,7 +38,7 @@ import com.capstone.snapspot.core.WidgetKind
 val WIDGET_SMALL = DpSize(110.dp, 110.dp)
 val WIDGET_MEDIUM = DpSize(250.dp, 160.dp)
 
-/** Glance draws RemoteViews, which cannot use the app's Pretendard font or Compose theme. Colors are the widgets' own "모노 화이트" ([Mono]). */
+/** Glance draws RemoteViews, which cannot use the app's Pretendard font or Compose theme. Colors are the widgets' own ([Mono], app ink + lime). */
 private fun color(c: Color) = ColorProvider(c)
 
 private fun title(kind: WidgetKind) = if (kind == WidgetKind.EXPIRING) "곧 만료" else "근처 지점"
