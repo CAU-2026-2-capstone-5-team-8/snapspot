@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 기프티콘: medium 4x2 with three pages; stretched to 4x4 it shows the list, barcode and week together. -->
+<!-- 기프티콘: dropped at 4x2 (three pages); stretched to 4x4 (the most it resizes to) it shows the list, barcode and week together. minWidth/minHeight follow 70n-30dp so Android 8 launchers pick exactly 4x2. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:description="@string/widget_expiring_description"
