@@ -65,19 +65,19 @@ internal fun openApp(ctx: Context, host: String): Action =
 @Composable
 private fun QuickBody(ctx: Context, mode: AlertMode) {
     // Square: on a cell taller than wide the 2×2 grid would otherwise turn into tall slabs.
-    FittedCard(maxHeight = { it }, padding = 6.dp) {
+    FittedCard(maxHeight = { it }, padding = 5.dp) {
         Row(GlanceModifier.fillMaxWidth().defaultWeight()) {
             Tile(R.drawable.ic_w_quick_add, "캡처 추가", openApp(ctx, "add"), GlanceModifier.defaultWeight())
-            Spacer(GlanceModifier.width(6.dp))
+            Spacer(GlanceModifier.width(5.dp))
             Tile(R.drawable.ic_w_quick_route, "코스 만들기", openApp(ctx, "route"), GlanceModifier.defaultWeight())
         }
-        Spacer(GlanceModifier.height(6.dp))
+        Spacer(GlanceModifier.height(5.dp))
         Row(GlanceModifier.fillMaxWidth().defaultWeight()) {
             Tile(R.drawable.ic_w_quick_map, "지도 열기", openApp(ctx, "map"), GlanceModifier.defaultWeight())
-            Spacer(GlanceModifier.width(6.dp))
+            Spacer(GlanceModifier.width(5.dp))
             when (mode) {
                 AlertMode.ON -> Tile(R.drawable.ic_w_quick_pause, "알림 쉬기", actionRunCallback<QuickPauseAction>(), GlanceModifier.defaultWeight())
-                AlertMode.PAUSED -> Tile(R.drawable.ic_w_quick_pause_on, "알림 쉬는 중", actionRunCallback<QuickPauseAction>(), GlanceModifier.defaultWeight(), on = true)
+                AlertMode.PAUSED -> Tile(R.drawable.ic_w_quick_pause_on, "쉬는 중", actionRunCallback<QuickPauseAction>(), GlanceModifier.defaultWeight(), on = true)
                 AlertMode.OFF -> Tile(R.drawable.ic_w_quick_pause_on, "알림 꺼짐", actionRunCallback<QuickPauseAction>(), GlanceModifier.defaultWeight(), on = true)
             }
         }
@@ -91,16 +91,16 @@ private fun Tile(icon: Int, label: String, action: Action, modifier: GlanceModif
         modifier
             .fillMaxHeight()
             .background(ImageProvider(if (on) R.drawable.ic_w_quick_tile_on else R.drawable.widget_fill))
-            .padding(horizontal = 7.dp, vertical = 9.dp)
+            .padding(horizontal = 5.dp, vertical = 8.dp)
             .clickable(action),
     ) {
         Image(ImageProvider(icon), contentDescription = null, modifier = GlanceModifier.size(18.dp))
         Spacer(GlanceModifier.defaultWeight())
         Text(
             label,
-            style = TextStyle(color = mono(if (on) Mono.onInk else Mono.ink), fontSize = 11.sp, fontWeight = FontWeight.Medium),
-            // Two lines: on narrow cells or a large system font "코스 만들기" wraps instead of being cut off.
-            maxLines = 2,
+            style = TextStyle(color = mono(if (on) Mono.onInk else Mono.ink), fontSize = 10.sp, fontWeight = FontWeight.Medium),
+            // One line: a wrapped second line fell below the tile on a narrow 2×2 cell (LG G7) and was cut off.
+            maxLines = 1,
         )
     }
 }
