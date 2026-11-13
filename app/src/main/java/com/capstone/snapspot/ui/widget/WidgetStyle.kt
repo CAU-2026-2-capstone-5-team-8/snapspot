@@ -26,6 +26,7 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.capstone.snapspot.R
+import com.capstone.snapspot.ui.theme.MonoColors
 
 /**
  * "모노 화이트": the one look every SnapSpot widget shares. White surface, black as the only emphasis, red only
@@ -35,16 +36,16 @@ import com.capstone.snapspot.R
  * team's test phone (LG G7+) runs Android 10.
  */
 object Mono {
-    val surface = Color(0xFFFFFFFF)
-    val ink = Color(0xFF111214)
-    val muted = Color(0xFF8A8F98)
-    val line = Color(0xFFEEF0F2)
+    val surface = MonoColors.surface
+    val ink = MonoColors.ink
+    val muted = MonoColors.muted
+    val line = MonoColors.line
     /** Chips, the selected list row, the barcode well. */
-    val fill = Color(0xFFF4F5F7)
+    val fill = MonoColors.fill
     /** Unchecked circle outline, inactive page dot. */
-    val faint = Color(0xFFD0D4DA)
-    val urgent = Color(0xFFE5484D)
-    val onInk = Color(0xFFFFFFFF)
+    val faint = MonoColors.faint
+    val urgent = MonoColors.urgent
+    val onInk = MonoColors.onInk
 
     val pad = 16.dp
     val rowGap = 8.dp
