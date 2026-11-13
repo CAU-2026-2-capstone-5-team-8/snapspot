@@ -43,6 +43,7 @@ import com.capstone.snapspot.ui.add.MAX_BATCH
 import com.capstone.snapspot.ui.coupon.CouponScreen
 import com.capstone.snapspot.ui.home.HomeScreen
 import com.capstone.snapspot.ui.home.HomeViewModel
+import com.capstone.snapspot.ui.settings.DebugScreen
 import com.capstone.snapspot.ui.settings.IntroDialog
 import com.capstone.snapspot.ui.settings.SettingsScreen
 import com.capstone.snapspot.ui.settings.SettingsViewModel
@@ -118,7 +119,10 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
 
     // Step counting only sharpens the bus check, so it is asked once, after the location steps are done.
     val perms by home.perms.collectAsState()
-    val activityRecognition = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val activityRecognition = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        // The activity-recognition variants can only register once this is allowed.
+        if (granted) (ctx.applicationContext as com.capstone.snapspot.SnapSpotApp).container.applyMotionMode()
+    }
     var explainSteps by remember { mutableStateOf(false) }
     LaunchedEffect(perms.fg, perms.bg) {
         val prefs = ctx.getSharedPreferences("snapspot", android.content.Context.MODE_PRIVATE)
@@ -236,7 +240,11 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
             )
         }
         composable("settings") {
-            SettingsScreen(vm = settingsVm, onBack = { nav.popBackStack() })
+            SettingsScreen(vm = settingsVm, onBack = { nav.popBackStack() },
+                onDebug = if (com.capstone.snapspot.BuildConfig.DEBUG) ({ nav.navigate("debug") }) else null)
+        }
+        composable("debug") {
+            if (com.capstone.snapspot.BuildConfig.DEBUG) DebugScreen(vm = viewModel(), onBack = { nav.popBackStack() })
         }
         composable("coupon/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
             CouponScreen(vm = home, id = entry.arguments?.getString("id").orEmpty(), onClose = { nav.popBackStack() })

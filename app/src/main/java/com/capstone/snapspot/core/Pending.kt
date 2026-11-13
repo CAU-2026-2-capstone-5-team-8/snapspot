@@ -106,7 +106,16 @@ fun decidePending(p: PendingAlert, fix: Fix?, now: Long, onScreen: Boolean = fal
     // Still sitting: no need for a position at all.
     if (stepsPerMin != null && stepsPerMin < STEP_WALK_PER_MIN) return PendingDecision.RECHECK
     val stepping = stepsPerMin != null && stepsPerMin >= STEP_RUN_PER_MIN
-    if (fix == null || (isVehicleSpeed(fix.speed) && !stepping)) return PendingDecision.RECHECK
+    return decideByPosition(p, fix, onScreen, stepping)
+}
+
+/**
+ * The position part of a recheck, shared by every way of telling motion: no fix, or a fast fix of a user who is not
+ * clearly on foot, keeps waiting; too far from the held place drops; the open app waits; otherwise alert.
+ * `onFoot`: motion says the user is clearly stepping, so a fast-looking fix is not a vehicle.
+ */
+fun decideByPosition(p: PendingAlert, fix: Fix?, onScreen: Boolean, onFoot: Boolean): PendingDecision {
+    if (fix == null || (isVehicleSpeed(fix.speed) && !onFoot)) return PendingDecision.RECHECK
     val near = distanceMeters(fix.at, Coords(p.latitude, p.longitude)) <= PENDING_NEAR_M
     return when {
         !near -> PendingDecision.DROP

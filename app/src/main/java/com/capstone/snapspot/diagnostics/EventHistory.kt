@@ -28,6 +28,9 @@ data class Trace(
     val workerId: String? = null,
     val attribution: String? = null,
     val location: LocationEvidence? = null,
+    /** Motion variant in use and what it read (debug comparison; see docs/활동-인식-버전-관리.md). */
+    val variant: String? = null,
+    val motion: String? = null,
 )
 
 /**

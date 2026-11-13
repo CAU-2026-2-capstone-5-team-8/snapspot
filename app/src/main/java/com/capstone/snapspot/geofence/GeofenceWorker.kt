@@ -18,8 +18,9 @@ import com.capstone.snapspot.core.STEP_CHECK_DELAY_MS
 import com.capstone.snapspot.core.TimedPos
 import com.capstone.snapspot.core.averageSpeed
 import com.capstone.snapspot.core.brandKeyOfRegion
-import com.capstone.snapspot.core.entryAction
 import com.capstone.snapspot.core.isBranchRegion
+import com.capstone.snapspot.core.motion.MotionPolicy
+import com.capstone.snapspot.core.motion.MotionReading
 import com.capstone.snapspot.diagnostics.Trace
 import com.capstone.snapspot.location.currentFix
 import com.capstone.snapspot.location.evidence
@@ -46,8 +47,12 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             // Wi-Fi and cell fixes carry no speed: use the average since the previous event instead.
             val trailSpeed = speedFromTrail(c, trace)
             val speed = inputData.getFloat(SPEED, -1f).takeIf { it >= 0f } ?: trailSpeed
-            // Steps since boot, read once per event; null when the sensor or its permission is missing.
-            val steps = if (transition == Geofence.GEOFENCE_TRANSITION_ENTER) c.steps.counter() else null
+            // What the current motion variant reads (steps since boot, the OS's walking/vehicle/still state, or both),
+            // once per entering event. The variant and what it read go into the diagnostic record for comparing variants.
+            val variant = c.motion.current()
+            val entering = transition == Geofence.GEOFENCE_TRANSITION_ENTER
+            val motion = if (entering) variant.source.read() else MotionReading()
+            if (entering) trace = trace.copy(variant = variant.id, motion = motion.describe())
             var outcome = WorkOutcome.SUCCESS
             var failureReason: String? = null
             for (regionId in ids) {
@@ -67,7 +72,7 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                         }
                     }
                     transition != Geofence.GEOFENCE_TRANSITION_ENTER -> Unit
-                    else -> enter(c, regionId, t, speed, steps)
+                    else -> enter(c, regionId, t, speed, trailSpeed, motion, variant.policy)
                 }
             }
             return workResult(c.history, trace, outcome, failureReason)
@@ -79,13 +84,17 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         }
     }
 
-    /** Fast → hold; slow with a step reading → hold and check steps in a minute; otherwise alert now. */
-    private suspend fun enter(c: AppContainer, id: String, trace: Trace, speed: Float?, steps: Long?) {
-        val action = entryAction(speed, stepsReadable = steps != null)
-        if (action != EntryAction.ALERT_NOW) {
-            val stepCheck = action == EntryAction.HOLD_AND_CHECK_STEPS
-            val delay = if (stepCheck) STEP_CHECK_DELAY_MS else RECHECK_DELAY_MS
-            if (hold(c, id, trace, steps, delay, if (stepCheck) "step_check" else "speed_above_threshold")) return
+    /**
+     * The variant's policy decides: alert now, hold for the usual recheck, or (step-counter method) hold and check
+     * steps in a minute.
+     */
+    private suspend fun enter(
+        c: AppContainer, id: String, trace: Trace, speed: Float?, trailSpeed: Float?, motion: MotionReading, policy: MotionPolicy,
+    ) {
+        val decision = policy.entry(speed, trailSpeed, motion)
+        if (decision.action != EntryAction.ALERT_NOW) {
+            val delay = if (decision.action == EntryAction.HOLD_AND_CHECK_STEPS) STEP_CHECK_DELAY_MS else RECHECK_DELAY_MS
+            if (hold(c, id, trace, motion.steps, delay, decision.reason ?: "hold")) return
         }
         if (isBranchRegion(id)) c.alerts.onBranchEnter(id, trace = trace) else c.alerts.onPlaceEnter(id, trace = trace)
     }

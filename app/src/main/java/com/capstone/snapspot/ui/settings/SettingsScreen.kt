@@ -43,7 +43,7 @@ internal const val REGION_HOURS_EXPLANATION =
 
 /** Settings: for now one choice, how long the same region stays quiet after an alert. */
 @Composable
-fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
+fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onDebug: (() -> Unit)? = null) {
     val settings by vm.settings.collectAsState()
     Column(Modifier.fillMaxSize().background(SnapColors.bg).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) { IconTap(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", onBack) }
@@ -62,6 +62,8 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                     }
                 }
             }
+            // Only passed by a debug build: choosing how walking is told from a vehicle (docs/활동-인식-버전-관리.md).
+            if (onDebug != null) QuietButton("개발자 설정", onDebug)
         }
     }
 }

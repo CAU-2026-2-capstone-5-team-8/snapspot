@@ -2,6 +2,8 @@ package com.capstone.snapspot.data
 
 import com.capstone.snapspot.core.REGION_HOURS_DEFAULT
 import com.capstone.snapspot.core.clampRegionHours
+import com.capstone.snapspot.core.motion.MOTION_VARIANT_DEFAULT
+import com.capstone.snapspot.core.motion.validVariantId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +20,8 @@ import java.io.File
 data class Settings(
     val regionHours: Int = REGION_HOURS_DEFAULT,
     val introSeen: Boolean = false,
+    /** Debug builds only: which way of telling walking from a vehicle runs (core/motion). Release builds ignore it. */
+    val motionVariant: String = MOTION_VARIANT_DEFAULT,
 )
 
 /**
@@ -32,7 +36,7 @@ class SettingsStore(dir: File) {
     val state: StateFlow<Settings> = _state.asStateFlow()
 
     /** Out-of-range values are brought back into range, whatever wrote them. */
-    private fun valid(s: Settings?): Settings = (s ?: Settings()).let { it.copy(regionHours = clampRegionHours(it.regionHours)) }
+    private fun valid(s: Settings?): Settings = (s ?: Settings()).let { it.copy(regionHours = clampRegionHours(it.regionHours), motionVariant = validVariantId(it.motionVariant)) }
 
     suspend fun update(change: (Settings) -> Settings) = lock.withLock {
         val next = valid(change(_state.value))
@@ -43,4 +47,6 @@ class SettingsStore(dir: File) {
     suspend fun setRegionHours(hours: Int) = update { it.copy(regionHours = hours) }
 
     suspend fun markIntroSeen() = update { it.copy(introSeen = true) }
+
+    suspend fun setMotionVariant(id: String) = update { it.copy(motionVariant = id) }
 }

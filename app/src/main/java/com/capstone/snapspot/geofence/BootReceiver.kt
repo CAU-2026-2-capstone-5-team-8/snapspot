@@ -25,6 +25,7 @@ class BootReceiver : BroadcastReceiver() {
         }
         val c = (context.applicationContext as SnapSpotApp).container
         c.registration.invalidate(reason)
+        c.applyMotionMode()
         c.history.record("registration_invalidated", Trace(reason = reason), reason)
         val work = OneTimeWorkRequestBuilder<ResyncWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())

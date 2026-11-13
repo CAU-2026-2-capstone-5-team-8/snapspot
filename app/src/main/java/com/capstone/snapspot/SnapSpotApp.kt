@@ -10,6 +10,7 @@ import com.capstone.snapspot.diagnostics.JsonlEventSink
 import com.capstone.snapspot.geofence.RegistrationStore
 import com.capstone.snapspot.core.fallbackBundleName
 import com.capstone.snapspot.core.regionLimitMs
+import com.capstone.snapspot.data.ActivityStateStore
 import com.capstone.snapspot.data.AlertLogStore
 import com.capstone.snapspot.data.FileBranchCache
 import com.capstone.snapspot.data.LastFixStore
@@ -24,6 +25,8 @@ import com.capstone.snapspot.image.ShotReader
 import com.capstone.snapspot.location.AndroidStepSource
 import com.capstone.snapspot.location.LocationTracker
 import com.capstone.snapspot.location.StepSource
+import com.capstone.snapspot.location.motion.ActivityRegistrar
+import com.capstone.snapspot.location.motion.MotionVariants
 import com.capstone.snapspot.net.GeminiClient
 import com.capstone.snapspot.net.KakaoHttp
 import com.capstone.snapspot.net.TmapWalk
@@ -62,6 +65,14 @@ class AppContainer(ctx: Context) {
     val alertLog = AlertLogStore(dir)
     /** What the user chose (the first-run explanation, how long a region stays quiet); read by [AlertService] and the screens. */
     val settings = SettingsStore(dir)
+    /** The last state the OS reported (walking, vehicle, still); read by the activity-recognition variants. */
+    val activityState = ActivityStateStore(dir)
+    /** Which way of telling walking from a vehicle runs: the stored choice in a debug build, the default otherwise. */
+    val motion = MotionVariants(settings, steps, activityState, debug = BuildConfig.DEBUG)
+    val activityRegistrar = ActivityRegistrar(ctx, history)
+
+    /** Asks the OS for the reports the current variant reads (and stops the others). Safe to call any time. */
+    fun applyMotionMode() = activityRegistrar.apply(motion.current().mode)
     val regionNames = RegionNames(dir)
     /** Kakao category paths of saved places, for taste suggestions (worked out on the phone, no AI). */
     val tasteCategories = TasteCategories(dir)
@@ -88,6 +99,7 @@ class SnapSpotApp : Application() {
         super.onCreate()
         container = AppContainer(this)
         ensureChannel(this)
+        container.applyMotionMode()
         mapReady = BuildConfig.KAKAO_NATIVE_KEY.isNotEmpty() &&
             runCatching { KakaoMapSdk.init(this, BuildConfig.KAKAO_NATIVE_KEY) }.isSuccess
     }

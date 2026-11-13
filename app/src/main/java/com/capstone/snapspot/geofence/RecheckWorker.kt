@@ -8,8 +8,6 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.capstone.snapspot.SnapSpotApp
 import com.capstone.snapspot.core.RECHECK_DELAY_MS
-import com.capstone.snapspot.core.needsPosition
-import com.capstone.snapspot.core.stepRateOf
 import com.capstone.snapspot.diagnostics.Trace
 import com.capstone.snapspot.location.currentFix
 import kotlinx.coroutines.CancellationException
@@ -25,12 +23,14 @@ class RecheckWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
             c.repo.reload()
             val held = c.pending.all()
             if (held.isNotEmpty()) {
-                // Steps first: while they say "still sitting" no position is needed, which spares the GPS.
-                val steps = c.steps.counter()
+                // Motion first: while it says "still sitting" or "riding" no position is needed, which spares the GPS.
+                val variant = c.motion.current()
+                val motion = variant.source.read()
                 val now = System.currentTimeMillis()
-                val needFix = held.any { needsPosition(stepRateOf(it, steps, now)) }
+                val needFix = held.any { variant.policy.needsPosition(it, now, motion) }
                 val fix = if (needFix) currentFix(applicationContext, needSpeed = true) else null
-                PendingRecheck(c.pending, c.alerts, c.history, onScreen = { c.onScreen }).check(fix, trace, steps)
+                PendingRecheck(c.pending, c.alerts, c.history, onScreen = { c.onScreen }, policy = variant.policy, variantId = variant.id)
+                    .check(fix, trace, motion = motion)
             }
             if (c.pending.all().isNotEmpty()) schedule(applicationContext, ExistingWorkPolicy.APPEND_OR_REPLACE)
             return workResult(c.history, trace, WorkOutcome.SUCCESS)

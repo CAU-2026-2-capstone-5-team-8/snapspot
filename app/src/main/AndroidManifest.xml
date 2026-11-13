@@ -59,6 +59,11 @@
             android:name=".geofence.GeofenceReceiver"
             android:exported="false" />
 
+        <!-- The OS reports walking, vehicle and still here (activity recognition variants; see docs/활동-인식-버전-관리.md). -->
+        <receiver
+            android:name=".location.motion.ActivityReceiver"
+            android:exported="false" />
+
         <receiver
             android:name=".geofence.BootReceiver"
             android:exported="true">

@@ -4,9 +4,10 @@ import com.capstone.snapspot.core.Fix
 import com.capstone.snapspot.core.PENDING_MAX_MS
 import com.capstone.snapspot.core.PendingAlert
 import com.capstone.snapspot.core.PendingDecision
-import com.capstone.snapspot.core.decidePending
 import com.capstone.snapspot.core.isBranchRegion
-import com.capstone.snapspot.core.stepRateOf
+import com.capstone.snapspot.core.motion.MotionPolicy
+import com.capstone.snapspot.core.motion.MotionReading
+import com.capstone.snapspot.core.motion.StepsPolicy
 import com.capstone.snapspot.data.PendingStore
 import com.capstone.snapspot.diagnostics.EventHistory
 import com.capstone.snapspot.diagnostics.LocationEvidence
@@ -19,21 +20,26 @@ class PendingRecheck(
     private val alerts: AlertService,
     private val history: EventHistory = EventHistory(),
     private val onScreen: () -> Boolean = { false },
+    /** The motion variant's rules; the step-counter method unless the debug build picked another. */
+    private val policy: MotionPolicy = StepsPolicy,
+    /** The variant's id, written into the diagnostic record. */
+    private val variantId: String? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     /**
-     * `steps`: the step counter read just now (steps since boot), or null when it cannot be read. While the steps of
-     * a hold say the user is still sitting, `fix` is not needed (and may be null); a hold that stays held starts its
-     * next step window from this reading.
+     * `motion`: what the variant read just now. `steps` is the shorthand for a step-counter reading (steps since
+     * boot, or null when it cannot be read). While motion says the user is still sitting or riding, `fix` is not
+     * needed (and may be null); a hold that stays held lets the policy move its window forward.
      */
-    suspend fun check(fix: Fix?, workerTrace: Trace, steps: Long? = null) {
+    suspend fun check(fix: Fix?, workerTrace: Trace, steps: Long? = null, motion: MotionReading = MotionReading(steps = steps)) {
         val now = clock()
         val settled = mutableListOf<PendingAlert>()
         for (p in pending.all()) {
             val trace = (p.trace ?: Trace(regionId = p.regionId)).copy(reason = "vehicle_recheck",
                 retry = workerTrace.retry, workerId = workerTrace.workerId,
+                variant = variantId, motion = motion.describe(),
                 location = fix?.let { LocationEvidence(it.at.latitude, it.at.longitude, it.timeMs, it.elapsedMs, it.accuracyM, it.speed) })
-            val decision = decidePending(p, fix, now, onScreen = onScreen(), stepsPerMin = stepRateOf(p, steps, now))
+            val decision = policy.recheck(p, fix, now, onScreen = onScreen(), m = motion)
             history.record("vehicle_recheck", trace, decision.name.lowercase())
             when (decision) {
                 PendingDecision.ALERT -> {
@@ -46,8 +52,8 @@ class PendingRecheck(
                     history.record("vehicle_discarded", trace, if (now - p.since > PENDING_MAX_MS) "expired" else "outside_recheck_range")
                     settled += p
                 }
-                // Still held: the next step check starts from this reading.
-                PendingDecision.RECHECK -> if (steps != null) pending.replace(p, p.copy(stepBase = steps, stepAt = now))
+                // Still held: the policy may move its window forward (a step check starts from this reading).
+                PendingDecision.RECHECK -> policy.afterRecheck(p, now, motion).let { if (it != p) pending.replace(p, it) }
             }
         }
         pending.remove(settled)
