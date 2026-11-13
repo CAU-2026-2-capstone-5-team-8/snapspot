@@ -69,8 +69,12 @@ fun WidgetBody(kind: WidgetKind, content: WidgetContent, hasGifticons: Boolean) 
         }
         Spacer(GlanceModifier.height(6.dp))
         if (shown.isEmpty()) {
-            Box(modifier = GlanceModifier.fillMaxWidth().defaultWeight(), contentAlignment = Alignment.CenterStart) {
-                Text(emptyMessage(kind, hasGifticons, compact), style = TextStyle(color = color(Mono.muted), fontSize = 13.sp))
+            Box(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
+                if (!hasGifticons) {
+                    EmptyState(compact = compact)
+                } else {
+                    EmptyState(emptyMessage(kind, hasGifticons, compact), button = "지도 열기", host = "map", compact = compact)
+                }
             }
         } else {
             // No count anywhere: a number next to the title reads as how many are near. No "근처" chip either: every row here is near.

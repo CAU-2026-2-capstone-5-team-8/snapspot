@@ -13,6 +13,7 @@ import androidx.glance.GlanceModifier
 import androidx.glance.Image
 import androidx.glance.ImageProvider
 import androidx.glance.LocalContext
+import androidx.glance.LocalSize
 import androidx.glance.action.Action
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
@@ -36,7 +37,13 @@ import androidx.glance.layout.width
 import androidx.glance.text.Text
 import com.capstone.snapspot.MainActivity
 import com.capstone.snapspot.R
+import com.capstone.snapspot.core.DayGroup
+import com.capstone.snapspot.core.GIFTICON_ROWS_MAX
 import com.capstone.snapspot.core.GIFTICON_ROWS_MEDIUM
+import com.capstone.snapspot.core.monthDay
+import com.capstone.snapspot.core.nextExpiry
+import com.capstone.snapspot.core.rowsThatFit
+import com.capstone.snapspot.core.weekGroups
 import com.capstone.snapspot.core.GifticonPage
 import com.capstone.snapspot.core.GifticonRow
 import com.capstone.snapspot.core.WeekDay
@@ -55,7 +62,6 @@ import kotlinx.coroutines.CancellationException
 
 // ---- Shared pieces (the large widget uses them too) ----
 
-internal const val EMPTY_GIFTICONS = "저장한 기프티콘이 없어요"
 
 internal fun openGifticon(ctx: Context, id: String): Action =
     actionStartActivity(Intent(Intent.ACTION_VIEW, "snapspot://coupon/$id".toUri()).setClass(ctx, MainActivity::class.java))
@@ -257,7 +263,19 @@ fun GifticonMedium(coupons: List<Coupon>, now: Long) {
 private val EDGE = 14.dp
 
 /** Content width of the medium card's barcode well, for sizing the bitmap. */
-private const val MEDIUM_WELL_DP = 200
+private const val MEDIUM_WELL_DP = 220
+
+/**
+ * Height the page content gets: the widget's height minus the top padding and the page dots, with a little slack
+ * because launchers report the cell size loosely and a large system font makes rows taller.
+ */
+@Composable
+private fun pageHeight(): Float = LocalSize.current.height.value - 12f - 24f
+
+private const val HEADER_DP = 26f
+/** A list row (30dp) and its divider, plus slack for a large system font. */
+private const val ROW_DP = 33f
+private const val DAY_ROW_DP = 24f
 
 @Composable
 private fun Header(title: String, trailing: (@Composable () -> Unit)? = null) {
@@ -267,24 +285,15 @@ private fun Header(title: String, trailing: (@Composable () -> Unit)? = null) {
     }
 }
 
-@Composable
-private fun Empty(text: String, action: Action?) {
-    Box(
-        modifier = GlanceModifier.fillMaxSize().let { if (action != null) it.clickable(action) else it },
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Text(text, style = MonoText.muted(13.sp))
-    }
-}
-
-/** 1장 곧 만료: up to three rows with the used check and a barcode button. */
+/** 1장 곧 만료: as many rows as the height allows (3 to 6), with the used check and a barcode button. */
 @Composable
 private fun SoonPage(coupons: List<Coupon>, now: Long) {
     val ctx = LocalContext.current
-    val rows = gifticonList(coupons, now, GIFTICON_ROWS_MEDIUM)
+    val n = rowsThatFit(pageHeight() - HEADER_DP, ROW_DP, GIFTICON_ROWS_MEDIUM, GIFTICON_ROWS_MAX)
+    val rows = gifticonList(coupons, now, n)
     Header("곧 만료")
     if (rows.isEmpty()) {
-        Empty(EMPTY_GIFTICONS, openSnapSpot(ctx))
+        EmptyState()
         return
     }
     rows.forEachIndexed { i, row ->
@@ -296,14 +305,20 @@ private fun SoonPage(coupons: List<Coupon>, now: Long) {
     }
 }
 
-/** 2장 바로 쓰기: one gifticon's barcode, stepped through the active ones soonest first. */
+/** "11월 16일까지", or null without an expiry date. */
+internal fun untilText(c: Coupon): String? = monthDay(c.expiresAt).takeIf { it.isNotEmpty() }?.let { "${it}까지" }
+
+/**
+ * 2장 바로 쓰기: one gifticon's barcode, stepped through the active ones soonest first. Brand and D-day, then the
+ * item and its last day, then the barcode, which takes whatever height is left.
+ */
 @Composable
 private fun UseNowPage(coupons: List<Coupon>, now: Long) {
     val ctx = LocalContext.current
     val active = activeGifticons(coupons, now)
     if (active.isEmpty()) {
         Header("바로 쓰기")
-        Empty(EMPTY_GIFTICONS, openSnapSpot(ctx))
+        EmptyState()
         return
     }
     val index = wrapIndex(currentState(WidgetKeys.barcodeIndex) ?: 0, active.size)
@@ -318,46 +333,93 @@ private fun UseNowPage(coupons: List<Coupon>, now: Long) {
             RoundIcon(R.drawable.ic_w_gift_chevron_right, "다음 기프티콘", actionRunCallback<GifticonStepBarcode>(actionParametersOf(WidgetParams.target to 1)), 22.dp)
         }
     }
-    Row(
-        modifier = GlanceModifier.fillMaxWidth().padding(bottom = 4.dp).clickable(openGifticon(ctx, row.id)),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(row.brand, maxLines = 1, style = MonoText.body(13.sp, bold = true))
-        Spacer(GlanceModifier.width(6.dp))
-        Text(row.benefit, maxLines = 1, modifier = GlanceModifier.defaultWeight(), style = MonoText.muted(11.sp))
-        row.dDay?.let { Text(it, style = MonoText.dDay(row.urgent)) }
+    Column(modifier = GlanceModifier.fillMaxWidth().padding(bottom = 6.dp).clickable(openGifticon(ctx, row.id))) {
+        Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(row.brand, maxLines = 1, modifier = GlanceModifier.defaultWeight(), style = MonoText.body(14.sp, bold = true))
+            row.dDay?.let { Text(it, style = MonoText.dDay(row.urgent)) }
+        }
+        val detail = listOfNotNull(row.benefit.takeIf { it.isNotBlank() }, untilText(coupon)).joinToString(" · ")
+        if (detail.isNotEmpty()) Text(detail, maxLines = 1, style = MonoText.muted(11.sp))
     }
-    BarcodeWell(coupon, barcodeHeight = 40.dp, widthDp = MEDIUM_WELL_DP)
+    // Header, the two lines above and the well's number and padding; the bars get the rest.
+    val bars = (pageHeight() - HEADER_DP - 40f - 40f).coerceIn(40f, 110f)
+    BarcodeWell(coupon, barcodeHeight = bars.dp, widthDp = MEDIUM_WELL_DP)
 }
 
-/** 3장 이번 주에 끝나요: the 7-day strip and what ends on the selected day. */
+/**
+ * 3장 이번 주에 끝나요: the 7-day strip, then every day with something ending as one line each (the tapped day
+ * highlighted). With room left, or nothing this week, the next gifticon to expire after that.
+ */
 @Composable
 private fun WeekPage(coupons: List<Coupon>, now: Long) {
     val ctx = LocalContext.current
     val strip = weekStrip(coupons, now)
     val selected = weekDayIndex(currentState(WidgetKeys.weekDay), strip)
     Header("이번 주에 끝나요")
+    if (activeGifticons(coupons, now).isEmpty()) {
+        EmptyState()
+        return
+    }
     Spacer(GlanceModifier.height(2.dp))
     WeekStrip(strip, selected, showWeekday = true) { i -> actionRunCallback<GifticonSelectDay>(actionParametersOf(WidgetParams.target to i)) }
     Spacer(GlanceModifier.height(6.dp))
     MonoDivider()
-    Spacer(GlanceModifier.height(6.dp))
-    val day = strip[selected]
-    val ending = gifticonsOn(coupons, day.date, now)
-    if (ending.isEmpty()) {
-        Text("이날 끝나는 기프티콘은 없어요", maxLines = 1, style = MonoText.muted(11.sp))
-        return
+    Spacer(GlanceModifier.height(4.dp))
+    val groups = weekGroups(coupons, now)
+    val room = rowsThatFit(pageHeight() - HEADER_DP - 2f - 46f - 11f, DAY_ROW_DP, 1, GIFTICON_ROWS_MAX)
+    val shown = groups.take(room)
+    shown.forEach { g -> DayLine(ctx, g, on = g.offset == selected) }
+    val inWeek = groups.flatMap { g -> g.rows.map { it.id } }.toSet()
+    val next = nextExpiry(coupons.filter { it.id !in inWeek }, now)
+    if (groups.isEmpty()) {
+        Column(
+            modifier = GlanceModifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("이번 주에 끝나는 기프티콘은 없어요", maxLines = 1, style = MonoText.muted(12.sp))
+            next?.let { NextExpiry(ctx, it, coupons) }
+        }
+    } else if (next != null && shown.size < room) {
+        NextExpiry(ctx, next, coupons)
     }
-    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(weekdayName(day.date), maxLines = 1, style = MonoText.body(12.sp, bold = true))
+}
+
+/** One day of the week list: "화요일  버거킹 · 이디야커피   D-3"; the day selects it in the strip. */
+@Composable
+private fun DayLine(ctx: Context, g: DayGroup, on: Boolean) {
+    Row(
+        modifier = GlanceModifier.fillMaxWidth().height(DAY_ROW_DP.dp)
+            .let { if (on) it.background(MonoBg.fill) else it }
+            .padding(horizontal = 6.dp)
+            .clickable(actionRunCallback<GifticonSelectDay>(actionParametersOf(WidgetParams.target to g.offset))),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(g.label, maxLines = 1, style = MonoText.body(12.sp, bold = true))
         Spacer(GlanceModifier.width(8.dp))
         // Each brand opens its own gifticon; three fit on one line.
         Row(modifier = GlanceModifier.defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
-            ending.take(3).forEachIndexed { i, row ->
+            g.rows.take(3).forEachIndexed { i, row ->
                 if (i > 0) Text(" · ", style = MonoText.muted(11.sp))
                 Text(row.brand, maxLines = 1, modifier = GlanceModifier.clickable(openGifticon(ctx, row.id)), style = MonoText.muted(11.sp))
             }
         }
-        ending.first().dDay?.let { Text(it, style = MonoText.dDay(ending.first().urgent)) }
+        g.rows.first().dDay?.let { Text(it, style = MonoText.dDay(g.rows.first().urgent)) }
+    }
+}
+
+/** "다음 만료 · 스타벅스 · 12월 3일 D-19", opening that gifticon. */
+@Composable
+internal fun NextExpiry(ctx: Context, row: GifticonRow, coupons: List<Coupon>) {
+    val date = monthDay(coupons.firstOrNull { it.id == row.id }?.expiresAt)
+    Row(
+        modifier = GlanceModifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp).clickable(openGifticon(ctx, row.id)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("다음 만료 · ", maxLines = 1, style = MonoText.muted(11.sp))
+        Text(row.brand, maxLines = 1, style = MonoText.body(11.sp, bold = true))
+        Text(" · $date ", maxLines = 1, style = MonoText.muted(11.sp))
+        row.dDay?.let { Text(it, maxLines = 1, style = MonoText.dDay(row.urgent, 11.sp)) }
     }
 }

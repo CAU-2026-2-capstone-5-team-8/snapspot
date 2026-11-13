@@ -104,3 +104,40 @@ fun firstBusyDay(strip: List<WeekDay>): Int = strip.indexOfFirst { it.count > 0 
 
 /** A gift card number in groups of four for reading out at the counter: "8102 4471 2093". */
 fun groupedCode(code: String): String = code.filter { it.isLetterOrDigit() }.chunked(4).joinToString(" ")
+
+/** Most list rows any widget shows, however tall the launcher makes it. */
+const val GIFTICON_ROWS_MAX = 6
+
+/**
+ * How many rows of [rowDp] fit in [availableDp], kept between [min] and [max]: the launcher decides the widget's
+ * height, and a tall widget should show more instead of leaving a blank block.
+ */
+fun rowsThatFit(availableDp: Float, rowDp: Float, min: Int, max: Int): Int =
+    if (rowDp <= 0f) min else (availableDp / rowDp).toInt().coerceIn(min, max)
+
+/** "오늘", "내일", or the weekday ("화요일") for a day in the 이번 주 strip. */
+fun dayLabel(date: String, now: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+    val d = runCatching { LocalDate.parse(date) }.getOrNull() ?: return ""
+    return when (d.toEpochDay() - today(now, zone).toEpochDay()) {
+        0L -> "오늘"
+        1L -> "내일"
+        else -> weekdayName(date)
+    }
+}
+
+/** One day of the 이번 주 list: the strip offset, its label, and the active gifticons ending that day. */
+data class DayGroup(val offset: Int, val date: String, val label: String, val rows: List<GifticonRow>)
+
+/** Every day of the strip that has something ending, in order. */
+fun weekGroups(coupons: List<Coupon>, now: Long, zone: ZoneId = ZoneId.systemDefault()): List<DayGroup> =
+    weekStrip(coupons, now, zone).withIndex()
+        .filter { it.value.count > 0 }
+        .map { (i, day) -> DayGroup(i, day.date, dayLabel(day.date, now, zone), gifticonsOn(coupons, day.date, now)) }
+
+/** The active gifticon that expires first after this week, for "다음 만료" when nothing ends this week. */
+fun nextExpiry(coupons: List<Coupon>, now: Long): GifticonRow? =
+    activeGifticons(coupons, now).firstOrNull { coupons.firstOrNull { c -> c.id == it.id }?.expiresAt != null }
+
+/** "12월 3일" from YYYY-MM-DD, or "" when unparsable. */
+fun monthDay(date: String?): String =
+    runCatching { LocalDate.parse(date).let { "${it.monthValue}월 ${it.dayOfMonth}일" } }.getOrDefault("")

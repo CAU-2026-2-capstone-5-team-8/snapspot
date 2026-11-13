@@ -95,3 +95,44 @@ class WidgetGifticonsTest {
         assertEquals("1234 5", groupedCode("12-34 5"))
     }
 }
+
+class WidgetGifticonsFillTest {
+    @Test
+    fun `rows grow with the height but stay in range`() {
+        assertEquals(3, rowsThatFit(40f, 31f, 3, 6))
+        assertEquals(4, rowsThatFit(130f, 31f, 3, 6))
+        assertEquals(6, rowsThatFit(900f, 31f, 3, 6))
+        assertEquals(3, rowsThatFit(100f, 0f, 3, 6))
+    }
+
+    @Test
+    fun `days are today, tomorrow, then weekdays`() {
+        assertEquals("오늘", dayLabel("2026-10-10", NOW))
+        assertEquals("내일", dayLabel("2026-10-11", NOW))
+        assertEquals("월요일", dayLabel("2026-10-12", NOW))
+    }
+
+    @Test
+    fun `the week list groups every day with something ending`() {
+        val groups = weekGroups(
+            listOf(
+                coupon("sun", expiresAt = "2026-10-11"),
+                coupon("tue1", expiresAt = "2026-10-13"),
+                coupon("tue2", expiresAt = "2026-10-13"),
+                coupon("later", expiresAt = "2026-10-30"),
+            ),
+            NOW,
+        )
+        assertEquals(listOf("내일", "화요일"), groups.map { it.label })
+        assertEquals(listOf(1, 3), groups.map { it.offset })
+        assertEquals(listOf("tue1", "tue2"), groups[1].rows.map { it.id })
+    }
+
+    @Test
+    fun `next expiry skips gifticons without a date`() {
+        val next = nextExpiry(listOf(coupon("none"), coupon("dec", expiresAt = "2026-12-03"), coupon("used", expiresAt = "2026-11-01", usedAt = 1)), NOW)
+        assertEquals("dec", next?.id)
+        assertEquals("12월 3일", monthDay("2026-12-03"))
+        assertNull(nextExpiry(listOf(coupon("none")), NOW))
+    }
+}

@@ -5,6 +5,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceModifier
 import androidx.glance.LocalContext
+import com.capstone.snapspot.core.GIFTICON_ROWS_LARGE
+import com.capstone.snapspot.core.nextExpiry
+import com.capstone.snapspot.core.activeGifticons
+import com.capstone.snapspot.core.rowsThatFit
+import com.capstone.snapspot.core.GIFTICON_ROWS_MAX
+import androidx.glance.LocalSize
 import androidx.glance.action.Action
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
@@ -41,9 +47,15 @@ private const val LARGE_WELL_DP = 220
 fun GifticonLarge(coupons: List<Coupon>, now: Long) {
     val ctx = LocalContext.current
     val filter = gifticonFilter(currentState(largeFilterKey))
-    val rows = largeGifticons(coupons, now, filter)
+    val height = LocalSize.current.height.value
+    // Fixed parts: padding, header, the barcode well's caption/number/padding, the strip and the gaps between, plus
+    // slack for the launcher's loose cell size and a large system font (the strip at the bottom must never be cut).
+    val fixed = 28f + 32f + 50f + 6f + 6f + 34f + 30f
+    val n = rowsThatFit(height - fixed - 52f, 34f, GIFTICON_ROWS_LARGE, GIFTICON_ROWS_MAX)
+    val rows = largeGifticons(coupons, now, filter, n)
     val selected = selectedGifticon(rows, currentState(WidgetKeys.selectedId))
     val strip = weekStrip(coupons, now)
+    val bars = (height - fixed - rows.size.coerceAtLeast(1) * 34f).coerceIn(52f, 100f)
 
     MonoCard(padding = 14.dp) {
         Row(modifier = GlanceModifier.fillMaxWidth().height(28.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -53,28 +65,36 @@ fun GifticonLarge(coupons: List<Coupon>, now: Long) {
             Chip("이번 주", filter == GifticonFilter.WEEK, filterAction(GifticonFilter.WEEK))
         }
         Spacer(GlanceModifier.height(4.dp))
-        if (rows.isEmpty()) {
-            val text = if (filter == GifticonFilter.SOON) EMPTY_GIFTICONS else "이번 주에 끝나는 기프티콘은 없어요"
-            Box(
-                modifier = GlanceModifier.fillMaxWidth().defaultWeight().clickable(openSnapSpot(ctx)),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Text(text, style = MonoText.muted(13.sp))
+        when {
+            activeGifticons(coupons, now).isEmpty() && rows.isEmpty() -> {
+                Box(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) { EmptyState() }
             }
-        } else {
-            rows.forEach { row ->
-                val on = row.id == selected?.id
-                GifticonLine(
-                    row,
-                    onBody = actionRunCallback<GifticonSelectRow>(actionParametersOf(WidgetParams.couponId to row.id)),
-                    modifier = GlanceModifier.let { if (on) it.background(MonoBg.fill) else it }.padding(horizontal = 4.dp, vertical = 1.dp),
-                )
+            rows.isEmpty() -> {
+                Column(
+                    modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("이번 주에 끝나는 기프티콘은 없어요", maxLines = 1, style = MonoText.muted(12.sp))
+                    nextExpiry(coupons, now)?.let { NextExpiry(ctx, it, coupons) }
+                }
             }
-            Spacer(GlanceModifier.height(6.dp))
-            selected?.let { s -> coupons.firstOrNull { it.id == s.id } }?.let { coupon ->
-                BarcodeWell(coupon, barcodeHeight = 52.dp, widthDp = LARGE_WELL_DP, caption = "${coupon.brand} · 계산대에서 보여 주세요")
+            else -> {
+                rows.forEach { row ->
+                    val on = row.id == selected?.id
+                    GifticonLine(
+                        row,
+                        onBody = actionRunCallback<GifticonSelectRow>(actionParametersOf(WidgetParams.couponId to row.id)),
+                        modifier = GlanceModifier.let { if (on) it.background(MonoBg.fill) else it }.padding(horizontal = 4.dp, vertical = 1.dp),
+                    )
+                }
+                Spacer(GlanceModifier.height(6.dp))
+                selected?.let { s -> coupons.firstOrNull { it.id == s.id } }?.let { coupon ->
+                    val until = untilText(coupon)?.let { " · $it" }.orEmpty()
+                    BarcodeWell(coupon, barcodeHeight = bars.dp, widthDp = LARGE_WELL_DP, caption = "${coupon.brand} · ${coupon.benefit}$until")
+                }
+                Spacer(GlanceModifier.defaultWeight())
             }
-            Spacer(GlanceModifier.defaultWeight())
         }
         Spacer(GlanceModifier.height(6.dp))
         // Today is the selected day; a day with something ending selects its first gifticon.

@@ -21,6 +21,7 @@ import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
+import androidx.glance.layout.size
 import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.TextStyle
@@ -110,4 +111,50 @@ fun PageDots(count: Int, current: Int, onDot: (Int) -> Action) {
 @Composable
 fun MonoDivider(modifier: GlanceModifier = GlanceModifier) {
     Spacer(modifier.fillMaxWidth().height(1.dp).background(mono(Mono.line)))
+}
+
+/** Shown when there are no gifticons at all: where they come from, and the one step that adds one. */
+const val EMPTY_HINT = "캡처를 공유하면 여기 모여요"
+
+/**
+ * A designed empty state, centered in whatever space is left: a small icon in a light circle, one line of guidance
+ * and an ink pill with lime text (like the app's dark buttons). Defaults to "캡처 추가" → `snapspot://add`.
+ * [compact] drops the icon for a short 2×2 cell.
+ */
+@Composable
+fun EmptyState(
+    message: String = EMPTY_HINT,
+    button: String? = "캡처 추가",
+    host: String = "add",
+    icon: Int = R.drawable.ic_w_gift_box,
+    compact: Boolean = false,
+    modifier: GlanceModifier = GlanceModifier,
+) {
+    val ctx = androidx.glance.LocalContext.current
+    Column(
+        modifier = modifier.fillMaxSize(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (!compact) {
+            Box(modifier = GlanceModifier.size(36.dp).background(MonoBg.circleFill), contentAlignment = Alignment.Center) {
+                androidx.glance.Image(ImageProvider(icon), contentDescription = null, modifier = GlanceModifier.size(18.dp))
+            }
+            Spacer(GlanceModifier.height(8.dp))
+        }
+        androidx.glance.text.Text(
+            message,
+            maxLines = 2,
+            style = TextStyle(color = mono(Mono.muted), fontSize = 12.sp, textAlign = androidx.glance.text.TextAlign.Center),
+        )
+        if (button != null) {
+            Spacer(GlanceModifier.height(if (compact) 6.dp else 10.dp))
+            Box(
+                modifier = GlanceModifier.background(MonoBg.ink).padding(horizontal = 14.dp, vertical = 7.dp).clickable(openApp(ctx, host)),
+                contentAlignment = Alignment.Center,
+            ) {
+                androidx.glance.text.Text(button, maxLines = 1, style = MonoText.onInk(12.sp))
+            }
+        }
+    }
 }
