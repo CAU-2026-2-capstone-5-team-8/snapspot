@@ -30,6 +30,28 @@ data class Trace(
     val location: LocationEvidence? = null,
 )
 
+/**
+ * What the alert limits saw when an alert was held back or sent (developer diagnostics, debug builds only).
+ * Numbers only: no coordinates, names or ids. `kind` is "coupon" or "place" (each is counted on its own);
+ * `normalToday`/`urgentToday` are alerts of that kind / on the urgent allowance in the last 24h;
+ * `sinceLastMin` and `nearestM` describe the latest alert of that kind and the nearest one in the last 18h;
+ * `urgent` = the alert holds an item ending within 3 days, `urgentQuota` = it was sent on the urgent allowance.
+ */
+@Serializable
+data class LimitEvidence(
+    val kind: String,
+    val urgent: Boolean,
+    val urgentQuota: Boolean = false,
+    val normalToday: Int,
+    val urgentToday: Int,
+    val sinceLastMin: Int? = null,
+    val nearestM: Int? = null,
+    val coupons: Int,
+    val places: Int,
+    /** The region time (hours) the user had set when this was decided; 18 is the default. */
+    val regionLimitHours: Int = 18,
+)
+
 @Serializable
 data class HistoryEvent(
     val version: Int = 1,
@@ -44,6 +66,7 @@ data class HistoryEvent(
     val regionIds: List<String>? = null,
     val brand: String? = null,
     val code: Int? = null,
+    val limit: LimitEvidence? = null,
 )
 
 fun interface EventSink { fun write(event: HistoryEvent) }
@@ -56,10 +79,10 @@ class EventHistory(
     private val bootCount: Int? = null,
 ) {
     private val session = UUID.randomUUID().toString()
-    fun record(type: String, trace: Trace = Trace(), outcome: String? = null, regionIds: List<String>? = null, brand: String? = null, code: Int? = null) {
+    fun record(type: String, trace: Trace = Trace(), outcome: String? = null, regionIds: List<String>? = null, brand: String? = null, code: Int? = null, limit: LimitEvidence? = null) {
         try {
             sink.write(HistoryEvent(timeMs = wall(), elapsedMs = elapsed(), sessionId = session, bootCount = bootCount,
-                type = type, trace = trace, outcome = outcome, regionIds = regionIds, brand = brand, code = code))
+                type = type, trace = trace, outcome = outcome, regionIds = regionIds, brand = brand, code = code, limit = limit))
         } catch (_: Exception) {
             // Diagnostics must never prevent an OS registration or an alert.
         }

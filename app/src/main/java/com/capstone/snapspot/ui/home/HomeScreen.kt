@@ -40,6 +40,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.LocationSearching
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.BottomSheetScaffold
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -150,6 +151,7 @@ fun HomeScreen(
     onCamera: () -> Unit,
     onGallery: () -> Unit,
     onStatus: () -> Unit,
+    onSettings: () -> Unit,
     onCoupon: (String) -> Unit,
     onAskPermissions: () -> Unit,
 ) {
@@ -428,7 +430,13 @@ fun HomeScreen(
                         }
                     }
                     Gap(8.dp)
-                    WatchChip(perms.alertsOn, registration.latest?.confirmed == true, watching, onStatus)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        WatchChip(perms.alertsOn, registration.latest?.confirmed == true, watching, onStatus)
+                        Gap(8.dp)
+                        FloatingChip(onClick = onSettings) {
+                            Icon(Icons.Filled.Settings, contentDescription = "설정", tint = SnapColors.ink, modifier = Modifier.size(18.dp))
+                        }
+                    }
                 }
                 Box(
                     Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 60.dp, end = 12.dp).size(44.dp)
