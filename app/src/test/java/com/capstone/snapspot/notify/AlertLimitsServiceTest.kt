@@ -8,6 +8,9 @@ import com.capstone.snapspot.data.AlertLogStore
 import com.capstone.snapspot.data.Repository
 import com.capstone.snapspot.data.WindowBranch
 import com.capstone.snapspot.data.WindowState
+import com.capstone.snapspot.diagnostics.EventHistory
+import com.capstone.snapspot.diagnostics.EventSink
+import com.capstone.snapspot.diagnostics.HistoryEvent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -255,6 +258,58 @@ class AlertLimitsServiceTest {
         assertEquals(false, kindOf("mixed", {
             addCoupon(it); it.upsertPlace(spot("near", 0.3)); window(it, Triple("b|$sb|1", "스타벅스", 37.5447 to 127.0582))
         }, { it.onBranchEnter("b|$sb|1") }))
+    }
+
+    /** A service whose diagnostic events are collected, to see what the limits report. */
+    private fun watched(repo: Repository, events: MutableList<HistoryEvent>, log: AlertLogStore? = AlertLogStore(File(dir, "log"))) =
+        AlertService(repo, AlertServiceTest.FakeNotifier(), history = EventHistory(EventSink { events += it }), log = log) { now }
+
+    @Test
+    fun `an alert held back by a limit reports why and what the limits saw`() = runTest {
+        val repo = Repository(dir)
+        val events = mutableListOf<HistoryEvent>()
+        val svc = watched(repo, events)
+        repo.upsertPlace(spot("a", 0.0))
+        repo.upsertPlace(spot("b", 8.0))
+        assertTrue(svc.onPlaceEnter("a"))
+        now += 1 * h
+        assertFalse(svc.onPlaceEnter("b"))
+        val held = events.single { it.type == "notification_suppressed" }
+        assertEquals("min_gap", held.outcome)
+        val e = held.limit!!
+        assertEquals("place", e.kind)
+        assertEquals(1, e.normalToday)
+        assertEquals(60, e.sinceLastMin)
+        assertTrue(e.nearestM!! > 1000) // another region, so only the gap held it back
+        assertEquals(false, e.urgent)
+        assertEquals(1, e.places)
+    }
+
+    @Test
+    fun `a sent alert reports the same evidence, and one on the urgent allowance says so`() = runTest {
+        val repo = Repository(dir)
+        val events = mutableListOf<HistoryEvent>()
+        val svc = watched(repo, events)
+        useUpNormalLimits(repo, svc)
+        val first = events.first { it.type == "notification_request" }.limit!!
+        assertEquals(0, first.normalToday)
+        assertEquals(false, first.urgentQuota)
+        repo.upsertPlace(soon("u1", 24.0))
+        assertTrue(svc.onPlaceEnter("u1"))
+        val extra = events.last { it.type == "notification_request" }.limit!!
+        assertEquals(true, extra.urgent)
+        assertEquals(true, extra.urgentQuota)
+        assertEquals(3, extra.normalToday)
+    }
+
+    @Test
+    fun `a preview and a service without limits leave no evidence`() = runTest {
+        val repo = Repository(dir)
+        val events = mutableListOf<HistoryEvent>()
+        repo.upsertPlace(spot("a", 0.0))
+        assertTrue(watched(repo, events).onPlaceEnter("a", force = true))
+        assertTrue(watched(repo, events, log = null).onPlaceEnter("a"))
+        assertTrue(events.filter { it.type == "notification_request" }.all { it.limit == null })
     }
 
     @Test
