@@ -18,6 +18,7 @@ import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
+import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
 import androidx.glance.layout.Column
@@ -40,6 +41,9 @@ import com.capstone.snapspot.core.alertPauseState
 
 /** 빠른 실행 (2×2): 캡처 추가, 코스 만들기, 지도 열기, 알림 쉬기. */
 class QuickWidget : GlanceAppWidget() {
+    // Exact: the card reads the real cell size to stay square.
+    override val sizeMode = SizeMode.Exact
+
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val settings = (context.applicationContext as SnapSpotApp).container.settings
         provideContent {
@@ -60,7 +64,8 @@ internal fun openApp(ctx: Context, host: String): Action =
 
 @Composable
 private fun QuickBody(ctx: Context, mode: AlertMode) {
-    MonoCard(padding = 6.dp) {
+    // Square: on a cell taller than wide the 2×2 grid would otherwise turn into tall slabs.
+    FittedCard(maxHeight = { it }, padding = 6.dp) {
         Row(GlanceModifier.fillMaxWidth().defaultWeight()) {
             Tile(R.drawable.ic_w_quick_add, "캡처 추가", openApp(ctx, "add"), GlanceModifier.defaultWeight())
             Spacer(GlanceModifier.width(6.dp))

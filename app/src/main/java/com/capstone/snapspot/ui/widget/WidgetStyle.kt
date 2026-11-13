@@ -158,3 +158,17 @@ fun EmptyState(
         }
     }
 }
+
+/**
+ * A white card no taller than [maxHeight] for the cell's width, centered in the cell. Some launchers (the LG G7's)
+ * give a 2×2 widget a cell much taller than it is wide; filling it stretches a small widget into a tall slab, so the
+ * card keeps its own proportions and the rest of the cell stays transparent. Needs `SizeMode.Exact`.
+ */
+@Composable
+fun FittedCard(maxHeight: (width: Dp) -> Dp, padding: Dp = Mono.pad, content: @Composable ColumnScope.() -> Unit) {
+    val size = androidx.glance.LocalSize.current
+    val h = minOf(size.height, maxHeight(size.width))
+    Box(modifier = GlanceModifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(modifier = GlanceModifier.fillMaxWidth().height(h).background(MonoBg.card).padding(padding), content = content)
+    }
+}
