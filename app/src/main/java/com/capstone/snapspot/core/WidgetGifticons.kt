@@ -1,0 +1,105 @@
+/**
+ * What the 기프티콘 widget shows on each page (곧 만료 list, 바로 쓰기 barcode, 이번 주 strip) and in its large
+ * version. Pure, so the paging and day maths are tested on the JVM; `ui/widget/` only draws the result.
+ */
+package com.capstone.snapspot.core
+
+import com.capstone.snapspot.core.model.Coupon
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+
+/** Pages of the medium 기프티콘 widget, in order. */
+enum class GifticonPage { SOON, USE_NOW, WEEK }
+
+/** Rows of the 곧 만료 page (medium) and of the large widget's list. */
+const val GIFTICON_ROWS_MEDIUM = 3
+const val GIFTICON_ROWS_LARGE = 3
+
+/** Days in the 이번 주 strip, today first. */
+const val WEEK_DAYS = 7
+
+/** A gifticon marked used stays in the list, checked, for this long, so a mistaken tap can be undone. */
+const val USED_GRACE_MS = 24 * 60 * 60 * 1000L
+
+data class GifticonRow(
+    val id: String,
+    val brand: String,
+    val benefit: String,
+    /** "D-3", "오늘까지", or null without an expiry date. */
+    val dDay: String?,
+    val urgent: Boolean,
+    /** Marked used within [USED_GRACE_MS]: drawn checked and grey, tapping the check again undoes it. */
+    val used: Boolean,
+    /** The gift card number read on the phone, if any. Never sent anywhere. */
+    val barcode: String?,
+    val imageUri: String?,
+)
+
+private fun Coupon.row(now: Long, used: Boolean = false) =
+    GifticonRow(id, brand, benefit, if (used) null else dDay(daysLeft(this, now)), !used && isUrgent(this, now), used, barcode, imageUri)
+
+/** Active gifticons, soonest expiry first (no expiry date last, then oldest saved first). */
+fun activeGifticons(coupons: List<Coupon>, now: Long): List<GifticonRow> =
+    coupons.filter { isActive(it, now) }
+        .sortedWith(compareBy({ it.expiresAt ?: "9999" }, { it.createdAt }))
+        .map { it.row(now) }
+
+/**
+ * The 곧 만료 list: the [limit] soonest active gifticons, then (if room is left) the ones marked used in the last
+ * [USED_GRACE_MS], most recent first, so the check the user just tapped does not make the row vanish.
+ */
+fun gifticonList(coupons: List<Coupon>, now: Long, limit: Int): List<GifticonRow> {
+    val active = activeGifticons(coupons, now).take(limit)
+    val recent = coupons.filter { it.usedAt != null && now - it.usedAt in 0 until USED_GRACE_MS }
+        .sortedByDescending { it.usedAt }
+        .map { it.row(now, used = true) }
+    return active + recent.take(limit - active.size)
+}
+
+/** The page after/before [page], wrapping around. */
+fun nextPage(page: Int, count: Int): Int = if (count <= 0) 0 else Math.floorMod(page + 1, count)
+fun prevPage(page: Int, count: Int): Int = if (count <= 0) 0 else Math.floorMod(page - 1, count)
+
+/** A stored index brought back into 0 until [count] (the list may have shrunk since it was saved). */
+fun wrapIndex(index: Int, count: Int): Int = if (count <= 0) 0 else Math.floorMod(index, count)
+
+/** One day of the 이번 주 strip. [date] is YYYY-MM-DD; [weekday] is "월".."일". */
+data class WeekDay(
+    val date: String,
+    val weekday: String,
+    val dayOfMonth: Int,
+    /** Active gifticons whose last day is this day (dots under the day, at most a few). */
+    val count: Int,
+    /** Any of them is urgent: the dots are red. */
+    val urgent: Boolean,
+)
+
+private val WEEKDAYS = listOf("월", "화", "수", "목", "금", "토", "일")
+
+fun today(now: Long, zone: ZoneId = ZoneId.systemDefault()): LocalDate = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+
+/** [WEEK_DAYS] days starting today, each with the active gifticons that end that day. */
+fun weekStrip(coupons: List<Coupon>, now: Long, zone: ZoneId = ZoneId.systemDefault()): List<WeekDay> {
+    val start = today(now, zone)
+    val active = coupons.filter { isActive(it, now) }
+    return (0 until WEEK_DAYS).map { i ->
+        val d = start.plusDays(i.toLong())
+        val key = d.toString()
+        val ending = active.filter { it.expiresAt == key }
+        WeekDay(key, WEEKDAYS[d.dayOfWeek.value - 1], d.dayOfMonth, ending.size, ending.any { isUrgent(it, now) })
+    }
+}
+
+/** Active gifticons whose last day is [date] (YYYY-MM-DD), oldest saved first. */
+fun gifticonsOn(coupons: List<Coupon>, date: String, now: Long): List<GifticonRow> =
+    coupons.filter { isActive(it, now) && it.expiresAt == date }.sortedBy { it.createdAt }.map { it.row(now) }
+
+/** "수요일" for the selected day's caption. */
+fun weekdayName(date: String): String = runCatching { WEEKDAYS[LocalDate.parse(date).dayOfWeek.value - 1] + "요일" }.getOrDefault("")
+
+/** The strip opens on the first day that has something ending, or today when nothing ends this week. */
+fun firstBusyDay(strip: List<WeekDay>): Int = strip.indexOfFirst { it.count > 0 }.coerceAtLeast(0)
+
+/** A gift card number in groups of four for reading out at the counter: "8102 4471 2093". */
+fun groupedCode(code: String): String = code.filter { it.isLetterOrDigit() }.chunked(4).joinToString(" ")

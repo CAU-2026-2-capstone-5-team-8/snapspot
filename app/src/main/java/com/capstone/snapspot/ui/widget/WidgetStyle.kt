@@ -1,0 +1,112 @@
+package com.capstone.snapspot.ui.widget
+
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.glance.GlanceModifier
+import androidx.glance.ImageProvider
+import androidx.glance.action.Action
+import androidx.glance.action.clickable
+import androidx.glance.background
+import androidx.glance.layout.Alignment
+import androidx.glance.layout.Box
+import androidx.glance.layout.Column
+import androidx.glance.layout.ColumnScope
+import androidx.glance.layout.Row
+import androidx.glance.layout.Spacer
+import androidx.glance.layout.fillMaxSize
+import androidx.glance.layout.fillMaxWidth
+import androidx.glance.layout.height
+import androidx.glance.layout.padding
+import androidx.glance.layout.width
+import androidx.glance.text.FontWeight
+import androidx.glance.text.TextStyle
+import androidx.glance.unit.ColorProvider
+import com.capstone.snapspot.R
+
+/**
+ * "모노 화이트": the one look every SnapSpot widget shares. White surface, black as the only emphasis, red only
+ * for an urgent D-day. No app lime, no brand colors, no number badges, no oversized numbers.
+ *
+ * Rounded corners come from drawables, not `cornerRadius`: that modifier does nothing below Android 12, and the
+ * team's test phone (LG G7+) runs Android 10.
+ */
+object Mono {
+    val surface = Color(0xFFFFFFFF)
+    val ink = Color(0xFF111214)
+    val muted = Color(0xFF8A8F98)
+    val line = Color(0xFFEEF0F2)
+    /** Chips, the selected list row, the barcode well. */
+    val fill = Color(0xFFF4F5F7)
+    /** Unchecked circle outline, inactive page dot. */
+    val faint = Color(0xFFD0D4DA)
+    val urgent = Color(0xFFE5484D)
+    val onInk = Color(0xFFFFFFFF)
+
+    val pad = 16.dp
+    val rowGap = 8.dp
+}
+
+fun mono(c: Color) = ColorProvider(c)
+
+object MonoText {
+    fun title(size: TextUnit = 14.sp) = TextStyle(color = mono(Mono.ink), fontSize = size, fontWeight = FontWeight.Bold)
+    fun body(size: TextUnit = 13.sp, bold: Boolean = false) =
+        TextStyle(color = mono(Mono.ink), fontSize = size, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal)
+    fun muted(size: TextUnit = 11.sp) = TextStyle(color = mono(Mono.muted), fontSize = size)
+    /** D-day: red and bold when urgent, otherwise muted. */
+    fun dDay(urgent: Boolean, size: TextUnit = 12.sp) = TextStyle(
+        color = mono(if (urgent) Mono.urgent else Mono.muted),
+        fontSize = size,
+        fontWeight = if (urgent) FontWeight.Bold else FontWeight.Normal,
+    )
+    fun onInk(size: TextUnit = 11.sp) = TextStyle(color = mono(Mono.onInk), fontSize = size, fontWeight = FontWeight.Bold)
+}
+
+/** Shared drawable backgrounds (res/drawable/widget_*.xml). */
+object MonoBg {
+    val card get() = ImageProvider(R.drawable.widget_card)
+    /** Light grey rounded block: chips, selected row, barcode well. */
+    val fill get() = ImageProvider(R.drawable.widget_fill)
+    /** Black pill/rounded block: the selected chip, the selected day, primary buttons. */
+    val ink get() = ImageProvider(R.drawable.widget_ink)
+    val circleOutline get() = ImageProvider(R.drawable.widget_circle_outline)
+    val circleInk get() = ImageProvider(R.drawable.widget_circle_ink)
+    val circleFill get() = ImageProvider(R.drawable.widget_circle_fill)
+    /** Inactive page dot. */
+    val dot get() = ImageProvider(R.drawable.widget_dot)
+}
+
+/** The white rounded card every widget sits in. */
+@Composable
+fun MonoCard(modifier: GlanceModifier = GlanceModifier, padding: Dp = Mono.pad, content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier = GlanceModifier.fillMaxSize().background(MonoBg.card).padding(padding).then(modifier), content = content)
+}
+
+/**
+ * Page dots: the current page is a short black bar, the others small grey dots. Each dot is a tap target
+ * ([onDot] gives the action for page i) because Glance cannot swipe.
+ */
+@Composable
+fun PageDots(count: Int, current: Int, onDot: (Int) -> Action) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        repeat(count) { i ->
+            Box(modifier = GlanceModifier.padding(horizontal = 3.dp, vertical = 6.dp).clickable(onDot(i)), contentAlignment = Alignment.Center) {
+                Spacer(
+                    GlanceModifier
+                        .width(if (i == current) 14.dp else 4.dp).height(4.dp)
+                        .background(if (i == current) MonoBg.ink else MonoBg.dot),
+                )
+            }
+        }
+    }
+}
+
+/** A thin horizontal divider in [Mono.line]. */
+@Composable
+fun MonoDivider(modifier: GlanceModifier = GlanceModifier) {
+    Spacer(modifier.fillMaxWidth().height(1.dp).background(mono(Mono.line)))
+}
