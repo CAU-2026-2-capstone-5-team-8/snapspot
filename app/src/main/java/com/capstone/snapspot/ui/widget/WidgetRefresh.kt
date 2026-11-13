@@ -16,10 +16,11 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-/** Both widgets, redrawn from the store. Does nothing when none is on a home screen. */
+/** Every widget, redrawn from the store. Does nothing for widgets not on a home screen. */
 suspend fun updateAllWidgets(ctx: Context) {
     ExpiringWidget().updateAll(ctx)
     NearbyWidget().updateAll(ctx)
+    updateSmallWidgets(ctx)
 }
 
 /**
