@@ -14,7 +14,6 @@ import androidx.glance.LocalSize
 import androidx.glance.action.Action
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.action.actionStartActivity
-import androidx.glance.appwidget.cornerRadius
 import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
@@ -25,7 +24,6 @@ import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
-import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
@@ -35,13 +33,12 @@ import com.capstone.snapspot.core.WIDGET_COMPACT_MAX
 import com.capstone.snapspot.core.WidgetContent
 import com.capstone.snapspot.core.WidgetItem
 import com.capstone.snapspot.core.WidgetKind
-import com.capstone.snapspot.ui.theme.SnapColors
 
 /** The two sizes a widget draws itself for; the launcher picks the nearest one that fits. */
 val WIDGET_SMALL = DpSize(110.dp, 110.dp)
 val WIDGET_MEDIUM = DpSize(250.dp, 160.dp)
 
-/** Glance draws RemoteViews, which cannot use the app's Pretendard font or Compose theme; only the colors carry over. */
+/** Glance draws RemoteViews, which cannot use the app's Pretendard font or Compose theme. Colors are the widgets' own "모노 화이트" ([Mono]). */
 private fun color(c: Color) = ColorProvider(c)
 
 private fun title(kind: WidgetKind) = if (kind == WidgetKind.EXPIRING) "곧 만료" else "근처 지점"
@@ -62,21 +59,21 @@ fun WidgetBody(kind: WidgetKind, content: WidgetContent, hasGifticons: Boolean) 
     val compact = LocalSize.current.height < WIDGET_MEDIUM.height
     val shown = if (compact) content.items.take(WIDGET_COMPACT_MAX) else content.items
     Column(
-        modifier = GlanceModifier.fillMaxSize().background(color(SnapColors.surface)).cornerRadius(16.dp).padding(12.dp),
+        modifier = GlanceModifier.fillMaxSize().background(MonoBg.card).padding(14.dp),
     ) {
         Row(
             modifier = GlanceModifier.fillMaxWidth().clickable(actionStartActivity(Intent(ctx, MainActivity::class.java))),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(title(kind), style = TextStyle(color = color(SnapColors.ink), fontSize = 14.sp, fontWeight = FontWeight.Bold))
+            Text(title(kind), style = TextStyle(color = color(Mono.ink), fontSize = 14.sp, fontWeight = FontWeight.Bold))
         }
         Spacer(GlanceModifier.height(6.dp))
         if (shown.isEmpty()) {
             Box(modifier = GlanceModifier.fillMaxWidth().defaultWeight(), contentAlignment = Alignment.CenterStart) {
-                Text(emptyMessage(kind, hasGifticons, compact), style = TextStyle(color = color(SnapColors.muted), fontSize = 13.sp))
+                Text(emptyMessage(kind, hasGifticons, compact), style = TextStyle(color = color(Mono.muted), fontSize = 13.sp))
             }
         } else {
-            // No count anywhere: a number next to "곧 만료"/"근처 지점" reads as how many are expiring/near. The small widget drops the benefit line to fit two rows.
+            // No count anywhere: a number next to the title reads as how many are near. No "근처" chip either: every row here is near.
             shown.forEach { item -> ItemRow(ctx, item, compact) }
         }
     }
@@ -89,24 +86,16 @@ private fun ItemRow(ctx: Context, item: WidgetItem, compact: Boolean) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = GlanceModifier.defaultWeight()) {
-            Text(item.brand, maxLines = 1, style = TextStyle(color = color(SnapColors.ink), fontSize = 14.sp, fontWeight = FontWeight.Bold))
+            Text(item.brand, maxLines = 1, style = TextStyle(color = color(Mono.ink), fontSize = 14.sp, fontWeight = FontWeight.Bold))
             if (!compact && item.benefit.isNotBlank()) {
-                Text(item.benefit, maxLines = 1, style = TextStyle(color = color(SnapColors.muted), fontSize = 12.sp))
+                Text(item.benefit, maxLines = 1, style = TextStyle(color = color(Mono.muted), fontSize = 12.sp))
             }
-        }
-        if (item.nearBranch) {
-            Text(
-                "근처",
-                modifier = GlanceModifier.background(color(SnapColors.lime)).cornerRadius(6.dp).padding(horizontal = 6.dp, vertical = 2.dp),
-                style = TextStyle(color = color(SnapColors.limeInk), fontSize = 11.sp, fontWeight = FontWeight.Bold),
-            )
-            Spacer(GlanceModifier.width(6.dp))
         }
         item.dDay?.let {
             Text(
                 it,
                 style = TextStyle(
-                    color = color(if (item.urgent) SnapColors.urgent else SnapColors.ink2),
+                    color = color(if (item.urgent) Mono.urgent else Mono.muted),
                     fontSize = 12.sp,
                     fontWeight = if (item.urgent) FontWeight.Bold else FontWeight.Normal,
                 ),
