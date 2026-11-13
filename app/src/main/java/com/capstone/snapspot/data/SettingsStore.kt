@@ -13,11 +13,13 @@ import java.io.File
 /**
  * What the user chose in the app. `regionHours`: how long the same region stays quiet after an alert
  * (docs/피드백-수정사항-점검.md, 알림 한도). `introSeen`: the first-run explanation was shown.
+ * `alertsPausedUntil`: alerts are paused until then (core/AlertPause.kt); null = on, [com.capstone.snapspot.core.ALERTS_OFF] = off.
  */
 @Serializable
 data class Settings(
     val regionHours: Int = REGION_HOURS_DEFAULT,
     val introSeen: Boolean = false,
+    val alertsPausedUntil: Long? = null,
 )
 
 /**
@@ -43,4 +45,7 @@ class SettingsStore(dir: File) {
     suspend fun setRegionHours(hours: Int) = update { it.copy(regionHours = hours) }
 
     suspend fun markIntroSeen() = update { it.copy(introSeen = true) }
+
+    /** Pauses alerts until [until]; null turns them back on. */
+    suspend fun setAlertsPausedUntil(until: Long?) = update { it.copy(alertsPausedUntil = until) }
 }

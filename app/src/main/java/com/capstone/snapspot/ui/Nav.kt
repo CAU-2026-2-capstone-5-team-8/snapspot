@@ -48,10 +48,12 @@ import com.capstone.snapspot.ui.status.StatusScreen
 import com.capstone.snapspot.ui.theme.SnapColors
 import com.capstone.snapspot.ui.theme.SnapShapes
 import com.capstone.snapspot.ui.theme.SnapType
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Screens: home (map + list), add, status, settings, coupon/{id}. `deepLink` comes from tapped notifications,
- * `shared` from images other apps shared to SnapSpot.
+ * Screens: home (map + list), add, status, settings, coupon/{id}. `deepLink` comes from tapped notifications
+ * and the 빠른 실행 widget (snapspot://add, route, map), `shared` from images other apps shared to SnapSpot.
  */
 @Composable
 fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>?, onSharedHandled: () -> Unit) {
@@ -171,6 +173,20 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
                 nav.popBackStack("home", inclusive = false)
                 if (id != null) home.openBundleFor(id)
             }
+            // From the 빠른 실행 widget: the home screen's 갤러리, 코스 만들기 and the map.
+            "add" -> {
+                nav.popBackStack("home", inclusive = false)
+                if (!add.hasGeminiKey()) missingKey = true
+                else picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }
+            "route" -> {
+                nav.popBackStack("home", inclusive = false)
+                // Bundles are worked out in the background; on a cold start they may take a moment.
+                val first = withTimeoutOrNull(3_000) { home.bundles.first { it.isNotEmpty() } }?.firstOrNull()
+                if (first != null) home.chooseRoutePlaces(first.bundle.id)
+                else Toast.makeText(ctx, "코스로 묶을 저장 장소가 아직 없어요.", Toast.LENGTH_LONG).show()
+            }
+            "map" -> nav.popBackStack("home", inclusive = false)
         }
         onDeepLinkHandled()
     }

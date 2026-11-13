@@ -243,4 +243,28 @@ class AlertServiceTest {
         assertEquals(1, posts)
     }
 
+    @Test
+    fun `paused alerts stay quiet and say why, previews still go out, an ended pause lets them through`() = runTest {
+        val repo = Repository(dir)
+        val notifier = FakeNotifier()
+        val reasons = mutableListOf<String?>()
+        val history = com.capstone.snapspot.diagnostics.EventHistory(com.capstone.snapspot.diagnostics.EventSink {
+            if (it.type == "notification_suppressed") reasons += it.outcome
+        })
+        var until: Long? = NOW + 1
+        val svc = AlertService(repo, notifier, history = history, pausedUntil = { until }) { NOW }
+        repo.upsertPlace(place(id = "p"))
+        repo.upsertCoupon(coupon(id = "c", expiresAt = "2026-12-31"))
+        val region = "b|${brandKey("스타벅스")}|42"
+        assertFalse(svc.onPlaceEnter("p"))
+        assertFalse(svc.onBranchEnter(region))
+        assertEquals(listOf("paused", "paused"), reasons)
+        assertTrue(notifier.shown.isEmpty())
+        assertEquals(null, repo.places.value.single().lastNotifiedAt)
+        assertTrue(svc.onPlaceEnter("p", force = true))
+        until = com.capstone.snapspot.core.ALERTS_OFF
+        assertFalse(svc.onBranchEnter(region))
+        until = NOW
+        assertTrue(svc.onBranchEnter(region))
+    }
 }
