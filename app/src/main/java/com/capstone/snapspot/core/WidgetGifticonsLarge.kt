@@ -17,15 +17,13 @@ fun gifticonFilter(stored: Int?): GifticonFilter = GifticonFilter.entries.getOrN
 fun gifticonPage(stored: Int?): GifticonPage = GifticonPage.entries.getOrNull(stored ?: 0) ?: GifticonPage.SOON
 
 /**
- * Active gifticons whose last day is in the 이번 주 strip, soonest first, then (if room is left) the ones marked used
- * in the last [USED_GRACE_MS] that would have been listed, so a check can still be undone.
+ * Gifticons whose last day is in the 이번 주 strip, by the same rule as [gifticonList]: soonest first, the last row
+ * kept for the one marked used most recently so a check can still be undone.
  */
 fun weekGifticons(coupons: List<Coupon>, now: Long, limit: Int, zone: ZoneId = ZoneId.systemDefault()): List<GifticonRow> {
     val days = weekStrip(coupons, now, zone).map { it.date }.toSet()
     val inWeek = coupons.filter { it.expiresAt in days }
-    val active = activeGifticons(inWeek, now).take(limit)
-    val used = gifticonList(inWeek, now, limit).filter { it.used }
-    return active + used.take(limit - active.size)
+    return gifticonList(inWeek, now, limit)
 }
 
 /** The large widget's list for [filter]. */

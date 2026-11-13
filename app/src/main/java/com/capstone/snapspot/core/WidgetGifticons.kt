@@ -46,15 +46,16 @@ fun activeGifticons(coupons: List<Coupon>, now: Long): List<GifticonRow> =
         .map { it.row(now) }
 
 /**
- * The 곧 만료 list: the [limit] soonest active gifticons, then (if room is left) the ones marked used in the last
- * [USED_GRACE_MS], most recent first, so the check the user just tapped does not make the row vanish.
+ * The 곧 만료 list: the soonest active gifticons, with the last row given to the gifticon marked used most recently
+ * (within [USED_GRACE_MS]) so the check the user just tapped stays visible, checked, and can be undone.
  */
 fun gifticonList(coupons: List<Coupon>, now: Long, limit: Int): List<GifticonRow> {
-    val active = activeGifticons(coupons, now).take(limit)
+    if (limit <= 0) return emptyList()
     val recent = coupons.filter { it.usedAt != null && now - it.usedAt in 0 until USED_GRACE_MS }
-        .sortedByDescending { it.usedAt }
-        .map { it.row(now, used = true) }
-    return active + recent.take(limit - active.size)
+        .maxByOrNull { it.usedAt!! }
+        ?.row(now, used = true)
+    val active = activeGifticons(coupons, now)
+    return if (recent == null) active.take(limit) else active.take(limit - 1) + recent
 }
 
 /** The page after/before [page], wrapping around. */

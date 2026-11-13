@@ -28,12 +28,18 @@ class WidgetGifticonsTest {
     }
 
     @Test
-    fun `used rows only fill room the active ones leave`() {
+    fun `a just-used gifticon takes the last row even when the list is full`() {
         val list = gifticonList(
-            listOf(coupon("a", expiresAt = "2026-10-12"), coupon("b"), coupon("used", usedAt = NOW - 1)),
-            NOW, limit = 2,
+            listOf(
+                coupon("a", expiresAt = "2026-10-12"),
+                coupon("b", expiresAt = "2026-10-13"),
+                coupon("c"),
+                coupon("older", usedAt = NOW - 10_000),
+                coupon("used", usedAt = NOW - 1),
+            ),
+            NOW, limit = 3,
         )
-        assertEquals(listOf("a", "b"), list.map { it.id })
+        assertEquals(listOf("a", "b", "used"), list.map { it.id })
     }
 
     @Test

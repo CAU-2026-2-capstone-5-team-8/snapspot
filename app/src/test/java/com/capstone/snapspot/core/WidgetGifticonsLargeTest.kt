@@ -29,7 +29,7 @@ class WidgetGifticonsLargeTest {
         )
         val week = largeGifticons(coupons, NOW, GifticonFilter.WEEK)
         assertEquals(listOf("sun", "fri", "used"), week.map { it.id })
-        assertEquals(listOf("sun", "fri", "later"), largeGifticons(coupons, NOW, GifticonFilter.SOON).map { it.id })
+        assertEquals(listOf("sun", "fri", "used"), largeGifticons(coupons, NOW, GifticonFilter.SOON).map { it.id })
     }
 
     @Test

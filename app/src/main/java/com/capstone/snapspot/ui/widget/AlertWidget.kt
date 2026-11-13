@@ -70,7 +70,7 @@ private suspend fun todayCount(log: AlertLogStore): Int? =
 private fun AlertBody(ctx: Context, places: Int, today: Int?, pausedUntil: Long?) {
     val state = alertPauseState(pausedUntil, System.currentTimeMillis())
     val on = state.mode == AlertMode.ON
-    MonoCard(padding = 14.dp) {
+    MonoCard(padding = 12.dp) {
         Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(GlanceModifier.defaultWeight().clickable(openApp(ctx, "map")), verticalAlignment = Alignment.CenterVertically) {
                 Image(ImageProvider(R.drawable.ic_w_alert_bell), contentDescription = null, modifier = GlanceModifier.size(16.dp))
@@ -87,29 +87,30 @@ private fun AlertBody(ctx: Context, places: Int, today: Int?, pausedUntil: Long?
         Column(GlanceModifier.fillMaxWidth().defaultWeight().clickable(openApp(ctx, "map"))) {
             Text("${places}곳", style = MonoText.title(22.sp), maxLines = 1)
             Spacer(GlanceModifier.height(2.dp))
-            Text(state.caption ?: "근처에 가면 알려 드려요", style = MonoText.muted(), maxLines = 1)
+            Text(state.caption ?: "근처에 가면 알려 드려요", style = MonoText.muted(), maxLines = 2)
             today?.let { n ->
-                Text(if (n == 0) "오늘 받은 알림은 아직 없어요" else "오늘 받은 알림 ${n}개", style = MonoText.muted(), maxLines = 1)
+                Text(if (n == 0) "오늘 받은 알림은 아직 없어요" else "오늘 받은 알림 ${n}개", style = MonoText.muted(), maxLines = 2)
             }
         }
         Row(GlanceModifier.fillMaxWidth()) {
             if (on) {
-                Pill("1시간 쉬기", actionRunCallback<PauseHourAction>())
-                Spacer(GlanceModifier.width(6.dp))
-                Pill("오늘 끄기", actionRunCallback<PauseTodayAction>())
+                Pill("1시간 쉬기", actionRunCallback<PauseHourAction>(), GlanceModifier.defaultWeight())
+                Spacer(GlanceModifier.width(4.dp))
+                Pill("오늘 끄기", actionRunCallback<PauseTodayAction>(), GlanceModifier.defaultWeight())
             } else {
-                Pill("다시 켜기", actionRunCallback<ResumeAlertsAction>())
+                Pill("다시 켜기", actionRunCallback<ResumeAlertsAction>(), GlanceModifier.defaultWeight())
             }
         }
     }
 }
 
 @Composable
-private fun Pill(label: String, action: Action) {
+private fun Pill(label: String, action: Action, modifier: GlanceModifier = GlanceModifier) {
+    // Shares the row: a fixed padding cut "오늘 끄기" off on a narrow 2×2 cell.
     Box(
-        GlanceModifier.background(ImageProvider(R.drawable.ic_w_alert_pill)).padding(horizontal = 10.dp, vertical = 6.dp).clickable(action),
+        modifier.background(ImageProvider(R.drawable.ic_w_alert_pill)).padding(horizontal = 2.dp, vertical = 6.dp).clickable(action),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, style = MonoText.body(11.sp, bold = true), maxLines = 1)
+        Text(label, style = MonoText.body(10.sp, bold = true), maxLines = 1)
     }
 }

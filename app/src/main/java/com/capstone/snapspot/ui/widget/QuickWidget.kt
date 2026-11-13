@@ -60,7 +60,7 @@ internal fun openApp(ctx: Context, host: String): Action =
 
 @Composable
 private fun QuickBody(ctx: Context, mode: AlertMode) {
-    MonoCard(padding = 8.dp) {
+    MonoCard(padding = 6.dp) {
         Row(GlanceModifier.fillMaxWidth().defaultWeight()) {
             Tile(R.drawable.ic_w_quick_add, "캡처 추가", openApp(ctx, "add"), GlanceModifier.defaultWeight())
             Spacer(GlanceModifier.width(6.dp))
@@ -86,7 +86,7 @@ private fun Tile(icon: Int, label: String, action: Action, modifier: GlanceModif
         modifier
             .fillMaxHeight()
             .background(ImageProvider(if (on) R.drawable.ic_w_quick_tile_on else R.drawable.widget_fill))
-            .padding(horizontal = 10.dp, vertical = 9.dp)
+            .padding(horizontal = 7.dp, vertical = 9.dp)
             .clickable(action),
     ) {
         Image(ImageProvider(icon), contentDescription = null, modifier = GlanceModifier.size(18.dp))
@@ -94,7 +94,8 @@ private fun Tile(icon: Int, label: String, action: Action, modifier: GlanceModif
         Text(
             label,
             style = TextStyle(color = mono(if (on) Mono.onInk else Mono.ink), fontSize = 11.sp, fontWeight = FontWeight.Medium),
-            maxLines = 1,
+            // Two lines: on narrow cells or a large system font "코스 만들기" wraps instead of being cut off.
+            maxLines = 2,
         )
     }
 }
