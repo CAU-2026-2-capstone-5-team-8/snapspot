@@ -64,6 +64,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
@@ -111,6 +114,10 @@ import com.capstone.snapspot.ui.components.Segmented
 import com.capstone.snapspot.ui.components.SheetHandle
 import com.capstone.snapspot.ui.components.Shot
 import com.capstone.snapspot.ui.map.MapBranch
+import androidx.compose.ui.platform.LocalContext
+import android.widget.Toast
+import com.capstone.snapspot.core.fitAround
+import com.capstone.snapspot.ui.map.MapFit
 import com.capstone.snapspot.ui.map.MapPlace
 import com.capstone.snapspot.ui.map.SpotMap
 import com.capstone.snapspot.ui.map.brandTone
@@ -186,6 +193,9 @@ fun HomeScreen(
     var deletingCoupon by remember { mutableStateOf<Coupon?>(null) }
     // The place whose card is up over the map, after its pin was tapped.
     var info by remember { mutableStateOf<String?>(null) }
+    val ctx = LocalContext.current
+    /** Which gifticon branches the map draws: every brand's nearest (the default), one brand's key, or none. */
+    var branchView by rememberSaveable { mutableStateOf(BRANCHES_ALL) }
     val listState = rememberLazyListState()
     val sheet = rememberBottomSheetScaffoldState()
     val now = System.currentTimeMillis()
@@ -229,12 +239,28 @@ fun HomeScreen(
     }
     val routeLine = if (open == null) emptyList() else walked ?: open.line
     // Gifticon branches: the alert plan's around the user plus what the map looked up where it was looking,
-    // drawn only near the user (while following) or the map's center, the nearest few of each brand.
+    // drawn only near the user (while following) or the map's center: each brand's nearest, or one brand's few.
     val urgentBrands = coupons.filter { it.urgent }.map { brandKey(it.coupon.brand) }.toSet()
     val branchPins: Map<String, Pair<Coords, Boolean>> =
         found.mapValues { (id, b) -> Coords(b.latitude, b.longitude) to (brandKeyOfRegion(id) in urgentBrands) } +
             win?.branches.orEmpty().mapValues { (_, b) -> Coords(b.latitude, b.longitude) to b.urgent }
-    val shown = limitBranches(branchPins.mapValues { it.value.first }, if (following) here else camera?.first ?: here)
+    // One chip per brand of an unused gifticon, in the list's order (expiring first).
+    val brands = coupons.filter { it.active }.map { brandKey(it.coupon.brand) to it.coupon.brand }.distinctBy { it.first }
+    val view = branchView.takeIf { v -> v == BRANCHES_NONE || v == BRANCHES_ALL || brands.any { it.first == v } } ?: BRANCHES_ALL
+    val shown = if (view == BRANCHES_NONE) emptySet() else limitBranches(
+        branchPins.mapValues { it.value.first }, if (following) here else camera?.first ?: here, view.takeIf { it != BRANCHES_ALL },
+    )
+    // Spreading a brand also zooms the map, around the same center, until its nearest branches all show.
+    var fit by remember { mutableStateOf<MapFit?>(null) }
+    fun spreadBrand(key: String) {
+        branchView = key
+        val center = if (following) here else camera?.first ?: here
+        val spot = center?.let { c ->
+            limitBranches(branchPins.mapValues { it.value.first }, c, key).mapNotNull { branchPins[it]?.first }
+        }.orEmpty()
+        if (center != null && spot.isNotEmpty()) fit = MapFit(fitAround(center, spot), System.nanoTime())
+        if (vm.takeSpreadHint()) Toast.makeText(ctx, "같은 핀을 한 번 더 누르면 기프티콘을 열어요", Toast.LENGTH_SHORT).show()
+    }
     val mapBranches = branchPins.filterKeys { it in shown }.map { (id, v) ->
         MapBranch(id, v.first, v.second, here?.let { distanceMeters(it, v.first) <= BRANCH_RADIUS_M } == true, tones[brandKeyOfRegion(id)] ?: 0)
     }
@@ -398,6 +424,7 @@ fun HomeScreen(
                     branches = mapBranches,
                     here = here,
                     focus = focus,
+                    fit = fit,
                     modifier = Modifier.fillMaxSize(),
                     route = routeLine,
                     padBottom = peek,
@@ -410,7 +437,10 @@ fun HomeScreen(
                             else -> brandKeyOfRegion(id)
                         }
                         val gift = brand?.let { couponsForBrand(coupons.map { it.coupon }, it, now).firstOrNull() }
+                        // A branch pin first spreads out its brand's nearby branches; tapped again, it opens the gifticon.
+                        val spread = !id.startsWith("route-") && brand != null && view != brand && brands.any { it.first == brand }
                         when {
+                            spread -> spreadBrand(brand!!)
                             gift != null -> onCoupon(gift.id)
                             places.any { it.id == id } -> { tab = Tab.PLACES; vm.focusOn(id); info = id }
                             else -> vm.focusOn(id)
@@ -453,10 +483,17 @@ fun HomeScreen(
                         modifier = Modifier.size(20.dp),
                     )
                 }
+                val withChips = openBundle == null && brands.isNotEmpty()
+                if (withChips) {
+                    BrandChips(
+                        brands, view, tones, onPick = { v -> if (v == BRANCHES_ALL || v == BRANCHES_NONE) branchView = v else spreadBrand(v) },
+                        modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(top = 60.dp, end = 64.dp),
+                    )
+                }
                 // After moving the map by hand far from the last search: look up gifticon branches there.
                 val rest = camera
-                if (openBundle == null && !following && rest != null && coupons.any { it.active }) {
-                    val chip = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 64.dp)
+                if (openBundle == null && !following && rest != null && coupons.any { it.active } && view != BRANCHES_NONE) {
+                    val chip = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = if (withChips) 112.dp else 64.dp)
                     if (rest.second < MAP_MIN_SEARCH_ZOOM) {
                         FloatingChip(chip) { Text("지도를 확대하면 지점을 찾을 수 있어요", style = SnapType.label) }
                     } else if (needsMapSearch(searchAt, rest.first)) {
@@ -787,5 +824,47 @@ private fun BundleCard(b: BundleItem, modifier: Modifier, onOpen: () -> Unit) {
             style = SnapType.meta.copy(fontWeight = FontWeight.ExtraBold, color = SnapColors.lime),
             modifier = Modifier.clip(SnapShapes.small).background(SnapColors.ink).padding(horizontal = 10.dp, vertical = 8.dp),
         )
+    }
+}
+
+private const val BRANCHES_NONE = "none"
+private const val BRANCHES_ALL = "all"
+
+/**
+ * Chips over the map for gifticon branches: 가까운 곳 (each brand's nearest, the default), one brand (its nearest few),
+ * or 표시 안 함. Scrolls sideways when there are many brands; a brand chip's dot matches its pins.
+ */
+@Composable
+private fun BrandChips(
+    brands: List<Pair<String, String>>, view: String, tones: Map<String, Int>, onPick: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyRow(
+        modifier, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        item { BrandChip("가까운 곳", null, view == BRANCHES_ALL) { onPick(BRANCHES_ALL) } }
+        items(brands, key = { it.first }) { (key, name) ->
+            BrandChip(name, brandTone(tones[key] ?: 0), view == key) { onPick(if (view == key) BRANCHES_ALL else key) }
+        }
+        item { BrandChip("표시 안 함", null, view == BRANCHES_NONE) { onPick(BRANCHES_NONE) } }
+    }
+}
+
+@Composable
+private fun BrandChip(label: String, dot: androidx.compose.ui.graphics.Color?, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.height(36.dp).shadow(3.dp, SnapShapes.card).clip(SnapShapes.card)
+            .background(if (selected) SnapColors.ink else SnapColors.surface)
+            .clickable(role = Role.Tab, onClick = onClick)
+            .semantics { this.selected = selected }
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (dot != null) {
+            Box(Modifier.size(10.dp).clip(CircleShape).background(dot).border(1.5.dp, SnapColors.surface, CircleShape))
+            Gap(6.dp)
+        }
+        Text(label, style = SnapType.label.copy(color = if (selected) SnapColors.lime else SnapColors.ink), maxLines = 1)
     }
 }

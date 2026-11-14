@@ -580,6 +580,13 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         _focus.value = MapFocus(at, System.nanoTime())
     }
 
+    /** True the first time a brand's branches are spread out on the map, to explain the second tap once. */
+    fun takeSpreadHint(): Boolean {
+        if (c.settings.state.value.spreadHintSeen) return false
+        viewModelScope.launch { c.settings.update { it.copy(spreadHintSeen = true) } }
+        return true
+    }
+
     fun focusHere() {
         _selected.value = null
         _following.value = true

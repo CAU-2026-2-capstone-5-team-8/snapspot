@@ -20,6 +20,8 @@ data class Settings(
     val regionHours: Int = REGION_HOURS_DEFAULT,
     val introSeen: Boolean = false,
     val alertsPausedUntil: Long? = null,
+    /** The map's "tap again to open the gifticon" hint was shown once. */
+    val spreadHintSeen: Boolean = false,
 )
 
 /**
