@@ -61,7 +61,7 @@ import com.capstone.snapspot.core.MIN_ROUTE_PLACES
 import com.capstone.snapspot.core.model.Place
 import com.capstone.snapspot.core.moveRoutePlace
 import com.capstone.snapspot.core.placeEnded
-import com.capstone.snapspot.core.recommendRouteOrder
+import com.capstone.snapspot.core.recommendTimedOrder
 import com.capstone.snapspot.core.walkingRouteStart
 import com.capstone.snapspot.ui.components.IconTap
 import com.capstone.snapspot.ui.components.PrimaryButton
@@ -92,6 +92,8 @@ internal fun RoutePlacePicker(
     var appliedSortRequest by remember(requestId) { mutableIntStateOf(0) }
     var sorting by remember(requestId) { mutableStateOf(false) }
     var error by remember(requestId) { mutableStateOf<String?>(null) }
+    // Why the suggested order is not the shortest one, while it is still the suggestion on screen.
+    var mealNote by remember(requestId) { mutableStateOf<String?>(null) }
     val orderedIds = chosen.distinct().filter { it in byId }
     val selected = orderedIds.map { byId.getValue(it) }
     val excluded = available.filter { it.id !in orderedIds }
@@ -99,16 +101,21 @@ internal fun RoutePlacePicker(
 
     // A late first GPS fix may improve the default. A tap or drag freezes the user's draft order.
     LaunchedEffect(requestId, selected.map { it.id }.toSet(), here, userOrdered, sortRequest) {
-        if (userOrdered) { sorting = false; return@LaunchedEffect }
+        if (userOrdered) { sorting = false; mealNote = null; return@LaunchedEffect }
         sorting = true
         try {
-            val recommended = withContext(Dispatchers.Default) { recommendRouteOrder(selected, here) }
+            // Leaving now: a restaurant is moved to lunch or dinner when a short detour gets it there.
+            val timed = withContext(Dispatchers.Default) { recommendTimedOrder(selected, here, System.currentTimeMillis()) }
+            val recommended = timed.order
             // A fresh location may update the suggestion while the user browses other saved places.
             // Preserve that viewport; explicitly asking to sort/reset still reveals the first place.
             if (sortRequest != appliedSortRequest || !list.canScrollBackward && !list.isScrollInProgress) {
                 list.requestScrollToItem(0)
             }
             chosen = recommended
+            mealNote = timed.fits.firstOrNull()?.takeIf { timed.moved }?.let { fit ->
+                "${fit.meal} 시간에 맞게 '${byId[fit.placeId]?.name.orEmpty()}' 순서를 ${recommended.indexOf(fit.placeId) + 1}번으로 추천했어요."
+            }
             appliedSortRequest = sortRequest
         }
         finally { if (isActive) sorting = false }
@@ -159,6 +166,7 @@ internal fun RoutePlacePicker(
                 Text(
                     if (selected.size < MIN_ROUTE_PLACES) "${MIN_ROUTE_PLACES}곳 이상 골라 주세요."
                     else if (sorting) "방문 순서를 추천하고 있어요."
+                    else if (mealNote != null) mealNote.orEmpty()
                     else if (here == null) "위치를 확인하지 못해도 순서를 직접 정할 수 있어요."
                     else "자동 정렬은 현재 위치에서 가까운 곳을 1번으로 추천해요.",
                     style = SnapType.meta,

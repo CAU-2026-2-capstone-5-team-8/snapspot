@@ -23,18 +23,22 @@ const val STAY_DEFAULT_MIN = 30
  * this matches words instead of whole names. The first row with a word in the category wins:
  * bars come before meals because "요리주점" is a bar.
  */
-private val STAYS: List<Pair<Int, List<String>>> = listOf(
-    90 to listOf("술집", "주점", "호프", "포차", "이자카야", "와인", "칵테일", "펍"),
-    40 to listOf("카페", "커피", "디저트", "베이커리", "제과", "빵", "찻집", "아이스크림", "도넛"),
-    60 to listOf("식당", "음식", "한식", "일식", "중식", "양식", "분식", "아시아", "뷔페", "레스토랑", "고기", "맛집"),
-    60 to listOf("전시", "미술관", "박물관", "갤러리", "기념관", "화랑", "공연", "영화"),
-    40 to listOf("관광", "명소", "공원", "고궁", "유적"),
-)
+private val BAR = listOf("술집", "주점", "호프", "포차", "이자카야", "와인", "칵테일", "펍")
+private val CAFE = listOf("카페", "커피", "디저트", "베이커리", "제과", "빵", "찻집", "아이스크림", "도넛")
+private val MEAL = listOf("식당", "음식", "한식", "일식", "중식", "양식", "분식", "아시아", "뷔페", "레스토랑", "고기", "맛집")
+private val SHOW = listOf("전시", "미술관", "박물관", "갤러리", "기념관", "화랑", "공연", "영화")
+private val SIGHT = listOf("관광", "명소", "공원", "고궁", "유적")
+private val STAYS: List<Pair<Int, List<String>>> = listOf(90 to BAR, 40 to CAFE, 60 to MEAL, 60 to SHOW, 40 to SIGHT)
+
+private fun kindOf(category: String): Pair<Int, List<String>>? = STAYS.firstOrNull { (_, words) -> words.any { it in category } }
+
+/** Somewhere to have a meal: a restaurant, not a café or a bar (core/Meals.kt times these). */
+fun isMeal(category: String): Boolean = kindOf(category)?.second === MEAL
 
 /** How long a stop is expected to take. A coupon stop has no category of its own. */
 fun stayMinutes(category: String, isCoupon: Boolean = false): Int =
     if (isCoupon) STAY_COUPON_MIN
-    else STAYS.firstOrNull { (_, words) -> words.any { it in category } }?.first ?: STAY_DEFAULT_MIN
+    else kindOf(category)?.first ?: STAY_DEFAULT_MIN
 
 /**
  * Walking seconds to each stop from the one before it; the first from [start], or 0 without one

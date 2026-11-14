@@ -87,7 +87,9 @@ import com.capstone.snapspot.core.couponsForBrand
 import com.capstone.snapspot.core.dDay
 import com.capstone.snapspot.core.daysLeft
 import com.capstone.snapspot.core.distanceMeters
+import com.capstone.snapspot.core.isMeal
 import com.capstone.snapspot.core.legSeconds
+import com.capstone.snapspot.core.mealWindowAt
 import com.capstone.snapspot.core.roundedTime
 import com.capstone.snapspot.core.schedule
 import com.capstone.snapspot.core.stayMinutes
@@ -777,7 +779,9 @@ private fun StopRow(number: Int, stop: RouteStop, place: Place?, near: Boolean, 
             // With times on the row, say how long the stop is taken to last: the gap to the next time is mostly this.
             val stay = if (arriveAt != null) "${stayMinutes(stop.category, place == null)}분 머묾" else null
             val kind = if (place != null) place.category.takeIf { it.isNotBlank() } else "기프티콘 · ${stop.brand.orEmpty()}"
-            Text(listOfNotNull(kind, stay).joinToString(" · "), style = SnapType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // A restaurant the course reaches at lunch or dinner says so.
+            val meal = if (place != null && arriveAt != null && isMeal(stop.category)) mealWindowAt(arriveAt)?.name else null
+            Text(listOfNotNull(kind, meal, stay).joinToString(" · "), style = SnapType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (near) NearChip()
         if (arriveAt != null) Text("${clockText(arriveAt)}쯤", style = SnapType.label, maxLines = 1)
