@@ -150,6 +150,8 @@ fun HomeScreen(
     vm: HomeViewModel,
     onCamera: () -> Unit,
     onGallery: () -> Unit,
+    /** Set while the clipboard holds an image the user has not added yet. */
+    onPaste: (() -> Unit)?,
     onStatus: () -> Unit,
     onSettings: () -> Unit,
     onCoupon: (String) -> Unit,
@@ -468,7 +470,7 @@ fun HomeScreen(
             }
         }
         if (openBundle == null) {
-            PhotoSourceFab(onCamera = onCamera, onGallery = onGallery)
+            PhotoSourceFab(onCamera = onCamera, onGallery = onGallery, onPaste = onPaste)
         }
         places.firstOrNull { it.id == info }?.let { p ->
             val bundle = bundleItems.firstOrNull { b -> b.bundle.places.any { it.id == p.id } }
