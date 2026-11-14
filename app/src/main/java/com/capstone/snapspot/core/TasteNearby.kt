@@ -193,7 +193,8 @@ suspend fun pickSuggestions(
         val fit = scorer.rank(t.saves, candidates)
             .filter { it.lift >= minLift && it.similarity >= minSimilarity }
             .filter { t.family.isEmpty() || tasteFamily(it.item.category_name) == t.family }
-        val stand = reweighed(fit) { dislikeWeight(it, dislikes) * (if (smallPark(it)) SMALL_PARK else 1.0) }
+            .filter { parkWeight(it.item) > 0.0 } // playgrounds and corner plazas are not suggested
+        val stand = reweighed(fit) { dislikeWeight(it, dislikes) * parkWeight(it) }
             // Ties: the more specific Kakao kind first ("디저트카페" before a plain "카페", which is what
             // Kakao calls any coffee shop), then the nearer place.
             .sortedWith(

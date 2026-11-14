@@ -128,11 +128,11 @@ fun looseCulture(d: KakaoDoc, saves: List<TasteSave>): Boolean {
 /** [looseMeal] or [looseCulture]: shares only the parent kind with the user's saves. */
 fun looseMatch(d: KakaoDoc, saves: List<TasteSave>): Boolean = looseMeal(d, saves) || looseCulture(d, saves)
 
-/** Words in the names of small parks (playgrounds, rest spots), which Kakao files like 서울숲. */
-private val SMALL_PARK_WORDS = listOf("어린이", "놀이터", "쉼터", "소공원", "쌈지")
+/** Words in the names of small parks (playgrounds, rest spots, Seoul's 마을마당 plazas), which Kakao files like 서울숲. */
+private val SMALL_PARK_WORDS = listOf("어린이", "놀이터", "쉼터", "소공원", "쌈지", "마을마당")
 
 /** A small park by its name: Kakao calls a playground and 서울숲 both "도시근린공원". */
-fun smallPark(d: KakaoDoc): Boolean = "공원" in d.category_name && SMALL_PARK_WORDS.any { it in d.place_name }
+fun smallPark(d: KakaoDoc): Boolean = "공원" in d.category_name && "대공원" !in d.place_name && SMALL_PARK_WORDS.any { it in d.place_name }
 
 /** A small park keeps this share of its score: it comes after the real parks, and only when they run out. */
 const val SMALL_PARK = 0.5

@@ -24,7 +24,8 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.2.0"
-        buildConfigField("String", "GEMINI_API_KEY", key("GEMINI_API_KEY"))
+        // -PnoGemini: build without the Gemini key (device tests that must not spend Gemini quota).
+        buildConfigField("String", "GEMINI_API_KEY", if (project.hasProperty("noGemini")) "\"\"" else key("GEMINI_API_KEY"))
         buildConfigField("String", "GEMINI_MODEL", key("GEMINI_MODEL", "gemini-3.5-flash-lite"))
         buildConfigField("String", "KAKAO_REST_KEY", key("KAKAO_REST_KEY"))
         buildConfigField("String", "KAKAO_NATIVE_KEY", key("KAKAO_NATIVE_KEY"))
@@ -102,7 +103,7 @@ android {
                 it.testLogging.showStandardStreams = true
                 it.outputs.upToDateWhen { false }
             }
-            // ./gradlew :app:testDebugUnitTest -PtasteLive [-PtasteLiveWrite]: taste suggestions against real Kakao and Gemini (docs/taste-live.md).
+            // ./gradlew :app:testDebugUnitTest -PtasteLive [-PtasteLiveWrite | -PtasteLiveOffline]: taste suggestions against real Kakao and Gemini (docs/taste-live.md).
             if (project.hasProperty("tasteLive")) {
                 it.filter.includeTestsMatching("*TasteLive*")
                 it.systemProperty("taste.live.run", "true")
@@ -112,6 +113,9 @@ android {
                 it.systemProperty("taste.key", localProps.getProperty("GEMINI_API_KEY") ?: System.getenv("GEMINI_API_KEY") ?: "")
                 it.systemProperty("taste.kakao", localProps.getProperty("KAKAO_REST_KEY") ?: System.getenv("KAKAO_REST_KEY") ?: "")
                 it.systemProperty("taste.judge.model", localProps.getProperty("GEMINI_JUDGE_MODEL") ?: "")
+                // -PtasteLiveOffline: no Gemini calls (rule and human sheet only). Gemini answers are cached in build/sim-cache.
+                it.systemProperty("taste.live.gemini", (!project.hasProperty("tasteLiveOffline")).toString())
+                it.systemProperty("sim.cache", layout.buildDirectory.dir("sim-cache").get().asFile.absolutePath)
                 it.testLogging.showStandardStreams = true
                 it.outputs.upToDateWhen { false }
             }
