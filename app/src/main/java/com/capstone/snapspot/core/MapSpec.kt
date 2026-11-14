@@ -1,7 +1,7 @@
 /**
  * What the 동네 widget's map shows, independent of how it is drawn. The renderer (image/NeighborhoodMap.kt) and the
- * widget code against these types. Below them: the projection ([mapFrame]) and the smooth dotted route
- * ([catmullRom], [dots], [dashes]), all tested on the JVM.
+ * widget code against these types. Below them: the projection ([mapFrame], [captureRect]), the smooth dotted route
+ * ([catmullRom], [dots], [dashes]) and when to capture the app's map ([shouldCaptureMap]), all tested on the JVM.
  */
 package com.capstone.snapspot.core
 
@@ -100,6 +100,64 @@ fun mapFrame(spec: MapSpec, widthPx: Int, heightPx: Int, paddingPx: Int, minSpan
         east = Math.toDegrees(cx + halfW),
     )
     return MapFrame(bounds, w, h)
+}
+
+/**
+ * The part of a [capW] × [capH] map capture covering [capture] that shows [frame], as (left, top, right, bottom)
+ * pixels of the capture. Null when the capture does not hold the whole frame, or when the cut-out is narrower than
+ * [minScale] × the frame's width (blown up that far it turns to mush).
+ */
+fun captureRect(frame: MapFrame, capture: GeoBounds, capW: Int, capH: Int, minScale: Float = 0.5f): FloatArray? {
+    val cx0 = Math.toRadians(capture.west)
+    val cx1 = Math.toRadians(capture.east)
+    val cy0 = mercY(capture.north)
+    val cy1 = mercY(capture.south)
+    if (cx1 <= cx0 || cy0 <= cy1 || capW <= 0 || capH <= 0) return null
+    val b = frame.bounds
+    val l = (Math.toRadians(b.west) - cx0) / (cx1 - cx0) * capW
+    val r = (Math.toRadians(b.east) - cx0) / (cx1 - cx0) * capW
+    val t = (cy0 - mercY(b.north)) / (cy0 - cy1) * capH
+    val btm = (cy0 - mercY(b.south)) / (cy0 - cy1) * capH
+    val slack = 0.5 // rounding
+    if (l < -slack || t < -slack || r > capW + slack || btm > capH + slack) return null
+    if (r - l < minScale * frame.widthPx) return null
+    return floatArrayOf(l.toFloat(), t.toFloat(), r.toFloat(), btm.toFloat())
+}
+
+/**
+ * The part of the frame a capture covers, when it covers at least [minShare] of it and is not blown up more than
+ * 1/[minScale]: (source rect in capture pixels, destination rect in frame pixels), each as (left, top, right,
+ * bottom). A phone capture is tall and narrow while the widget's map is wide, so a capture often covers only the
+ * middle; the rest is drawn without it.
+ */
+fun captureOverlap(
+    frame: MapFrame, capture: GeoBounds, capW: Int, capH: Int, minShare: Float = 0.5f, minScale: Float = 0.4f,
+): Pair<FloatArray, FloatArray>? {
+    val cx0 = Math.toRadians(capture.west)
+    val cx1 = Math.toRadians(capture.east)
+    val cy0 = mercY(capture.north)
+    val cy1 = mercY(capture.south)
+    if (cx1 <= cx0 || cy0 <= cy1 || capW <= 0 || capH <= 0) return null
+    val b = frame.bounds
+    // The frame's edges in capture pixels.
+    val l = (Math.toRadians(b.west) - cx0) / (cx1 - cx0) * capW
+    val r = (Math.toRadians(b.east) - cx0) / (cx1 - cx0) * capW
+    val t = (cy0 - mercY(b.north)) / (cy0 - cy1) * capH
+    val btm = (cy0 - mercY(b.south)) / (cy0 - cy1) * capH
+    if (r <= l || btm <= t) return null
+    if (r - l < minScale * frame.widthPx) return null
+    val sl = l.coerceIn(0.0, capW.toDouble())
+    val sr = r.coerceIn(0.0, capW.toDouble())
+    val st = t.coerceIn(0.0, capH.toDouble())
+    val sb = btm.coerceIn(0.0, capH.toDouble())
+    if (sr <= sl || sb <= st) return null
+    val share = (sr - sl) * (sb - st) / ((r - l) * (btm - t))
+    if (share < minShare) return null
+    val fx = frame.widthPx / (r - l)
+    val fy = frame.heightPx / (btm - t)
+    val src = floatArrayOf(sl.toFloat(), st.toFloat(), sr.toFloat(), sb.toFloat())
+    val dst = floatArrayOf(((sl - l) * fx).toFloat(), ((st - t) * fy).toFloat(), ((sr - l) * fx).toFloat(), ((sb - t) * fy).toFloat())
+    return src to dst
 }
 
 /**
@@ -204,3 +262,15 @@ fun dots(path: List<Pair<Float, Float>>, spacing: Float): List<Pair<Float, Float
     return out
 }
 
+/**
+ * Whether the app's map, at rest on [center] at [now], should be captured again for the widget: never captured
+ * yet, the last capture at least [minIntervalMs] old, or the view moved more than [minMoveMeters] since.
+ */
+fun shouldCaptureMap(
+    now: Long, center: Coords, lastAt: Long?, lastCenter: Coords?,
+    minIntervalMs: Long = 10 * 60_000L, minMoveMeters: Double = 300.0,
+): Boolean {
+    if (lastAt == null || lastCenter == null) return true
+    if (now - lastAt >= minIntervalMs) return true
+    return distanceMeters(center, lastCenter) > minMoveMeters
+}

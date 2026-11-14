@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import com.capstone.snapspot.core.MapFrame
 import com.capstone.snapspot.core.MapSpec
+import com.capstone.snapspot.core.captureOverlap
 import com.capstone.snapspot.core.PinKind
 import com.capstone.snapspot.core.catmullRom
 import com.capstone.snapspot.core.dots
@@ -42,10 +43,9 @@ private val PIN_GREY = lerp(WidgetColors.muted, WidgetColors.surface, 0.45f)
  * background, then the curved dotted route, the pins and the user's dot. Never requests a location, never touches
  * the network. The corners are rounded in the picture itself (Glance cannot clip below Android 12). Null only if drawing fails.
  *
- * Background: a self-drawn abstract base (a soft grey gradient with a faint dot grid), so only our pins and route
- * read as marks. It deliberately draws no streets or blocks: an invented street plan would look like a real map and
- * mislead. A capture of the app's Kakao map was tried and dropped: blown up to the widget's small area it showed the
- * app's own gift pins and labels as smudges (docs/widget-nearby-decisions.md).
+ * Background: the latest capture of the app's own Kakao map ([latestMapCapture], taken with the app's pins
+ * hidden) over the part of the frame it covers, on a self-drawn soft base (grey gradient, faint dot grid) that fills
+ * the rest or stands alone when there is no capture. The base draws no invented streets.
  */
 suspend fun neighborhoodMap(ctx: Context, spec: MapSpec, widthPx: Int, heightPx: Int): Bitmap? = withContext(Dispatchers.IO) {
     try {
@@ -69,7 +69,9 @@ private fun render(ctx: Context, spec: MapSpec, widthPx: Int, heightPx: Int): Bi
 
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val c = Canvas(bmp)
+    // The self-drawn base everywhere, then the app's Kakao map capture over the part it covers.
     drawBase(c, w, h, dp)
+    drawCapture(ctx, c, frame)
 
     val p = Paint(Paint.ANTI_ALIAS_FLAG)
     // Route: dots along a smooth curve through the stops, never straight segments.
@@ -138,6 +140,39 @@ private fun rounded(src: Bitmap, radius: Float): Bitmap {
     src.recycle()
     return out
 }
+
+/**
+ * Draws the latest capture of the app's Kakao map over the part of [frame] it covers; false when there is none to
+ * use. The capture is taken with the app's own pins hidden (image/MapCapture.kt), so it is drawn sharp, only a
+ * little lighter and less saturated so our pins stand out.
+ */
+private fun drawCapture(ctx: Context, c: Canvas, frame: MapFrame): Boolean {
+    val cap = latestMapCapture(ctx, CAPTURE_MAX_AGE_MS) ?: return false
+    val (r, d) = captureOverlap(frame, cap.bounds, cap.width, cap.height) ?: return false
+    // Decode whole pixels around the exact cut-out, then place them so the cut-out lands on its part of the frame.
+    val src = Rect(floor(r[0]).toInt(), floor(r[1]).toInt(), ceil(r[2]).toInt(), ceil(r[3]).toInt())
+    src.intersect(0, 0, cap.width, cap.height)
+    val part = cap.decode(src) ?: return false
+    val sx = (d[2] - d[0]) / (r[2] - r[0])
+    val sy = (d[3] - d[1]) / (r[3] - r[1])
+    val dst = RectF(d[0] + (src.left - r[0]) * sx, d[1] + (src.top - r[1]) * sy, d[0] + (src.right - r[0]) * sx, d[1] + (src.bottom - r[1]) * sy)
+    val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply {
+        alpha = (CAPTURE_ALPHA * 255).roundToInt()
+        colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(CAPTURE_SATURATION) })
+    }
+    c.drawBitmap(part, null, dst, paint)
+    part.recycle()
+    return true
+}
+
+/** A capture older than this is not used (streets hardly change; the area the user frequents does). */
+private const val CAPTURE_MAX_AGE_MS = 7 * 24 * 60 * 60_000L
+
+/** Opacity over the base, so the map reads as a backdrop under our pins. */
+private const val CAPTURE_ALPHA = 0.9f
+
+/** A little less colour than the app's map, so the lime halo and blue dot stay the brightest things. */
+private const val CAPTURE_SATURATION = 0.6f
 
 /** The self-drawn base: a soft top-to-bottom grey and a faint dot grid. Abstract on purpose; no fake streets. */
 private fun drawBase(c: Canvas, w: Int, h: Int, dp: Float) {

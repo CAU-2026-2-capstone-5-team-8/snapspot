@@ -42,6 +42,7 @@ import com.capstone.snapspot.core.PinKind
 import com.capstone.snapspot.core.SuggestionCard
 import com.capstone.snapspot.core.formatDistance
 import com.capstone.snapspot.core.rowsThatFit
+import com.capstone.snapspot.image.mapCaptureStamp
 import com.capstone.snapspot.image.neighborhoodMap
 import kotlinx.coroutines.CancellationException
 
@@ -117,8 +118,10 @@ internal fun NeighborhoodMapBox(
     val scale = minOf(density, MAP_MAX_PX / maxOf(widthDp, heightDp, 1f))
     val w = (widthDp * scale).toInt().coerceAtLeast(1)
     val h = (heightDp * scale).toInt().coerceAtLeast(1)
+    // The capture time is in the key too: a new Kakao capture from the app redraws the map with it.
+    val stamp = mapCaptureStamp(ctx)
     val key = Triple(spec, w, h)
-    val state = produceState<MapImage?>(null, key) {
+    val state = produceState<MapImage?>(null, key, stamp) {
         val bitmap = try {
             neighborhoodMap(ctx, spec, w, h)
         } catch (e: CancellationException) {
