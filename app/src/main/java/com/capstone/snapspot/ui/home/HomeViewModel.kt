@@ -123,6 +123,8 @@ data class BundleItem(
 
 data class RoutePlaceRequest(
     val bundleId: String, val initialIds: Set<String>, val initialOrderedPlaceIds: List<String> = emptyList(),
+    /** The open course's reasons for its order, kept unless the picker's order is edited. */
+    val initialMealFits: List<MealFit> = emptyList(),
     val token: Long = System.nanoTime(),
 )
 
@@ -463,7 +465,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         val source = bundles.value.firstOrNull { it.bundle.id == bundleId }?.bundle ?: return
         val selection = _routeSelection.value?.takeIf { it.bundleId == bundleId }
         val initial = selection?.placeIds ?: source.places.map { it.id }.toSet()
-        _routePicker.value = RoutePlaceRequest(bundleId, initial, selection?.orderedPlaceIds.orEmpty())
+        _routePicker.value = RoutePlaceRequest(bundleId, initial, selection?.orderedPlaceIds.orEmpty(), selection?.mealFits.orEmpty())
         // A fresh install or GPS-only device may not have a cached/balanced position yet.
         if (here.value == null && _perms.value.fg && firstLocationRequest?.isActive != true) {
             firstLocationRequest = viewModelScope.launch { c.location.current() }

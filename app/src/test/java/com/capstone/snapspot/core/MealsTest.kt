@@ -110,6 +110,35 @@ class MealsTest {
     }
 
     @Test
+    fun `only the restaurant that was moved is the reason for the detour`() {
+        // Leaving at noon the diner next door is lunch in any case. The grill reaches dinner only
+        // when everything else comes before it, which is not the shortest order.
+        val grill = spot("grill", "한식", 100.0)
+        val places = listOf(diner, grill, spot("g1", "전시", 200.0), spot("g2", "전시", 300.0), spot("g3", "전시", 400.0),
+            spot("c1", "카페", 500.0), spot("g4", "전시", 600.0))
+        assertEquals(listOf("diner", "grill"), recommendRouteOrder(places, here).take(2))
+        val timed = recommendTimedOrder(places, here, at(12), utc)
+        assertEquals(listOf(MealFit("diner", "점심"), MealFit("grill", "저녁")), timed.fits)
+        assertEquals(listOf(MealFit("grill", "저녁")), timed.movedFits)
+        assertEquals("grill", timed.order.last())
+    }
+
+    @Test
+    fun `an order that changes nothing has no reason to give`() {
+        assertEquals(emptyList<MealFit>(), recommendTimedOrder(street, here, at(12), utc).movedFits)
+        assertEquals(emptyList<MealFit>(), recommendTimedOrder(street, here, at(14), utc).movedFits)
+    }
+
+    @Test
+    fun `a long course of restaurants is searched without trying every pair`() {
+        // 40 restaurants in a row: every pair of moves would be 40^4 orders.
+        val places = (0 until 40).map { spot("r%02d".format(it), "식당", 50.0 * it) }
+        val timed = recommendTimedOrder(places, here, at(11), utc)
+        assertEquals(places.map { it.id }.toSet(), timed.order.toSet())
+        assertTrue(timed.fits.isNotEmpty())
+    }
+
+    @Test
     fun `without a position the course starts at its first place`() {
         val timed = recommendTimedOrder(street, null, at(11), utc)
         assertEquals(setOf("diner", "gallery", "cafe"), timed.order.toSet())

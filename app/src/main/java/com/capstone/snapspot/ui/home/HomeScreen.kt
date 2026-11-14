@@ -59,6 +59,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -136,6 +137,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class Tab { PLACES, COUPONS }
@@ -205,6 +207,8 @@ fun HomeScreen(
     val listState = rememberLazyListState()
     val sheet = rememberBottomSheetScaffoldState()
     val now = System.currentTimeMillis()
+    // Nothing else recomposes a course left open: its "leaving now" times follow this clock.
+    val clock = minuteClock()
     val near = nearPlaces(places, here, now)
     val header = listHeader(perms.alertsOn, bundleItems.isNotEmpty())
     val scope = rememberCoroutineScope()
@@ -231,7 +235,7 @@ fun HomeScreen(
     val numberOf = stops.mapIndexedNotNull { i, st -> st.placeId?.let { it to i + 1 } }.toMap()
     // Leaving now: when the course reaches each stop, by the street path's time once TMAP answers.
     val visits = open?.let { o ->
-        schedule(now, legSeconds(o.start, stops.map { it.at }, walks[o.walkKey]?.seconds), stops.map { stayMinutes(it.category, it.placeId == null) })
+        schedule(clock, legSeconds(o.start, stops.map { it.at }, walks[o.walkKey]?.seconds), stops.map { stayMinutes(it.category, it.placeId == null) })
     }.orEmpty()
     // Follows the streets once TMAP answers, straight lines until then.
     val walked = open?.let { walks[it.walkKey]?.line }
@@ -522,8 +526,9 @@ fun HomeScreen(
                 originalIds = source.bundle.places.map { it.id }.toSet(),
                 initialIds = request.initialIds,
                 initialOrderedPlaceIds = request.initialOrderedPlaceIds,
+                initialMealFits = request.initialMealFits,
                 here = here,
-                now = now,
+                now = clock,
                 onDismiss = vm::dismissRoutePlacePicker,
                 onApply = { ids, mealFits ->
                     vm.applyRoutePlaces(ids, mealFits).also { applied ->
@@ -834,6 +839,18 @@ private fun MealChip(meal: MealWindow, moved: Boolean) {
 internal fun mealChipText(meal: MealWindow, moved: Boolean): String =
     if (moved) "${meal.name} 시간(${meal.hours})에 도착하도록 순서를 조정했어요. 가장 짧은 순서와는 달라요."
     else "${meal.name} 시간(${meal.hours})에 도착해요."
+
+/** The time now, read again whenever the minute changes. */
+@Composable
+private fun minuteClock(): Long {
+    val time by produceState(System.currentTimeMillis()) {
+        while (true) {
+            delay(60_000L - System.currentTimeMillis() % 60_000L)
+            value = System.currentTimeMillis()
+        }
+    }
+    return time
+}
 
 /** An estimated time to the nearest five minutes, the way people say it ("오후 12:10", "오후 5:35"). */
 private fun clockText(at: Long): String =
