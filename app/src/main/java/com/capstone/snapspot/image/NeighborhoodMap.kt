@@ -50,7 +50,7 @@ private val PIN_GREY = lerp(WidgetColors.muted, WidgetColors.surface, 0.45f)
 /**
  * The 동네 widget's map as a bitmap of [widthPx] × [heightPx] (scaled down to at most [MAX_WIDTH] wide): a
  * background, then the curved dotted route, the pins and the user's dot. Never requests a location, never touches
- * the network. Rounded corners are the widget's job. Null only if drawing fails.
+ * the network. The corners are rounded in the picture itself (Glance cannot clip below Android 12). Null only if drawing fails.
  *
  * Background: the latest capture of the app's own Kakao map ([latestMapCapture]) when one covers the whole frame at
  * a usable resolution, drawn washed out and a little desaturated; otherwise a self-drawn abstract base (a soft grey
@@ -131,7 +131,22 @@ private fun render(ctx: Context, spec: MapSpec, widthPx: Int, heightPx: Int): Bi
         p.color = SnapColors.me.toArgb()
         c.drawCircle(x, y, 4.25f * dp, p)
     }
-    return bmp
+    return rounded(bmp, ctx.resources.displayMetrics.density * MAP_CORNER_DP * k)
+}
+
+/** Corner radius of the map, matching the widget's light blocks (widget_fill). */
+private const val MAP_CORNER_DP = 14f
+
+/**
+ * [src] with rounded, transparent corners. Glance cannot clip an image below Android 12 (the test phone runs 8),
+ * so the corners are part of the picture.
+ */
+private fun rounded(src: Bitmap, radius: Float): Bitmap {
+    val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = android.graphics.BitmapShader(src, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP) }
+    Canvas(out).drawRoundRect(android.graphics.RectF(0f, 0f, src.width.toFloat(), src.height.toFloat()), radius, radius, paint)
+    src.recycle()
+    return out
 }
 
 /** Draws the part of the latest Kakao capture that shows [frame], washed out; false when there is none to use. */
