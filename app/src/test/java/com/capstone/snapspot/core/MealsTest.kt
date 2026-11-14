@@ -44,6 +44,13 @@ class MealsTest {
     }
 
     @Test
+    fun `a meal time reads as its hours`() {
+        assertEquals("11:30~13:30", mealWindow("점심")?.hours)
+        assertEquals("17:30~19:30", mealWindow("저녁")?.hours)
+        assertNull(mealWindow("야식"))
+    }
+
+    @Test
     fun `meal times are read on the user's clock`() {
         // 03:00 UTC is noon in Seoul.
         assertEquals("점심", mealWindowAt(at(3), ZoneId.of("Asia/Seoul"))?.name)

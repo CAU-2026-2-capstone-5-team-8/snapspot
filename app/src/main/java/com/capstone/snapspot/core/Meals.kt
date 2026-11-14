@@ -23,6 +23,11 @@ const val MEAL_DETOUR_MAX_M = 800.0
 /** Up to this many places every order is tried (7! = 5,040); above it, only moving the restaurants. */
 const val MEAL_EXACT_MAX = 7
 
+/** The window as people read it: "11:30~13:30". */
+val MealWindow.hours: String get() = listOf(from, to).joinToString("~") { "%d:%02d".format(it / 60, it % 60) }
+
+fun mealWindow(name: String): MealWindow? = MEAL_WINDOWS.firstOrNull { it.name == name }
+
 fun mealWindowAt(at: Long, zone: ZoneId = ZoneId.systemDefault()): MealWindow? {
     val minute = Instant.ofEpochMilli(at).atZone(zone).let { it.hour * 60 + it.minute }
     return MEAL_WINDOWS.firstOrNull { minute in it.from..it.to }

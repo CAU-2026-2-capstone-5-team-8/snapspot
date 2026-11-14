@@ -49,6 +49,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetScaffoldState
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -87,6 +91,8 @@ import com.capstone.snapspot.core.couponsForBrand
 import com.capstone.snapspot.core.dDay
 import com.capstone.snapspot.core.daysLeft
 import com.capstone.snapspot.core.distanceMeters
+import com.capstone.snapspot.core.hours
+import com.capstone.snapspot.core.MealWindow
 import com.capstone.snapspot.core.isMeal
 import com.capstone.snapspot.core.legSeconds
 import com.capstone.snapspot.core.mealWindowAt
@@ -395,6 +401,8 @@ fun HomeScreen(
                             StopRow(
                                 i + 1, st, p, near = p != null && p.id in near, tone = tones[brandKey(st.brand.orEmpty())] ?: 0, shape = groupShape(i, stops.size),
                                 arriveAt = visits.getOrNull(i)?.arriveAt,
+                                // Auto sort moved this restaurant to a meal time: its chip says why when tapped.
+                                mealMoved = open.selection?.mealFits.orEmpty().any { it.placeId == st.placeId },
                                 onClick = p?.let { { vm.focusOn(it.id); showMap() } },
                             )
                         }
@@ -517,8 +525,8 @@ fun HomeScreen(
                 here = here,
                 now = now,
                 onDismiss = vm::dismissRoutePlacePicker,
-                onApply = { ids ->
-                    vm.applyRoutePlaces(ids).also { applied ->
+                onApply = { ids, mealFits ->
+                    vm.applyRoutePlaces(ids, mealFits).also { applied ->
                         if (applied) showMap()
                     }
                 },
@@ -764,7 +772,7 @@ private fun routeStops(b: BundleItem): List<RouteStop> = b.route.order.indices.m
 }
 
 @Composable
-private fun StopRow(number: Int, stop: RouteStop, place: Place?, near: Boolean, tone: Int, shape: Shape, arriveAt: Long?, onClick: (() -> Unit)?) {
+private fun StopRow(number: Int, stop: RouteStop, place: Place?, near: Boolean, tone: Int, shape: Shape, arriveAt: Long?, mealMoved: Boolean, onClick: (() -> Unit)?) {
     Row(
         Modifier.fillMaxWidth().clip(shape).background(SnapColors.surface)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
@@ -779,14 +787,53 @@ private fun StopRow(number: Int, stop: RouteStop, place: Place?, near: Boolean, 
             // With times on the row, say how long the stop is taken to last: the gap to the next time is mostly this.
             val stay = if (arriveAt != null) "${stayMinutes(stop.category, place == null)}분 머묾" else null
             val kind = if (place != null) place.category.takeIf { it.isNotBlank() } else "기프티콘 · ${stop.brand.orEmpty()}"
-            // A restaurant the course reaches at lunch or dinner says so.
-            val meal = if (place != null && arriveAt != null && isMeal(stop.category)) mealWindowAt(arriveAt)?.name else null
-            Text(listOfNotNull(kind, meal, stay).joinToString(" · "), style = SnapType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(listOfNotNull(kind, stay).joinToString(" · "), style = SnapType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (near) NearChip()
-        if (arriveAt != null) Text("${clockText(arriveAt)}쯤", style = SnapType.label, maxLines = 1)
+        if (arriveAt != null) Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("${clockText(arriveAt)}쯤", style = SnapType.label, maxLines = 1)
+            // A restaurant the course reaches at lunch or dinner says so.
+            val meal = if (place != null && isMeal(stop.category)) mealWindowAt(arriveAt) else null
+            if (meal != null) MealChip(meal, mealMoved)
+        }
     }
 }
+
+/**
+ * "ⓘ 점심 시간" under a restaurant's arrival. Tapping it says what the meal time is and, when auto
+ * sort moved the stop for it, that the order is not the shortest one. Plain, not lime: lime stays
+ * "near you right now" (NearChip).
+ */
+@Composable
+private fun MealChip(meal: MealWindow, moved: Boolean) {
+    var open by remember { mutableStateOf(false) }
+    val below = with(LocalDensity.current) { 32.dp.roundToPx() }
+    Box {
+        Row(
+            Modifier.clip(SnapShapes.small).background(SnapColors.bg)
+                .clickable(onClickLabel = "${meal.name} 시간 설명 보기") { open = !open }
+                .padding(start = 6.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Outlined.Info, contentDescription = null, tint = SnapColors.ink2, modifier = Modifier.size(14.dp))
+            Text("${meal.name} 시간", style = SnapType.meta.copy(fontWeight = FontWeight.Bold, color = SnapColors.ink), maxLines = 1)
+        }
+        if (open) Popup(
+            alignment = Alignment.TopEnd, offset = IntOffset(0, below),
+            onDismissRequest = { open = false }, properties = PopupProperties(focusable = true),
+        ) {
+            Text(
+                mealChipText(meal, moved), style = SnapType.meta.copy(color = SnapColors.surface),
+                modifier = Modifier.widthIn(max = 260.dp).shadow(6.dp, SnapShapes.small).clip(SnapShapes.small)
+                    .background(SnapColors.ink).padding(horizontal = 12.dp, vertical = 10.dp),
+            )
+        }
+    }
+}
+
+internal fun mealChipText(meal: MealWindow, moved: Boolean): String =
+    if (moved) "${meal.name} 시간(${meal.hours})에 도착하도록 순서를 조정했어요. 가장 짧은 순서와는 달라요."
+    else "${meal.name} 시간(${meal.hours})에 도착해요."
 
 /** An estimated time to the nearest five minutes, the way people say it ("오후 12:10", "오후 5:35"). */
 private fun clockText(at: Long): String =

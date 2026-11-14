@@ -61,6 +61,9 @@ import com.capstone.snapspot.core.MIN_ROUTE_PLACES
 import com.capstone.snapspot.core.model.Place
 import com.capstone.snapspot.core.moveRoutePlace
 import com.capstone.snapspot.core.placeEnded
+import com.capstone.snapspot.core.MealFit
+import com.capstone.snapspot.core.hours
+import com.capstone.snapspot.core.mealWindow
 import com.capstone.snapspot.core.recommendTimedOrder
 import com.capstone.snapspot.core.walkingRouteStart
 import com.capstone.snapspot.ui.components.IconTap
@@ -79,7 +82,7 @@ import kotlinx.coroutines.withContext
 internal fun RoutePlacePicker(
     requestId: Long, places: List<Place>, originalIds: Set<String>, initialIds: Set<String>,
     initialOrderedPlaceIds: List<String>, here: Coords?, now: Long,
-    onDismiss: () -> Unit, onApply: (List<String>) -> Boolean,
+    onDismiss: () -> Unit, onApply: (List<String>, List<MealFit>) -> Boolean,
 ) {
     val available = remember(places, originalIds, now / 60_000L) {
         places.filterNot { placeEnded(it, now) }.distinctBy { it.id }
@@ -94,6 +97,8 @@ internal fun RoutePlacePicker(
     var error by remember(requestId) { mutableStateOf<String?>(null) }
     // Why the suggested order is not the shortest one, while it is still the suggestion on screen.
     var mealNote by remember(requestId) { mutableStateOf<String?>(null) }
+    // The same reason as data, handed to the course so its screen can say it too.
+    var mealFits by remember(requestId) { mutableStateOf<List<MealFit>>(emptyList()) }
     val orderedIds = chosen.distinct().filter { it in byId }
     val selected = orderedIds.map { byId.getValue(it) }
     val excluded = available.filter { it.id !in orderedIds }
@@ -101,7 +106,7 @@ internal fun RoutePlacePicker(
 
     // A late first GPS fix may improve the default. A tap or drag freezes the user's draft order.
     LaunchedEffect(requestId, selected.map { it.id }.toSet(), here, userOrdered, sortRequest) {
-        if (userOrdered) { sorting = false; mealNote = null; return@LaunchedEffect }
+        if (userOrdered) { sorting = false; mealNote = null; mealFits = emptyList(); return@LaunchedEffect }
         sorting = true
         try {
             // Leaving now: a restaurant is moved to lunch or dinner when a short detour gets it there.
@@ -113,8 +118,10 @@ internal fun RoutePlacePicker(
                 list.requestScrollToItem(0)
             }
             chosen = recommended
-            mealNote = timed.fits.firstOrNull()?.takeIf { timed.moved }?.let { fit ->
-                "${fit.meal} 시간에 맞게 '${byId[fit.placeId]?.name.orEmpty()}' 순서를 ${recommended.indexOf(fit.placeId) + 1}번으로 추천했어요."
+            mealFits = timed.fits.takeIf { timed.moved }.orEmpty()
+            mealNote = mealFits.firstOrNull()?.let { fit ->
+                val hours = mealWindow(fit.meal)?.hours.orEmpty()
+                "${fit.meal} 시간($hours)에 맞게 '${byId[fit.placeId]?.name.orEmpty()}' 순서를 ${recommended.indexOf(fit.placeId) + 1}번으로 추천했어요."
             }
             appliedSortRequest = sortRequest
         }
@@ -216,7 +223,7 @@ internal fun RoutePlacePicker(
             Text("기프티콘 지점은 정한 장소 순서를 지키면서 함께 넣어요. 저장한 장소와 알림은 유지돼요.", style = SnapType.meta)
             PrimaryButton(
                 "선택한 ${selected.size}곳 동선 보기",
-                onClick = { if (!onApply(orderedIds)) error = "장소 목록이 바뀌었어요. ${MIN_ROUTE_PLACES}곳 이상 다시 골라 주세요." },
+                onClick = { if (!onApply(orderedIds, if (userOrdered) emptyList() else mealFits)) error = "장소 목록이 바뀌었어요. ${MIN_ROUTE_PLACES}곳 이상 다시 골라 주세요." },
                 enabled = selected.size >= MIN_ROUTE_PLACES && !sorting,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
             )

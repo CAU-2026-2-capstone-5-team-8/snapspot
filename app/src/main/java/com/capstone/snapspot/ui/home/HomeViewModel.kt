@@ -18,6 +18,7 @@ import com.capstone.snapspot.core.MIN_ROUTE_PLACES
 import com.capstone.snapspot.core.REFRESH_ID
 import com.capstone.snapspot.core.RouteMemo
 import com.capstone.snapspot.core.RouteResult
+import com.capstone.snapspot.core.MealFit
 import com.capstone.snapspot.core.RouteSelection
 import com.capstone.snapspot.core.Stop
 import com.capstone.snapspot.core.Suggestion
@@ -474,14 +475,14 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Editing affects this course only; the source bundle still drives neighborhood alerts. */
-    fun applyRoutePlaces(ids: List<String>): Boolean {
+    fun applyRoutePlaces(ids: List<String>, mealFits: List<MealFit> = emptyList()): Boolean {
         val request = _routePicker.value ?: return false
         val source = bundles.value.firstOrNull { it.bundle.id == request.bundleId }?.bundle ?: return false
         val places = selectedRoutePlaces(c.repo.places.value, ids.toSet(), System.currentTimeMillis())
         if (places.size < MIN_ROUTE_PLACES) return false
         val selected = places.map { it.id }.toSet()
         val order = ids.distinct().filter { it in selected }
-        _routeSelection.value = RouteSelection(source.id, selected, order)
+        _routeSelection.value = RouteSelection(source.id, selected, order, mealFits.filter { it.placeId in selected })
         _following.value = false
         _selected.value = null
         _openBundle.value = source.id
