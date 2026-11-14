@@ -80,7 +80,7 @@
         <receiver
             android:name=".ui.widget.NearbyWidgetReceiver"
             android:exported="true"
-            android:label="근처 지점">
+            android:label="동네">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

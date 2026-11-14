@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 근처 지점: dropped at 4x2 like the 기프티콘 widget (phase 2 turns it into 동네). minWidth/minHeight follow 70n-30dp. -->
+<!-- 동네: dropped at 4x2 (three pages: 오늘 코스, 지금 근처에서, 근처에 이런 곳); stretched to 4x4 it shows the course map and suggestions together. minWidth/minHeight follow 70n-30dp so Android 8 launchers pick exactly 4x2. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:description="@string/widget_nearby_description"
@@ -11,6 +11,6 @@
     tools:targetApi="31"
     android:targetCellWidth="4"
     android:targetCellHeight="2"
-    android:resizeMode="vertical"
+    android:resizeMode="horizontal|vertical"
     android:updatePeriodMillis="1800000"
     android:widgetCategory="home_screen" />
