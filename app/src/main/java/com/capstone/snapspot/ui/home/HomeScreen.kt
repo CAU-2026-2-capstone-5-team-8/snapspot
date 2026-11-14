@@ -87,6 +87,10 @@ import com.capstone.snapspot.core.couponsForBrand
 import com.capstone.snapspot.core.dDay
 import com.capstone.snapspot.core.daysLeft
 import com.capstone.snapspot.core.distanceMeters
+import com.capstone.snapspot.core.legSeconds
+import com.capstone.snapspot.core.roundedTime
+import com.capstone.snapspot.core.schedule
+import com.capstone.snapspot.core.stayMinutes
 import com.capstone.snapspot.core.formatDistance
 import com.capstone.snapspot.core.limitBranches
 import com.capstone.snapspot.core.model.Coupon
@@ -120,6 +124,10 @@ import com.capstone.snapspot.ui.theme.SnapShapes
 import com.capstone.snapspot.ui.theme.SnapSpace
 import com.capstone.snapspot.ui.theme.SnapType
 import kotlin.math.roundToInt
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.launch
 
 private enum class Tab { PLACES, COUPONS }
@@ -213,6 +221,10 @@ fun HomeScreen(
     // An open bundle numbers its stops in walking order; coupon stops are the branch the route picked.
     val stops = open?.let { routeStops(it) }.orEmpty()
     val numberOf = stops.mapIndexedNotNull { i, st -> st.placeId?.let { it to i + 1 } }.toMap()
+    // Leaving now: when the course reaches each stop, by the street path's time once TMAP answers.
+    val visits = open?.let { o ->
+        schedule(now, legSeconds(o.start, stops.map { it.at }, walks[o.walkKey]?.seconds), stops.map { stayMinutes(it.category, it.placeId == null) })
+    }.orEmpty()
     // Follows the streets once TMAP answers, straight lines until then.
     val walked = open?.let { walks[it.walkKey]?.line }
     // A place whose end date has passed stays in the list but leaves the map.
@@ -359,6 +371,14 @@ fun HomeScreen(
                         item(key = "route-start") {
                             RouteStartNotice(open.start != null, locationKnown = here != null)
                         }
+                        visits.lastOrNull()?.let { last ->
+                            item(key = "route-times") {
+                                Text(
+                                    "지금 출발하면 ${clockText(last.leaveAt)}쯤 끝나요. 머무는 시간은 어림한 값이에요.",
+                                    style = SnapType.meta, modifier = Modifier.padding(start = 4.dp, top = SnapSpace.gap, bottom = SnapSpace.gap),
+                                )
+                            }
+                        }
                         if (open.couponsLoading) item(key = "bundle-loading") {
                             Notice("이 코스에서 쓸 기프티콘 지점을 찾고 있어요.", modifier = Modifier.padding(bottom = SnapSpace.gap))
                         }
@@ -372,6 +392,7 @@ fun HomeScreen(
                             val p = places.firstOrNull { it.id == st.placeId }
                             StopRow(
                                 i + 1, st, p, near = p != null && p.id in near, tone = tones[brandKey(st.brand.orEmpty())] ?: 0, shape = groupShape(i, stops.size),
+                                arriveAt = visits.getOrNull(i)?.arriveAt,
                                 onClick = p?.let { { vm.focusOn(it.id); showMap() } },
                             )
                         }
@@ -725,14 +746,14 @@ private fun TicketRow(item: CouponItem, tone: Int, now: Long, shape: Shape, onCl
 }
 
 /** One stop of an open bundle's route: a saved place, or the branch picked for a coupon brand. */
-private class RouteStop(val placeId: String?, val name: String, val at: Coords, val brand: String? = null)
+private class RouteStop(val placeId: String?, val name: String, val at: Coords, val brand: String? = null, val category: String = "")
 
 private fun routeStops(b: BundleItem): List<RouteStop> = b.route.order.indices.map { i ->
     val s = b.route.order[i]
     val k = b.route.picks[i]
     if (s < b.routePlaces.size) {
         val p = b.routePlaces[s]
-        RouteStop(p.id, p.name, Coords(p.latitude, p.longitude))
+        RouteStop(p.id, p.name, Coords(p.latitude, p.longitude), category = p.category)
     } else {
         val cs = b.coupons[s - b.routePlaces.size]
         val br = cs.branches[k]
@@ -741,7 +762,7 @@ private fun routeStops(b: BundleItem): List<RouteStop> = b.route.order.indices.m
 }
 
 @Composable
-private fun StopRow(number: Int, stop: RouteStop, place: Place?, near: Boolean, tone: Int, shape: Shape, onClick: (() -> Unit)?) {
+private fun StopRow(number: Int, stop: RouteStop, place: Place?, near: Boolean, tone: Int, shape: Shape, arriveAt: Long?, onClick: (() -> Unit)?) {
     Row(
         Modifier.fillMaxWidth().clip(shape).background(SnapColors.surface)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
@@ -753,11 +774,21 @@ private fun StopRow(number: Int, stop: RouteStop, place: Place?, near: Boolean, 
         if (place != null) Shot(place.imageUri, 40.dp, 40.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(stop.name, style = SnapType.title.copy(fontSize = 15.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(if (place != null) place.category else "기프티콘 · ${stop.brand.orEmpty()}", style = SnapType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // With times on the row, say how long the stop is taken to last: the gap to the next time is mostly this.
+            val stay = if (arriveAt != null) "${stayMinutes(stop.category, place == null)}분 머묾" else null
+            val kind = if (place != null) place.category.takeIf { it.isNotBlank() } else "기프티콘 · ${stop.brand.orEmpty()}"
+            Text(listOfNotNull(kind, stay).joinToString(" · "), style = SnapType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (near) NearChip()
+        if (arriveAt != null) Text("${clockText(arriveAt)}쯤", style = SnapType.label, maxLines = 1)
     }
 }
+
+/** An estimated time to the nearest five minutes, the way people say it ("오후 12:10", "오후 5:35"). */
+private fun clockText(at: Long): String =
+    CLOCK.format(Instant.ofEpochMilli(roundedTime(at)).atZone(ZoneId.systemDefault()))
+
+private val CLOCK = DateTimeFormatter.ofPattern("a h:mm", Locale.KOREAN)
 
 /** Route numbers match the map: ink circle with a lime digit for places, a square in the brand's color for coupon branches. */
 @Composable
