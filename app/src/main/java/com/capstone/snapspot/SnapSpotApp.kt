@@ -15,6 +15,7 @@ import com.capstone.snapspot.data.FileBranchCache
 import com.capstone.snapspot.data.PendingStore
 import com.capstone.snapspot.data.RegionNames
 import com.capstone.snapspot.data.SettingsStore
+import com.capstone.snapspot.data.SuggestionCache
 import com.capstone.snapspot.data.TasteCategories
 import com.capstone.snapspot.data.TasteDislikes
 import com.capstone.snapspot.data.Repository
@@ -67,6 +68,8 @@ class AppContainer(ctx: Context) {
     val tasteCategories = TasteCategories(dir)
     /** "별로예요" taps on taste suggestions, on the phone only. */
     val tasteDislikes = TasteDislikes(dir)
+    /** The last taste suggestions, for the 동네 widget. */
+    val suggestionCache = SuggestionCache(dir)
     /** Set by the home screen's lifecycle; read by [AlertService]. */
     @Volatile var onScreen = false
     val alerts = AlertService(repo, AndroidNotifier(ctx), onScreen = { onScreen }, bundleName = { b -> regionNames.cached(b.center) ?: fallbackBundleName(b) },
