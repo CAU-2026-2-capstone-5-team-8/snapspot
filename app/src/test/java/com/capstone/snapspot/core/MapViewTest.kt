@@ -44,4 +44,12 @@ class MapViewTest {
         val pins = mapOf("b|starbucks|1" to north(5000.0))
         assertEquals(pins.keys, limitBranches(pins, null))
     }
+
+    @Test
+    fun `fitting around the center keeps it in the middle`() {
+        val c = Coords(37.5, 127.0)
+        val pts = fitAround(c, listOf(Coords(37.51, 127.02), Coords(37.49, 127.005)))
+        assertEquals(c.latitude, (pts.maxOf { it.latitude } + pts.minOf { it.latitude }) / 2, 1e-9)
+        assertEquals(c.longitude, (pts.maxOf { it.longitude } + pts.minOf { it.longitude }) / 2, 1e-9)
+    }
 }

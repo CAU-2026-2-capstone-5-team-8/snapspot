@@ -41,3 +41,13 @@ fun limitBranches(
         .values.flatMap { g -> g.sortedBy { it.second }.take(perBrand).map { it.first } }
         .toSet()
 }
+
+/**
+ * Points to fit the camera to so that `points` all show while the map stays centered on `center`: each point is
+ * pushed `margin` times as far out and also mirrored through the center, leaving room for the chips over the
+ * map's top. Keeping the center keeps the same branches the nearest ones.
+ */
+fun fitAround(center: Coords, points: List<Coords>, margin: Double = 1.5): List<Coords> {
+    val out = points.map { Coords(center.latitude + (it.latitude - center.latitude) * margin, center.longitude + (it.longitude - center.longitude) * margin) }
+    return listOf(center) + out + out.map { Coords(2 * center.latitude - it.latitude, 2 * center.longitude - it.longitude) }
+}

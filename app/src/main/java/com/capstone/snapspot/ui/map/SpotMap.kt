@@ -96,6 +96,9 @@ data class MapBranch(val id: String, val at: Coords, val urgent: Boolean, val ne
  */
 data class MapFocus(val at: Coords, val seq: Long, val zoom: Int? = 16)
 
+/** Points the camera should bring into view; `seq` changes for every request. */
+data class MapFit(val points: List<Coords>, val seq: Long)
+
 private const val FOLLOW_ZOOM = 15
 
 private val SEOUL = Coords(37.5665, 126.9780)
@@ -116,6 +119,7 @@ fun SpotMap(
     here: Coords?,
     focus: MapFocus?,
     modifier: Modifier = Modifier,
+    fit: MapFit? = null,
     refresh: Pair<Coords, Double>? = null,
     cornerRadius: Dp = 0.dp,
     maskColor: Color = SnapColors.bg,
@@ -226,6 +230,13 @@ fun SpotMap(
         val m = map ?: return@LaunchedEffect
         val f = focus ?: return@LaunchedEffect
         m.moveCamera(CameraUpdateFactory.newCenterPosition(LatLng.from(f.at.latitude, f.at.longitude), f.zoom ?: maxOf(m.zoomLevel, FOLLOW_ZOOM)), CameraAnimation.from(350))
+    }
+
+    LaunchedEffect(map, fit) {
+        val m = map ?: return@LaunchedEffect
+        val f = fit ?: return@LaunchedEffect
+        if (f.points.size < 2) return@LaunchedEffect
+        m.moveCamera(CameraUpdateFactory.fitMapPoints(f.points.map(::latLng).toTypedArray(), (ROUTE_FIT_DP * density).toInt()), CameraAnimation.from(350))
     }
 
     // A new route (a bundle opened, coupons toggled, the walking path arriving) brings all of it into view.
