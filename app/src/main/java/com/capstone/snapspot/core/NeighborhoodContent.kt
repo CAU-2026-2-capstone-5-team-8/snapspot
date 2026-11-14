@@ -1,7 +1,6 @@
 /**
  * What the 동네 widget shows (오늘 코스 / 지금 근처에서 / 근처에 이런 곳), worked out on the phone from data the app
- * already keeps. Pure, tested on the JVM. CONTRACT STUB: the signatures below are what the widget UI and the map
- * renderer code against; the bodies are filled in separately.
+ * already keeps. Pure, tested on the JVM. The pieces are in NeighborhoodCourse.kt.
  */
 package com.capstone.snapspot.core
 
@@ -14,10 +13,10 @@ data class KnownBranch(val name: String, val brandKey: String, val at: Coords)
 /** 1장 오늘 코스: the neighborhood bundle to walk today, in walking order. */
 data class CourseCard(
     val bundleId: String,
-    /** "성수동 한 바퀴" style title; the region name when known, else the first place's name. */
+    /** "성수동 한 바퀴" when the region name is known, else "<place nearest the center> 근처" as on the home card. */
     val title: String,
     val placeCount: Int,
-    /** Straight-line walk at walking speed, rounded up; the app's street path is not available to the widget. */
+    /** [walkMinutes] of the straight-line route (the home card's estimate); the street path is not available to the widget. */
     val walkMinutes: Int,
     /** Active gifticons whose brand has a branch near the course ("기프티콘 2장 같이 써요"); 0 hides the line. */
     val gifticonCount: Int,
@@ -73,4 +72,15 @@ fun neighborhoodContent(
     fixAt: Long?,
     now: Long,
     regionName: (Coords) -> String? = { null },
-): NeighborhoodContent = NeighborhoodContent(here, stale = here == null, region = null, course = null, nearBranch = null, suggestions = emptyList())
+): NeighborhoodContent {
+    val stale = here == null || fixAt == null || now - fixAt > AROUND_STALE_MS
+    val at = here.takeUnless { stale }
+    return NeighborhoodContent(
+        here = here,
+        stale = stale,
+        region = at?.let(regionName),
+        course = courseCard(places, coupons, branches, at, now, regionName),
+        nearBranch = at?.let { nearBranchCard(coupons, branches, it, now) },
+        suggestions = suggestionCards(suggestions, at),
+    )
+}
