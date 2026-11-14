@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_expiring_description">곧 만료되는 기프티콘과 바코드, 이번 주에 끝나는 기프티콘을 보여 줘요</string>
-    <string name="widget_nearby_description">근처에 지점이 있는 기프티콘을 보여 줘요</string>
+    <string name="widget_nearby_description">오늘 코스와 지금 근처에서 쓸 기프티콘, 비슷한 곳을 보여 줘요</string>
     <string name="widget_quick_description">캡처 추가, 코스 만들기, 지도, 알림 쉬기를 바로 열어요</string>
     <string name="widget_alert_description">알림을 켜고 끄거나 잠시 쉬게 해요</string>
 </resources>
