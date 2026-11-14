@@ -43,6 +43,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.capstone.snapspot.R
 import com.capstone.snapspot.SnapSpotApp
 import com.capstone.snapspot.core.Coords
+import com.capstone.snapspot.image.MapCaptureHook
 import com.capstone.snapspot.image.focusCrop
 import com.capstone.snapspot.ui.components.MapUnavailable
 import com.capstone.snapspot.ui.theme.SnapColors
@@ -139,6 +140,8 @@ fun SpotMap(
     val startAt = remember { focus?.at ?: here ?: places.firstOrNull()?.at ?: SEOUL }
     val density = LocalDensity.current.density
     val face = remember { ResourcesCompat.getFont(ctx, R.font.pretendard_bold) ?: Typeface.DEFAULT_BOLD }
+    // The 동네 widget's map background: a copy of this map once the camera rests (image/MapCapture.kt).
+    val captureHook = remember { MapCaptureHook(ctx, lifecycle) }
 
     val view = remember {
         MapView(ctx).apply {
@@ -159,9 +162,12 @@ fun SpotMap(
                             true
                         }
                         // A move the app makes (following, focusing, fitting a route) reports no gesture; a hand does.
+                        kakaoMap.setOnCameraMoveStartListener { _, _ -> captureHook.cancel() }
                         kakaoMap.setOnCameraMoveEndListener { _, position, gesture ->
                             onRest(Coords(position.position.latitude, position.position.longitude), position.zoomLevel, gesture != GestureType.Unknown)
+                            captureHook.onRest(kakaoMap, this@apply)
                         }
+                        captureHook.onRest(kakaoMap, this@apply)
                         map = kakaoMap
                     }
 
@@ -184,6 +190,7 @@ fun SpotMap(
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) view.resume()
         onDispose {
             lifecycle.removeObserver(observer)
+            captureHook.cancel()
             view.finish()
         }
     }

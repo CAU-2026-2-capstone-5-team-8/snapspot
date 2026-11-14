@@ -1,5 +1,7 @@
 package com.capstone.snapspot.ui.home
 
+import androidx.glance.appwidget.updateAll
+import com.capstone.snapspot.ui.widget.NearbyWidget
 import android.app.Application
 import android.content.Context
 import android.location.LocationManager
@@ -399,6 +401,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                         val pool = TastePool(at, saves, tasteCandidates(at, saves, c.kakao))
                         tastePool = pool
                         _suggestions.value = pickFrom(pool)
+                        cacheSuggestions(_suggestions.value, at)
                         Log.i("SnapSpot", "taste: ${_suggestions.value.size} suggestions for cell ${cellOf(at).key}, ${list.size} saves, ${System.currentTimeMillis() - t0}ms")
                         return@collectLatest
                     } catch (e: CancellationException) {
@@ -411,6 +414,15 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     delay(SUGGEST_RETRY_MS)
                 }
             }
+    }
+
+    /** For the 동네 widget, which shows the last suggestions without asking Kakao itself. Written on the IO dispatcher. */
+    private fun cacheSuggestions(list: List<Suggestion>, at: Coords) {
+        if (list.isNotEmpty()) viewModelScope.launch {
+            c.suggestionCache.save(list, at)
+            // Redraw the 동네 widget's 근처에 이런 곳 with the new list.
+            runCatching { NearbyWidget().updateAll(getApplication<Application>()) }
+        }
     }
 
     private suspend fun pickFrom(pool: TastePool): List<Suggestion> =
@@ -427,6 +439,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             return@launch
         }
         _suggestions.value = pickFrom(pool)
+        cacheSuggestions(_suggestions.value, pool.at)
         Log.i("SnapSpot", "taste: disliked ${s.category}, now ${_suggestions.value.map { it.category }}")
     }
 
