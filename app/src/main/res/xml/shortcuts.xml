@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press the app icon: add a screenshot without passing through the home screen first. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="add-gallery"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_gallery"
+        android:shortcutShortLabel="@string/shortcut_gallery_short"
+        android:shortcutLongLabel="@string/shortcut_gallery_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="snapspot://add"
+            android:targetClass="com.capstone.snapspot.MainActivity"
+            android:targetPackage="com.capstone.snapspot" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="add-camera"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_camera"
+        android:shortcutShortLabel="@string/shortcut_camera_short"
+        android:shortcutLongLabel="@string/shortcut_camera_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="snapspot://camera"
+            android:targetClass="com.capstone.snapspot.MainActivity"
+            android:targetPackage="com.capstone.snapspot" />
+    </shortcut>
+</shortcuts>

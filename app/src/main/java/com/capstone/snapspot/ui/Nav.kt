@@ -2,6 +2,7 @@ package com.capstone.snapspot.ui
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -25,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -38,6 +40,7 @@ import com.capstone.snapspot.image.CameraPhotos
 import com.capstone.snapspot.ui.add.AddScreen
 import com.capstone.snapspot.ui.add.AddViewModel
 import com.capstone.snapspot.ui.add.MAX_BATCH
+import com.capstone.snapspot.ui.add.pasteableClip
 import com.capstone.snapspot.ui.coupon.CouponScreen
 import com.capstone.snapspot.ui.home.HomeScreen
 import com.capstone.snapspot.ui.home.HomeViewModel
@@ -53,7 +56,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Screens: home (map + list), add, status, settings, coupon/{id}. `deepLink` comes from tapped notifications
- * and the 빠른 실행 widget (snapspot://add, route, map), `shared` from images other apps shared to SnapSpot.
+ * the 빠른 실행 widget (snapspot://add, route, map) and the app icon's shortcuts (add, camera), `shared` from images other apps shared to SnapSpot.
  */
 @Composable
 fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>?, onSharedHandled: () -> Unit) {
@@ -131,6 +134,31 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_BATCH)) { uris ->
         addScreenshots(uris)
     }
+    // 복사한 이미지 넣기: only the clip's type is checked until the tap, so Android's "pasted" notice
+    // appears only when the user asked for it. The clipboard is readable only while the window has focus.
+    val clipboard = remember { ctx.getSystemService(ClipboardManager::class.java) }
+    val focused = LocalWindowInfo.current.isWindowFocused
+    var clipStamp by remember { mutableStateOf<Long?>(null) }
+    var usedClip by rememberSaveable { mutableStateOf(0L) }
+    fun checkClip() {
+        val d = runCatching { clipboard?.primaryClipDescription }.getOrNull()
+        clipStamp = d?.takeIf { pasteableClip(it.hasMimeType("image/*"), it.timestamp, System.currentTimeMillis()) }?.timestamp
+    }
+    LaunchedEffect(focused) { if (focused) checkClip() }
+    DisposableEffect(clipboard) {
+        val listener = ClipboardManager.OnPrimaryClipChangedListener { checkClip() }
+        clipboard?.addPrimaryClipChangedListener(listener)
+        onDispose { clipboard?.removePrimaryClipChangedListener(listener) }
+    }
+    fun paste() {
+        usedClip = clipStamp ?: 0L
+        clipStamp = null
+        val clip = runCatching { clipboard?.primaryClip }.getOrNull()
+        val uris = clip?.let { c -> (0 until c.itemCount).mapNotNull { c.getItemAt(it).uri } }.orEmpty()
+        if (uris.isEmpty()) Toast.makeText(ctx, "복사한 이미지를 열지 못했어요. 갤러리에서 골라 주세요.", Toast.LENGTH_LONG).show()
+        else addScreenshots(uris)
+    }
+
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
         val uri = cameraUri?.let(Uri::parse)
         cameraUri = null
@@ -179,6 +207,10 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
                 if (!add.hasGeminiKey()) missingKey = true
                 else picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             }
+            "camera" -> {
+                nav.popBackStack("home", inclusive = false)
+                if (!add.hasGeminiKey()) missingKey = true else takePhoto()
+            }
             "route" -> {
                 nav.popBackStack("home", inclusive = false)
                 // Bundles are worked out in the background; on a cold start they may take a moment.
@@ -202,6 +234,7 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
                     if (!add.hasGeminiKey()) missingKey = true
                     else picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 },
+                onPaste = { paste() }.takeIf { clipStamp != null && clipStamp != usedClip },
                 onStatus = { nav.navigate("status") },
                 onSettings = { nav.navigate("settings") },
                 onCoupon = { nav.navigate("coupon/$it") },

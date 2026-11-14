@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -50,9 +51,12 @@ import com.capstone.snapspot.ui.theme.SnapColors
 import com.capstone.snapspot.ui.theme.SnapShapes
 import com.capstone.snapspot.ui.theme.SnapType
 
-/** A small expanding menu anchored to the existing add button, above the home sheet. */
+/**
+ * A small expanding menu anchored to the existing add button, above the home sheet. While the
+ * clipboard holds an image (`onPaste`), a "복사한 이미지 넣기" pill sits above the closed button.
+ */
 @Composable
-fun PhotoSourceFab(onCamera: () -> Unit, onGallery: () -> Unit) {
+fun PhotoSourceFab(onCamera: () -> Unit, onGallery: () -> Unit, onPaste: (() -> Unit)? = null) {
     var expanded by remember { mutableStateOf(false) }
     val rotation by animateFloatAsState(
         if (expanded) 45f else 0f,
@@ -82,6 +86,22 @@ fun PhotoSourceFab(onCamera: () -> Unit, onGallery: () -> Unit) {
                 Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SourceAction("카메라", Icons.Outlined.CameraAlt, expanded) { expanded = false; onCamera() }
                     SourceAction("갤러리", Icons.Outlined.PhotoLibrary, expanded) { expanded = false; onGallery() }
+                }
+            }
+            AnimatedVisibility(
+                visible = onPaste != null && !expanded,
+                enter = fadeIn(tween(160)) + scaleIn(tween(200), initialScale = 0.9f, transformOrigin = TransformOrigin(1f, 1f)),
+                exit = fadeOut(tween(120)),
+            ) {
+                Row(
+                    Modifier.padding(bottom = 12.dp).shadow(4.dp, SnapShapes.card).clip(SnapShapes.card)
+                        .background(SnapColors.lime).clickable(role = Role.Button, onClick = { onPaste?.invoke() })
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Outlined.ContentPaste, contentDescription = null, tint = SnapColors.limeInk, modifier = Modifier.size(18.dp))
+                    Text("복사한 이미지 넣기", style = SnapType.label.copy(color = SnapColors.limeInk))
                 }
             }
             SourceButton(

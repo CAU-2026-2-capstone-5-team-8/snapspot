@@ -80,6 +80,11 @@ class AppContainer(ctx: Context) {
         pausedUntil = { settings.state.value.alertsPausedUntil })
     val geofenceSync = GeofenceSync(ctx, repo, kakao, branchCache, registration, history)
     val location = LocationTracker(ctx)
+    /**
+     * Shared screenshots read in the background that still need the user, by their copy's file URI.
+     * Lost with the process; the add screen then reads the copy again.
+     */
+    val quickDrafts = java.util.concurrent.ConcurrentHashMap<String, com.capstone.snapspot.ui.add.Draft>()
 }
 
 class SnapSpotApp : Application() {
