@@ -27,7 +27,9 @@ import com.capstone.snapspot.net.TmapWalk
 import com.capstone.snapspot.notify.AlertService
 import com.capstone.snapspot.notify.AndroidNotifier
 import com.capstone.snapspot.notify.ensureChannel
+import com.capstone.snapspot.ui.widget.refreshAroundOn
 import com.capstone.snapspot.ui.widget.refreshWidgetsOn
+import com.capstone.snapspot.ui.widget.updateSmallWidgets
 import com.capstone.snapspot.ui.widget.updateAllWidgets
 import com.kakao.vectormap.KakaoMapSdk
 import kotlinx.coroutines.CoroutineScope
@@ -92,5 +94,8 @@ class SnapSpotApp : Application() {
         // Every write to gifticons or the alert window passes through these flows, so the widgets follow them.
         CoroutineScope(SupervisorJob() + Dispatchers.Default)
             .refreshWidgetsOn(container.repo.coupons, container.repo.window) { updateAllWidgets(this@SnapSpotApp) }
+        // The 알림 widget's "주위 N곳" follows the saved places, the geofence plan and the live fix.
+        CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            .refreshAroundOn(container.repo.places, container.repo.window, container.location.here) { updateSmallWidgets(this@SnapSpotApp) }
     }
 }
