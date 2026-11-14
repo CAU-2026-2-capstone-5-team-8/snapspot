@@ -13,23 +13,29 @@ const val MAP_MIN_SEARCH_ZOOM = 13
 /** Branches are drawn only this close to the user (while the map follows them) or to the map's center. */
 const val MAP_SHOW_RADIUS_M = 1000.0
 
-/** At most this many branches of one brand are drawn, the nearest ones. */
+/** With one brand picked, at most this many of its branches are drawn, the nearest ones. */
 const val MAP_SHOW_PER_BRAND = 5
+
+/** With every brand shown, each brand draws only its nearest branch, so many brands stay readable. */
+const val MAP_SHOW_EACH_BRAND = 1
 
 fun needsMapSearch(last: Coords?, at: Coords): Boolean = last == null || distanceMeters(last, at) > MAP_SEARCH_MOVE_M
 
 /**
  * Ids of the branches worth drawing around `center`: within `radiusM`, and the `perBrand` nearest of each brand
- * (the brand is read from the id, `b|brand|kakaoId`). Without a center nothing is left out.
+ * (the brand is read from the id, `b|brand|kakaoId`): one each for every brand, or five of `brand` once picked. Without a center
+ * nothing is left out but the other brands.
  */
 fun limitBranches(
     pins: Map<String, Coords>,
     center: Coords?,
+    brand: String? = null,
     radiusM: Double = MAP_SHOW_RADIUS_M,
-    perBrand: Int = MAP_SHOW_PER_BRAND,
+    perBrand: Int = if (brand == null) MAP_SHOW_EACH_BRAND else MAP_SHOW_PER_BRAND,
 ): Set<String> {
-    if (center == null) return pins.keys
-    return pins.map { (id, at) -> id to distanceMeters(center, at) }
+    val pool = if (brand == null) pins else pins.filterKeys { brandKeyOfRegion(it) == brand }
+    if (center == null) return pool.keys
+    return pool.map { (id, at) -> id to distanceMeters(center, at) }
         .filter { it.second <= radiusM }
         .groupBy { brandKeyOfRegion(it.first) }
         .values.flatMap { g -> g.sortedBy { it.second }.take(perBrand).map { it.first } }

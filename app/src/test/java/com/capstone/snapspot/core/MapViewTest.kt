@@ -25,11 +25,18 @@ class MapViewTest {
     }
 
     @Test
-    fun `each brand keeps its 5 nearest`() {
+    fun `every brand shows only its nearest branch`() {
         val star = (1..7).associate { "b|starbucks|$it" to north(it * 100.0) }
         val mega = (1..2).associate { "b|mega|$it" to north(it * 100.0 + 50) }
-        val kept = limitBranches(star + mega, center)
-        assertEquals((1..5).map { "b|starbucks|$it" }.toSet() + mega.keys, kept)
+        assertEquals(setOf("b|starbucks|1", "b|mega|1"), limitBranches(star + mega, center))
+    }
+
+    @Test
+    fun `a picked brand shows only its own 5 nearest`() {
+        val star = (1..7).associate { "b|starbucks|$it" to north(it * 100.0) }
+        val mega = (1..2).associate { "b|mega|$it" to north(it * 100.0 + 50) }
+        assertEquals((1..5).map { "b|starbucks|$it" }.toSet(), limitBranches(star + mega, center, brand = "starbucks"))
+        assertEquals(mega.keys, limitBranches(star + mega, center, brand = "mega"))
     }
 
     @Test
