@@ -82,7 +82,7 @@ private fun AlertBody(ctx: Context, around: Int?, today: Int?, pausedUntil: Long
     val state = alertPauseState(pausedUntil, System.currentTimeMillis())
     val on = state.mode == AlertMode.ON
     // Nearly square and centered, like 빠른 실행: a tall cell gets transparent margins instead of a stretched white slab.
-    FittedCard(maxHeight = { it * 1.08f }, padding = 12.dp) {
+    FittedCard(maxHeight = { it * 1.15f }, padding = 12.dp) {
         Column(GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
             Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Row(GlanceModifier.defaultWeight().clickable(openApp(ctx, "map")), verticalAlignment = Alignment.CenterVertically) {
@@ -96,18 +96,18 @@ private fun AlertBody(ctx: Context, around: Int?, today: Int?, pausedUntil: Long
                     modifier = GlanceModifier.width(36.dp).height(20.dp).clickable(actionRunCallback<AlertSwitchAction>()),
                 )
             }
-            Spacer(GlanceModifier.height(6.dp))
+            Spacer(GlanceModifier.height(4.dp))
             Column(GlanceModifier.fillMaxWidth().clickable(openApp(ctx, "map"))) {
                 val text = aroundText(around, state.caption)
                 // A count reads big; a sentence (none around, or no recent position) stays body size so it fits.
-                Text(text.main, style = if (around != null && around > 0) MonoText.title(22.sp) else MonoText.body(13.sp, bold = true), maxLines = 2)
+                Text(text.main, style = if (around != null && around > 0) MonoText.title(22.sp) else MonoText.body(12.sp, bold = true), maxLines = 2)
                 Spacer(GlanceModifier.height(2.dp))
                 text.sub?.let { Text(it, style = MonoText.muted(), maxLines = 1) }
                 today?.let { n ->
                     Text("오늘 받은 알림 ${n}개", style = MonoText.muted(), maxLines = 1)
                 }
             }
-            Spacer(GlanceModifier.height(8.dp))
+            Spacer(GlanceModifier.height(6.dp))
             Row(GlanceModifier.fillMaxWidth()) {
                 if (on) {
                     Pill("1시간 쉬기", actionRunCallback<PauseHourAction>(), GlanceModifier.defaultWeight())
