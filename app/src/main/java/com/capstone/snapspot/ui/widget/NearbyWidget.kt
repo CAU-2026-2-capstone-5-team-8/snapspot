@@ -61,9 +61,9 @@ class NearbyWidget : GlanceAppWidget() {
 }
 
 /** The app's last taste suggestions, kept on the phone; the widget never asks Kakao itself. */
-@Suppress("UNUSED_PARAMETER")
+/** The app's last taste suggestions, cached on the phone: the widget makes no request of its own. */
 private fun cachedSuggestions(c: AppContainer): List<Suggestion> =
-    emptyList() // TODO(integration): container.suggestionCache.read()
+    runCatching { c.suggestionCache.read() }.getOrDefault(emptyList())
 
 class NearbyWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget = NearbyWidget()

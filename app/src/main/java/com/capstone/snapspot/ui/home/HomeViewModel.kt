@@ -1,5 +1,7 @@
 package com.capstone.snapspot.ui.home
 
+import androidx.glance.appwidget.updateAll
+import com.capstone.snapspot.ui.widget.NearbyWidget
 import android.app.Application
 import android.content.Context
 import android.location.LocationManager
@@ -416,7 +418,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     /** For the 동네 widget, which shows the last suggestions without asking Kakao itself. Written on the IO dispatcher. */
     private fun cacheSuggestions(list: List<Suggestion>, at: Coords) {
-        if (list.isNotEmpty()) viewModelScope.launch { c.suggestionCache.save(list, at) }
+        if (list.isNotEmpty()) viewModelScope.launch {
+            c.suggestionCache.save(list, at)
+            // Redraw the 동네 widget's 근처에 이런 곳 with the new list.
+            runCatching { NearbyWidget().updateAll(getApplication<Application>()) }
+        }
     }
 
     private suspend fun pickFrom(pool: TastePool): List<Suggestion> =

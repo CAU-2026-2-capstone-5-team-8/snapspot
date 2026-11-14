@@ -28,6 +28,8 @@ import com.capstone.snapspot.net.TmapWalk
 import com.capstone.snapspot.notify.AlertService
 import com.capstone.snapspot.notify.AndroidNotifier
 import com.capstone.snapspot.notify.ensureChannel
+import androidx.glance.appwidget.updateAll
+import com.capstone.snapspot.ui.widget.NearbyWidget
 import com.capstone.snapspot.ui.widget.refreshAroundOn
 import com.capstone.snapspot.ui.widget.refreshWidgetsOn
 import com.capstone.snapspot.ui.widget.updateSmallWidgets
@@ -97,8 +99,12 @@ class SnapSpotApp : Application() {
         // Every write to gifticons or the alert window passes through these flows, so the widgets follow them.
         CoroutineScope(SupervisorJob() + Dispatchers.Default)
             .refreshWidgetsOn(container.repo.coupons, container.repo.window) { updateAllWidgets(this@SnapSpotApp) }
-        // The 알림 widget's "주위 N곳" follows the saved places, the geofence plan and the live fix.
+        // The 알림 and 동네 widgets follow the saved places, the geofence plan and the live fix.
         CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            .refreshAroundOn(container.repo.places, container.repo.window, container.location.here) { updateSmallWidgets(this@SnapSpotApp) }
+            .refreshAroundOn(container.repo.places, container.repo.window, container.location.here) {
+                updateSmallWidgets(this@SnapSpotApp)
+                // The 동네 widget's course, nearest branch and distances follow the same position.
+                NearbyWidget().updateAll(this@SnapSpotApp)
+            }
     }
 }
