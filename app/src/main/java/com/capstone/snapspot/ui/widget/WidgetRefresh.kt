@@ -49,3 +49,33 @@ fun CoroutineScope.refreshWidgetsOn(
             }
         }
 }
+
+/**
+ * Calls [refresh] when the 알림 widget's "주위 N곳" may have changed: saved places, a new geofence plan (its
+ * position and time), or the live fix moving by about 100 m. Small jitters of the live fix are ignored so the
+ * widget is not redrawn every few seconds while the app is open.
+ */
+@OptIn(FlowPreview::class)
+fun CoroutineScope.refreshAroundOn(
+    places: Flow<List<com.capstone.snapspot.core.model.Place>>,
+    window: Flow<WindowState?>,
+    here: Flow<com.capstone.snapspot.core.Coords?>,
+    debounceMs: Long = 1000,
+    refresh: suspend () -> Unit,
+): Job = launch {
+    val plan = window.map { w -> w?.at to w?.here }
+    // About 100 m in latitude; enough for "주위" (alert radii are 100 m or more).
+    val roughHere = here.map { c -> c?.let { Math.round(it.latitude * 1000) to Math.round(it.longitude * 1000) } }
+    combine(places, plan, roughHere) { p, w, h -> Triple(p.map { it.id to it.radius }, w, h) }
+        .distinctUntilChanged()
+        .debounce(debounceMs)
+        .collect {
+            try {
+                refresh()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("SnapSpot", "widget refresh failed", e)
+            }
+        }
+}

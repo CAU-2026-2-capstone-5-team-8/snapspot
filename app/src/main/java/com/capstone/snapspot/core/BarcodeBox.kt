@@ -79,3 +79,59 @@ private fun area(b: Box) = (b.right - b.left).toLong() * (b.bottom - b.top)
 
 /** Its digits when it has any (so "1234 5678-9012" matches "123456789012"), else the trimmed text. */
 private fun digitsOrSelf(s: String): String = s.filter { it.isDigit() }.ifEmpty { s.trim() }
+
+/** The seed row must have at least this many light/dark edges to be a row of bars. */
+internal const val BAR_MIN_EDGES = 16
+
+/** Luminance (0..255) below this is dark ink. */
+internal const val INK_LUMA = 128
+
+/** A row counts as blank (quiet zone) when every pixel is at least this light. */
+internal const val BLANK_LUMA = 200
+
+/** Rows whose ink pattern matches the seed row on at least this share of pixels are the same bars. */
+internal const val BAR_SAME_SHARE = 0.9
+
+/**
+ * The rows of a padded barcode crop to keep: the bars themselves plus only the blank rows right above and below
+ * them (at most [maxMargin] each side). ML Kit's box and the quiet-zone padding can reach into the line of text
+ * above the barcode (the product name) or the digits below it, and the widget showed that text cut in half.
+ *
+ * Bars are vertical, so every row through them has the same ink pattern. The seed is the row with many edges
+ * nearest the middle (where ML Kit found the barcode); the bars run up and down while rows keep that pattern.
+ * Text rows have a different pattern even when they have many edges, and the crop stops at the first row that is
+ * neither bars nor blank. [rows] are the crop's luminance rows, top to bottom. Null when no bars are found.
+ */
+fun trimToBars(rows: List<IntArray>, maxMargin: Int = 8): IntRange? {
+    if (rows.isEmpty()) return null
+    val ink = rows.map { r -> BooleanArray(r.size) { r[it] < INK_LUMA } }
+    val mid = rows.size / 2
+    val seed = rows.indices.filter { edges(ink[it]) >= BAR_MIN_EDGES }.minByOrNull { kotlin.math.abs(it - mid) } ?: return null
+    val pattern = ink[seed]
+    fun same(i: Int) = sameShare(ink[i], pattern) >= BAR_SAME_SHARE
+    var top = seed
+    while (top > 0 && same(top - 1)) top--
+    var bottom = seed
+    while (bottom < rows.size - 1 && same(bottom + 1)) bottom++
+    var t = top
+    while (t > 0 && top - t < maxMargin && blank(rows[t - 1])) t--
+    var b = bottom
+    while (b < rows.size - 1 && b - bottom < maxMargin && blank(rows[b + 1])) b++
+    return t..b
+}
+
+private fun edges(ink: BooleanArray): Int {
+    var n = 0
+    for (i in 1 until ink.size) if (ink[i] != ink[i - 1]) n++
+    return n
+}
+
+private fun sameShare(a: BooleanArray, b: BooleanArray): Double {
+    val n = minOf(a.size, b.size)
+    if (n == 0) return 0.0
+    var same = 0
+    for (i in 0 until n) if (a[i] == b[i]) same++
+    return same.toDouble() / n
+}
+
+private fun blank(row: IntArray): Boolean = row.all { it >= BLANK_LUMA }

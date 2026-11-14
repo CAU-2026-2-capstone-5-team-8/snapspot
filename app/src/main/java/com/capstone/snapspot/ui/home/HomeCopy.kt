@@ -6,6 +6,7 @@ import com.capstone.snapspot.core.formatDistance
 import com.capstone.snapspot.core.Suggestion
 import com.capstone.snapspot.core.model.Place
 import com.capstone.snapspot.core.placeEnded
+import com.capstone.snapspot.core.placesAround
 import com.capstone.snapspot.core.untilLabel
 
 /** Digits read with a final consonant: 영 일 삼 육 칠 팔. */
@@ -38,10 +39,7 @@ fun homeHeadline(region: String?, near: Int, saved: Int, alertsOn: Boolean): Hea
 }
 
 /** Places the user is inside the alert radius of right now. Ended pop-ups never count. */
-fun nearPlaces(places: List<Place>, here: Coords?, now: Long): Set<String> {
-    val at = here ?: return emptySet()
-    return places.filter { !placeEnded(it, now) && distanceMeters(at, Coords(it.latitude, it.longitude)) <= it.radius }.map { it.id }.toSet()
-}
+fun nearPlaces(places: List<Place>, here: Coords?, now: Long): Set<String> = placesAround(places, here, now)
 
 /** "카페 · 10월 31일까지 · 창가 자리". */
 fun placeMeta(p: Place, ended: Boolean): String =

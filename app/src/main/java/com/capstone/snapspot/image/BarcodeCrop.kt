@@ -4,12 +4,14 @@ import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
 import com.capstone.snapspot.core.Barcode
 import com.capstone.snapspot.core.Box
 import com.capstone.snapspot.core.model.Coupon
+import com.capstone.snapspot.core.trimToBars
 import com.capstone.snapspot.core.widgetBarcodeBox
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
@@ -31,6 +33,9 @@ private const val DIR = "widget-barcodes"
 
 /** Decoded no wider than this: stored shots are 1024px already, and a 1D code needs its full width to scan. */
 private const val MAX_DECODE_WIDTH = 2048
+
+/** Part of the cache key. 2: the crop is trimmed to the bars (version 1 could show text from the line above). */
+private const val CROP_VERSION = 2
 
 /** One scan at a time, so several widgets updating together do not scan the same shot twice. */
 private val lock = Mutex()
@@ -110,8 +115,13 @@ private suspend fun scanAndCrop(ctx: Context, uri: Uri, stored: String?, maxWidt
             .mapNotNull { b -> b.boundingBox?.let { Barcode(Box(it.left, it.top, it.right, it.bottom), b.rawValue) } }
         val box = widgetBarcodeBox(found, src.width, src.height, stored) ?: return null
         val w = box.right - box.left
-        val h = box.bottom - box.top
-        val cut = Bitmap.createBitmap(src, box.left, box.top, w, h)
+        val padded = box.bottom - box.top
+        // ML Kit's box plus the quiet zone can reach into the text line above (and the digits below): keep only
+        // the bars and the blank rows next to them, so the widget never shows half a line of text.
+        val keep = trimToBars(lumaRows(src, box), maxMargin = maxOf(4, padded / 16))
+        val top = box.top + (keep?.first ?: 0)
+        val h = keep?.let { it.last - it.first + 1 } ?: padded
+        val cut = Bitmap.createBitmap(src, box.left, top, w, h)
         if (w <= maxWidthPx) return cut
         val outH = (h.toLong() * maxWidthPx / w).toInt().coerceAtLeast(1)
         val scaled = Bitmap.createScaledBitmap(cut, maxWidthPx, outH, true)
@@ -119,6 +129,16 @@ private suspend fun scanAndCrop(ctx: Context, uri: Uri, stored: String?, maxWidt
         return scaled
     } finally {
         src.recycle()
+    }
+}
+
+/** Luminance (0..255) of each row of [box] in [bmp], top to bottom. */
+private fun lumaRows(bmp: Bitmap, box: Box): List<IntArray> {
+    val w = box.right - box.left
+    val px = IntArray(w)
+    return (box.top until box.bottom).map { y ->
+        bmp.getPixels(px, 0, w, box.left, y, w, 1)
+        IntArray(w) { (Color.red(px[it]) * 299 + Color.green(px[it]) * 587 + Color.blue(px[it]) * 114) / 1000 }
     }
 }
 
@@ -147,7 +167,8 @@ private fun sourceKey(ctx: Context, uri: Uri, maxWidthPx: Int): String? {
             "$uri|${size ?: -1}"
         }
     }
-    val digest = MessageDigest.getInstance("SHA-256").digest("$parts|$maxWidthPx".toByteArray())
+    // CROP_VERSION: bumped when the crop itself changes, so crops cached by an older version are made again.
+    val digest = MessageDigest.getInstance("SHA-256").digest("$CROP_VERSION|$parts|$maxWidthPx".toByteArray())
     return digest.take(8).joinToString("") { "%02x".format(it) }
 }
 
