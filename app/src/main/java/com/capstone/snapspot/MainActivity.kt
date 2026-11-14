@@ -10,7 +10,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.toArgb
-import androidx.core.content.IntentCompat
+import com.capstone.snapspot.share.ACTION_REVIEW
+import com.capstone.snapspot.share.EXTRA_SHOTS
 import com.capstone.snapspot.ui.SnapSpotNav
 import com.capstone.snapspot.ui.theme.SnapColors
 import com.capstone.snapspot.ui.theme.SnapTheme
@@ -19,7 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 class MainActivity : ComponentActivity() {
     /** snapspot://coupon/{id} or snapspot://place/{id} from a tapped notification; snapspot://add|route|map from a widget. */
     private val deepLink = MutableStateFlow<Uri?>(null)
-    /** Images another app shared to SnapSpot (one or several). */
+    /** Copies of images another app shared to SnapSpot that still need confirming. */
     private val shared = MutableStateFlow<List<Uri>?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -44,8 +45,8 @@ class MainActivity : ComponentActivity() {
     private fun receive(intent: Intent?) {
         intent ?: return
         when (intent.action) {
-            Intent.ACTION_SEND -> shared.value = listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
-            Intent.ACTION_SEND_MULTIPLE -> shared.value = IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            // Copies of shared screenshots from ShareActivity or its notification; the add screen confirms them.
+            ACTION_REVIEW -> shared.value = intent.getStringArrayListExtra(EXTRA_SHOTS).orEmpty().map(Uri::parse)
             else -> deepLink.value = intent.data
         }
     }
