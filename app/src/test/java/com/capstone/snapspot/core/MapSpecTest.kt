@@ -70,34 +70,6 @@ class MapSpecTest {
     }
 
     @Test
-    fun `capture rect cuts the frame out of a larger capture`() {
-        val f = mapFrame(spec(seongsu, ttukseom), 400, 200, paddingPx = 20)
-        val b = f.bounds
-        // A capture exactly the frame at the same size maps to the whole capture.
-        val same = captureRect(f, b, 400, 200)!!
-        near(same[0], 0f); near(same[1], 0f); near(same[2], 400f); near(same[3], 200f)
-        // A capture twice as wide on each side (in degrees) and twice the pixels: the frame is the middle half.
-        val dLng = b.east - b.west
-        val wide = GeoBounds(b.south - 0.01, b.west - dLng / 2, b.north + 0.01, b.east + dLng / 2)
-        val r = captureRect(f, wide, 800, 1000)
-        assertNotNull(r)
-        r!!
-        near(r[0], 200f, 1f); near(r[2], 600f, 1f)
-    }
-
-    @Test
-    fun `capture rect refuses a capture that misses part of the frame or is too coarse`() {
-        val f = mapFrame(spec(seongsu, ttukseom), 400, 200, paddingPx = 20)
-        val b = f.bounds
-        val shifted = b.copy(west = b.west + 0.001, east = b.east + 0.001)
-        assertNull(captureRect(f, shifted, 400, 200))
-        // Covers the frame but only with 100 px across it: blown up 4×.
-        val dLng = b.east - b.west
-        val huge = GeoBounds(b.south - 0.05, b.west - 1.5 * dLng, b.north + 0.05, b.east + 1.5 * dLng)
-        assertNull(captureRect(f, huge, 400, 400))
-    }
-
-    @Test
     fun `catmull-rom passes through every point and stays smooth`() {
         val pts = listOf(0f to 100f, 50f to 20f, 100f to 80f, 150f to 10f, 200f to 90f)
         val c = catmullRom(pts, segmentsPerSpan = 10)
@@ -148,12 +120,16 @@ class MapSpecTest {
     }
 
     @Test
-    fun `captures again only after time passes or the view moves`() {
-        val t = 1_000_000L
-        assertTrue(shouldCaptureMap(t, seongsu, null, null))
-        assertTrue(!shouldCaptureMap(t + 60_000, seongsu, t, seongsu))
-        assertTrue(shouldCaptureMap(t + 10 * 60_000, seongsu, t, seongsu))
-        assertTrue(shouldCaptureMap(t + 60_000, ttukseom, t, seongsu)) // ~860 m away
-        assertTrue(!shouldCaptureMap(t + 60_000, Coords(37.5450, 127.0565), t, seongsu)) // ~45 m
+    fun `a bottom inset keeps every point above the covered part`() {
+        val a = Coords(37.5000, 127.0000)
+        val b = Coords(37.5040, 127.0060)
+        val spec = MapSpec(pins = listOf(MapPin(a, PinKind.MAIN)), me = b, route = listOf(b, a), bottomInset = 0.4f)
+        val f = mapFrame(spec, 400, 200, paddingPx = 10)
+        for (c in listOf(a, b)) {
+            val (x, y) = f.toPx(c)
+            org.junit.jupiter.api.Assertions.assertTrue(x in 0f..400f, "x $x")
+            org.junit.jupiter.api.Assertions.assertTrue(y in 0f..(200f * 0.6f), "y $y")
+        }
     }
+
 }

@@ -16,7 +16,6 @@ import androidx.compose.ui.graphics.toArgb
 import com.capstone.snapspot.core.MapFrame
 import com.capstone.snapspot.core.MapSpec
 import com.capstone.snapspot.core.PinKind
-import com.capstone.snapspot.core.captureRect
 import com.capstone.snapspot.core.catmullRom
 import com.capstone.snapspot.core.dots
 import com.capstone.snapspot.core.mapFrame
@@ -35,15 +34,6 @@ private const val TAG = "NeighborhoodMap"
 /** Widget bitmaps stay within this width (RemoteViews budget); a larger request is scaled down, keeping its shape. */
 private const val MAX_WIDTH = 720
 
-/**
- * A capture older than this is not used. Streets hardly change, but the capture also shows the app's own pins and
- * blue dot as they were, which should not linger for days.
- */
-private const val CAPTURE_MAX_AGE_MS = 3 * 24 * 60 * 60_000L
-
-/** The capture is drawn at this opacity over white, so it reads as a quiet backdrop under our pins. */
-private const val CAPTURE_ALPHA = 0.82f
-
 /** OTHER pins: muted, lightened to between [WidgetColors.faint] and muted (drawn on a white ring). */
 private val PIN_GREY = lerp(WidgetColors.muted, WidgetColors.surface, 0.45f)
 
@@ -52,10 +42,10 @@ private val PIN_GREY = lerp(WidgetColors.muted, WidgetColors.surface, 0.45f)
  * background, then the curved dotted route, the pins and the user's dot. Never requests a location, never touches
  * the network. The corners are rounded in the picture itself (Glance cannot clip below Android 12). Null only if drawing fails.
  *
- * Background: the latest capture of the app's own Kakao map ([latestMapCapture]) when one covers the whole frame at
- * a usable resolution, drawn washed out and a little desaturated; otherwise a self-drawn abstract base (a soft grey
- * gradient with a faint dot grid). The base deliberately draws no streets or blocks: an invented street plan would
- * look like a real map and mislead.
+ * Background: a self-drawn abstract base (a soft grey gradient with a faint dot grid), so only our pins and route
+ * read as marks. It deliberately draws no streets or blocks: an invented street plan would look like a real map and
+ * mislead. A capture of the app's Kakao map was tried and dropped: blown up to the widget's small area it showed the
+ * app's own gift pins and labels as smudges (docs/widget-nearby-decisions.md).
  */
 suspend fun neighborhoodMap(ctx: Context, spec: MapSpec, widthPx: Int, heightPx: Int): Bitmap? = withContext(Dispatchers.IO) {
     try {
@@ -79,7 +69,7 @@ private fun render(ctx: Context, spec: MapSpec, widthPx: Int, heightPx: Int): Bi
 
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val c = Canvas(bmp)
-    if (!drawCapture(ctx, c, frame)) drawBase(c, w, h, dp)
+    drawBase(c, w, h, dp)
 
     val p = Paint(Paint.ANTI_ALIAS_FLAG)
     // Route: dots along a smooth curve through the stops, never straight segments.
@@ -147,27 +137,6 @@ private fun rounded(src: Bitmap, radius: Float): Bitmap {
     Canvas(out).drawRoundRect(android.graphics.RectF(0f, 0f, src.width.toFloat(), src.height.toFloat()), radius, radius, paint)
     src.recycle()
     return out
-}
-
-/** Draws the part of the latest Kakao capture that shows [frame], washed out; false when there is none to use. */
-private fun drawCapture(ctx: Context, c: Canvas, frame: MapFrame): Boolean {
-    val cap = latestMapCapture(ctx, CAPTURE_MAX_AGE_MS) ?: return false
-    val r = captureRect(frame, cap.bounds, cap.width, cap.height) ?: return false
-    // Decode whole pixels around the exact cut-out, then place them so the cut-out fills the canvas.
-    val src = Rect(floor(r[0]).toInt(), floor(r[1]).toInt(), ceil(r[2]).toInt(), ceil(r[3]).toInt())
-    src.intersect(0, 0, cap.width, cap.height)
-    val part = cap.decode(src) ?: return false
-    val sx = frame.widthPx / (r[2] - r[0])
-    val sy = frame.heightPx / (r[3] - r[1])
-    val dst = RectF((src.left - r[0]) * sx, (src.top - r[1]) * sy, (src.right - r[0]) * sx, (src.bottom - r[1]) * sy)
-    c.drawColor(WidgetColors.surface.toArgb())
-    val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply {
-        alpha = (CAPTURE_ALPHA * 255).roundToInt()
-        colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0.7f) })
-    }
-    c.drawBitmap(part, null, dst, paint)
-    part.recycle()
-    return true
 }
 
 /** The self-drawn base: a soft top-to-bottom grey and a faint dot grid. Abstract on purpose; no fake streets. */

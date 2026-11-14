@@ -29,11 +29,12 @@ fun courseCard(
     val nearKeys = branches.filter { br -> stops.any { distanceMeters(it, br.at) <= COURSE_COUPON_M } }.map { it.brandKey }.toSet()
     return CourseCard(
         bundleId = bundle.id,
-        title = regionName(bundle.center)?.let { "$it 한 바퀴" } ?: fallbackBundleName(bundle),
+        title = "${regionName(bundle.center) ?: fallbackBundleName(bundle)} 동선",
         placeCount = bundle.places.size,
         walkMinutes = walkMinutes(route.meters),
         gifticonCount = coupons.count { isActive(it, now) && brandKey(it.brand) in nearKeys },
         stops = stops,
+        stopNames = route.order.map { bundle.places[it].name },
     )
 }
 

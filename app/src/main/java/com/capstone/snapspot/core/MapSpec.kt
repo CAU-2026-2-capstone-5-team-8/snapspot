@@ -1,7 +1,7 @@
 /**
  * What the 동네 widget's map shows, independent of how it is drawn. The renderer (image/NeighborhoodMap.kt) and the
- * widget code against these types. Below them: the projection ([mapFrame], [captureRect]), the smooth dotted route
- * ([catmullRom], [dots], [dashes]) and when to capture the app's map ([shouldCaptureMap]), all tested on the JVM.
+ * widget code against these types. Below them: the projection ([mapFrame]) and the smooth dotted route
+ * ([catmullRom], [dots], [dashes]), all tested on the JVM.
  */
 package com.capstone.snapspot.core
 
@@ -31,6 +31,8 @@ data class MapSpec(
     val me: Coords?,
     /** Points the dotted route passes through, in order; drawn as a smooth curve. Empty for no route. */
     val route: List<Coords>,
+    /** Share of the picture's height at the bottom that something covers (a card): everything is kept above it. */
+    val bottomInset: Float = 0f,
 )
 
 /** A lat/lng box in degrees. */
@@ -83,40 +85,21 @@ fun mapFrame(spec: MapSpec, widthPx: Int, heightPx: Int, paddingPx: Int, minSpan
     val cy = (ys.min() + ys.max()) / 2
     val metersPerUnit = EARTH_R * cos(Math.toRadians(latOfMercY(cy)))
     // The usable area inside the padding; a padding eating the whole picture still leaves a pixel.
+    val insetPx = (spec.bottomInset.coerceIn(0f, 0.8f) * h).toInt()
     val iw = (w - 2 * paddingPx).coerceAtLeast(1)
-    val ih = (h - 2 * paddingPx).coerceAtLeast(1)
+    val ih = (h - 2 * paddingPx - insetPx).coerceAtLeast(1)
     val unitsPerPx = maxOf((xs.max() - xs.min()) / iw, (ys.max() - ys.min()) / ih, minSpanMeters / metersPerUnit / w)
     val halfW = unitsPerPx * w / 2
     val halfH = unitsPerPx * h / 2
+    // With a bottom inset the content is centred in the part above it, so the frame's centre moves south.
+    val fy = cy - unitsPerPx * insetPx / 2
     val bounds = GeoBounds(
-        south = latOfMercY(cy - halfH),
+        south = latOfMercY(fy - halfH),
         west = Math.toDegrees(cx - halfW),
-        north = latOfMercY(cy + halfH),
+        north = latOfMercY(fy + halfH),
         east = Math.toDegrees(cx + halfW),
     )
     return MapFrame(bounds, w, h)
-}
-
-/**
- * The part of a [capW] × [capH] map capture covering [capture] that shows [frame], as (left, top, right, bottom)
- * pixels of the capture. Null when the capture does not hold the whole frame, or when the cut-out is narrower than
- * [minScale] × the frame's width (blown up that far it turns to mush).
- */
-fun captureRect(frame: MapFrame, capture: GeoBounds, capW: Int, capH: Int, minScale: Float = 0.5f): FloatArray? {
-    val cx0 = Math.toRadians(capture.west)
-    val cx1 = Math.toRadians(capture.east)
-    val cy0 = mercY(capture.north)
-    val cy1 = mercY(capture.south)
-    if (cx1 <= cx0 || cy0 <= cy1 || capW <= 0 || capH <= 0) return null
-    val b = frame.bounds
-    val l = (Math.toRadians(b.west) - cx0) / (cx1 - cx0) * capW
-    val r = (Math.toRadians(b.east) - cx0) / (cx1 - cx0) * capW
-    val t = (cy0 - mercY(b.north)) / (cy0 - cy1) * capH
-    val btm = (cy0 - mercY(b.south)) / (cy0 - cy1) * capH
-    val slack = 0.5 // rounding
-    if (l < -slack || t < -slack || r > capW + slack || btm > capH + slack) return null
-    if (r - l < minScale * frame.widthPx) return null
-    return floatArrayOf(l.toFloat(), t.toFloat(), r.toFloat(), btm.toFloat())
 }
 
 /**
@@ -221,15 +204,3 @@ fun dots(path: List<Pair<Float, Float>>, spacing: Float): List<Pair<Float, Float
     return out
 }
 
-/**
- * Whether the app's map, at rest on [center] at [now], should be captured again for the widget: never captured
- * yet, the last capture at least [minIntervalMs] old, or the view moved more than [minMoveMeters] since.
- */
-fun shouldCaptureMap(
-    now: Long, center: Coords, lastAt: Long?, lastCenter: Coords?,
-    minIntervalMs: Long = 10 * 60_000L, minMoveMeters: Double = 300.0,
-): Boolean {
-    if (lastAt == null || lastCenter == null) return true
-    if (now - lastAt >= minIntervalMs) return true
-    return distanceMeters(center, lastCenter) > minMoveMeters
-}

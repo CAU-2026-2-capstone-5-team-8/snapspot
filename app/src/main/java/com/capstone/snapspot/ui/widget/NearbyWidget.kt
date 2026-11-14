@@ -21,7 +21,7 @@ import com.capstone.snapspot.core.neighborhoodContent
 private val NEIGHBORHOOD_LARGE_HEIGHT = 300.dp
 
 /**
- * 동네: 오늘 코스, 지금 근처에서 쓸 기프티콘, 근처에 이런 곳. The medium paged widget, or the large one-screen version
+ * 동네: 가 볼 곳, 지금 근처에서 쓸 기프티콘, 근처에 이런 곳. The medium paged widget, or the large one-screen version
  * when stretched to 4x4. The class keeps its old name (근처 지점) because it is already placed on home screens.
  * The position is the one the app already kept (the live fix while the app runs, else the last geofence plan's);
  * the widget never asks for a location.

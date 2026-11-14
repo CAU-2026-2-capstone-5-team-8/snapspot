@@ -48,7 +48,7 @@ fun NeighborhoodLarge(content: NeighborhoodContent) {
             heightDp = mapH,
             modifier = GlanceModifier.fillMaxWidth().height(mapH.dp).clickable(openApp(ctx, if (course != null) "route" else "map")),
         ) {
-            Column(modifier = GlanceModifier.padding(8.dp)) { MapLabel(if (course != null) "오늘 코스" else "내 주변") }
+            Column(modifier = GlanceModifier.padding(8.dp)) { MapLabel(if (course != null) "가 볼 곳" else "내 주변") }
         }
         Spacer(GlanceModifier.height(10.dp))
         Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -62,7 +62,7 @@ fun NeighborhoodLarge(content: NeighborhoodContent) {
                 InkPill("출발", openApp(ctx, "route"), R.drawable.ic_w_nb_walk)
             } else {
                 Column(modifier = GlanceModifier.defaultWeight().padding(end = 8.dp)) {
-                    Text("오늘 코스", maxLines = 1, style = MonoText.title(15.sp))
+                    Text("가 볼 곳", maxLines = 1, style = MonoText.title(15.sp))
                     Text(COURSE_EMPTY, maxLines = 2, style = MonoText.muted(11.sp))
                 }
                 InkPill("지도 열기", openApp(ctx, "map"))

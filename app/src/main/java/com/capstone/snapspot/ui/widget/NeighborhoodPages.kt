@@ -35,6 +35,7 @@ import com.capstone.snapspot.R
 import com.capstone.snapspot.core.CourseCard
 import com.capstone.snapspot.core.MapPin
 import com.capstone.snapspot.core.MapSpec
+import com.capstone.snapspot.core.distanceMeters
 import com.capstone.snapspot.core.NearBranchCard
 import com.capstone.snapspot.core.NeighborhoodContent
 import com.capstone.snapspot.core.PinKind
@@ -60,12 +61,16 @@ internal fun courseGifticons(c: CourseCard): String? = c.gifticonCount.takeIf { 
 /** The user's dot, only while the position is fresh. */
 private fun NeighborhoodContent.me() = here.takeIf { !stale }
 
-/** 오늘 코스: the dotted route through the stops, the first stop as the main pin, the rest as rings. */
+/** 가 볼 곳: the dotted route through the stops, the first stop as the main pin, the rest as rings. */
 internal fun courseMap(content: NeighborhoodContent, course: CourseCard): MapSpec = MapSpec(
     pins = course.stops.mapIndexed { i, at -> MapPin(at, if (i == 0) PinKind.MAIN else PinKind.STOP) },
-    me = content.me(),
+    // The user's dot only when they are near the course: from across the city it would shrink the course to a speck.
+    me = content.me()?.takeIf { me -> course.stops.any { distanceMeters(me, it) <= COURSE_ME_M } },
     route = course.stops,
 )
+
+/** How close the user must be to a course stop for their dot to share the course map. */
+private const val COURSE_ME_M = 1000.0
 
 /** 지금 근처에서: the branch as the main pin, with a dotted line from the user to it. */
 internal fun nearMap(content: NeighborhoodContent, near: NearBranchCard): MapSpec {
@@ -74,6 +79,8 @@ internal fun nearMap(content: NeighborhoodContent, near: NearBranchCard): MapSpe
         pins = listOf(MapPin(near.at, PinKind.MAIN)),
         me = me,
         route = if (me != null) listOf(me, near.at) else emptyList(),
+        // The branch card covers the bottom of the map: keep the pins above it.
+        bottomInset = 0.4f,
     )
 }
 
@@ -150,7 +157,7 @@ internal fun InkPill(label: String, action: Action, icon: Int? = null) {
     }
 }
 
-/** Small white label sitting on the map's top-left corner ("지금 근처에서", "오늘 코스"). */
+/** Small white label sitting on the map's top-left corner ("지금 근처에서", "가 볼 곳"). */
 @Composable
 internal fun MapLabel(text: String) {
     Box(modifier = GlanceModifier.background(ImageProvider(R.drawable.ic_w_nb_label)).padding(horizontal = 9.dp, vertical = 4.dp)) {
@@ -219,7 +226,7 @@ private const val DOTS_DP = 24f
 private const val HEADER_DP = 26f
 
 /**
- * The medium 동네 widget: 오늘 코스 → 지금 근처에서 → 근처에 이런 곳, one at a time with page dots at the bottom.
+ * The medium 동네 widget: 가 볼 곳 → 지금 근처에서 → 근처에 이런 곳, one at a time with page dots at the bottom.
  * Glance cannot swipe, so the dots jump to their page and thin strips along the edges go to the previous / next one.
  */
 @Composable
@@ -259,7 +266,7 @@ private fun Header(title: String, trailing: String? = null) {
 private fun compactEmpty(pageH: Float) = pageH - HEADER_DP < 120f
 
 /**
- * 1장 오늘 코스: the course in words on the left (label, title, stops and walk, gifticons on the way, 출발) and its
+ * 1장 가 볼 곳: the course in words on the left (label, title, stops and walk, gifticons on the way, 출발) and its
  * map on the right. Shown even when the position is old: the course is made from saved places.
  */
 @Composable
@@ -267,18 +274,26 @@ private fun CoursePage(content: NeighborhoodContent, pageW: Float, pageH: Float)
     val ctx = LocalContext.current
     val course = content.course
     if (course == null) {
-        Header("오늘 코스")
+        Header("가 볼 곳")
         EmptyState(COURSE_EMPTY, button = "지도 열기", host = "map", icon = R.drawable.ic_w_quick_route, compact = compactEmpty(pageH))
         return
     }
     val mapW = (pageW * 0.52f).coerceAtLeast(100f)
     Row(modifier = GlanceModifier.fillMaxSize().padding(bottom = 2.dp)) {
         Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight().padding(end = 10.dp).clickable(openApp(ctx, "route"))) {
-            Text("오늘 코스", maxLines = 1, style = MonoText.muted(11.sp))
+            Text("가 볼 곳", maxLines = 1, style = MonoText.muted(11.sp))
             Text(course.title, maxLines = 2, style = MonoText.title(16.sp))
             Spacer(GlanceModifier.height(4.dp))
             Text(courseStats(course), maxLines = 1, style = MonoText.muted(11.sp))
             courseGifticons(course)?.let { Text(it, maxLines = 1, style = MonoText.muted(11.sp)) }
+            // The places on the way, in walking order, in whatever room is left above 출발 (no numbers: the dots
+            // match the map's pins).
+            val room = ((pageH - COURSE_TEXT_DP - (if (courseGifticons(course) != null) 15f else 0f)) / STOP_LINE_DP).toInt()
+            val names = course.stopNames.take(room.coerceIn(0, 4))
+            if (names.isNotEmpty()) {
+                Spacer(GlanceModifier.height(6.dp))
+                names.forEachIndexed { i, name -> StopLine(name, main = i == 0) }
+            }
             Spacer(GlanceModifier.defaultWeight())
             InkPill("출발", openApp(ctx, "route"), R.drawable.ic_w_nb_walk)
         }
@@ -288,6 +303,20 @@ private fun CoursePage(content: NeighborhoodContent, pageW: Float, pageH: Float)
             heightDp = pageH - 2f,
             modifier = GlanceModifier.width(mapW.dp).fillMaxHeight().clickable(openApp(ctx, "route")),
         )
+    }
+}
+
+/** Label, a two-line title, the stats line, the gaps and the 출발 pill: what the left column needs before the names. */
+private const val COURSE_TEXT_DP = 15f + 44f + 4f + 15f + 6f + 40f
+private const val STOP_LINE_DP = 17f
+
+/** One place on the way: a small dot (ink for the first stop, like its pin) and the name, muted. */
+@Composable
+private fun StopLine(name: String, main: Boolean) {
+    Row(modifier = GlanceModifier.fillMaxWidth().height(STOP_LINE_DP.dp), verticalAlignment = Alignment.CenterVertically) {
+        Spacer(GlanceModifier.size(5.dp).background(if (main) MonoBg.circleInk else MonoBg.circleOutline))
+        Spacer(GlanceModifier.width(6.dp))
+        Text(name, maxLines = 1, style = MonoText.muted(11.sp))
     }
 }
 

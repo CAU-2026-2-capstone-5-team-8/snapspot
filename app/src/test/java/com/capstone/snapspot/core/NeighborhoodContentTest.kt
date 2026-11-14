@@ -63,6 +63,7 @@ class NeighborhoodContentTest {
         assertEquals("a1", c.bundleId)
         assertEquals(3, c.placeCount)
         assertEquals(a.map(::at), c.stops)
+        assertEquals(a.map { it.name }, c.stopNames) // the names follow the same walking order
         val meters = distanceMeters(south, at(a[0])) + distanceMeters(at(a[0]), at(a[2]))
         assertEquals(walkMinutes(meters), c.walkMinutes)
 
@@ -70,9 +71,9 @@ class NeighborhoodContentTest {
     }
 
     @Test
-    fun `the title is the region's round, else the place nearest the bundle's center`() {
-        assertEquals("성수동 한 바퀴", content(south, regionName = { "성수동" }).course?.title)
-        assertEquals("대림창고 근처", content(south).course?.title)
+    fun `the title is the region's route, else the place nearest the bundle's center`() {
+        assertEquals("성수동 동선", content(south, regionName = { "성수동" }).course?.title)
+        assertEquals("대림창고 근처 동선", content(south).course?.title)
     }
 
     @Test

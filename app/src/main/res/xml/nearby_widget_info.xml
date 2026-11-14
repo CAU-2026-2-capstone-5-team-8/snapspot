@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 동네: dropped at 4x2 (three pages: 오늘 코스, 지금 근처에서, 근처에 이런 곳); stretched to 4x4 it shows the course map and suggestions together. minWidth/minHeight follow 70n-30dp so Android 8 launchers pick exactly 4x2. -->
+<!-- 동네: dropped at 4x2 (three pages: 가 볼 곳, 지금 근처에서, 근처에 이런 곳); stretched to 4x4 it shows the course map and suggestions together. minWidth/minHeight follow 70n-30dp so Android 8 launchers pick exactly 4x2. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:description="@string/widget_nearby_description"

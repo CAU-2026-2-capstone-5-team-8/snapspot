@@ -1,5 +1,5 @@
 /**
- * What the 동네 widget shows (오늘 코스 / 지금 근처에서 / 근처에 이런 곳), worked out on the phone from data the app
+ * What the 동네 widget shows (가 볼 곳 / 지금 근처에서 / 근처에 이런 곳), worked out on the phone from data the app
  * already keeps. Pure, tested on the JVM. The pieces are in NeighborhoodCourse.kt.
  */
 package com.capstone.snapspot.core
@@ -10,10 +10,10 @@ import com.capstone.snapspot.core.model.Place
 /** A gifticon branch the app already found (the alert window's branches), without Android or storage types. */
 data class KnownBranch(val name: String, val brandKey: String, val at: Coords)
 
-/** 1장 오늘 코스: the neighborhood bundle to walk today, in walking order. */
+/** 1장 가 볼 곳: the neighborhood bundle to walk, in walking order. */
 data class CourseCard(
     val bundleId: String,
-    /** "성수동 한 바퀴" when the region name is known, else "<place nearest the center> 근처" as on the home card. */
+    /** "역삼동 동선" when the region name is known, else "<place nearest the center> 근처 동선". Not "한 바퀴": this is not a tour app. */
     val title: String,
     val placeCount: Int,
     /** [walkMinutes] of the straight-line route (the home card's estimate); the street path is not available to the widget. */
@@ -22,6 +22,8 @@ data class CourseCard(
     val gifticonCount: Int,
     /** Stops in walking order (place positions), for the map. */
     val stops: List<Coords>,
+    /** The stops' place names in the same walking order, listed small under the title. */
+    val stopNames: List<String> = emptyList(),
 )
 
 /** 2장 지금 근처에서: the nearest branch where an active gifticon can be used. */
