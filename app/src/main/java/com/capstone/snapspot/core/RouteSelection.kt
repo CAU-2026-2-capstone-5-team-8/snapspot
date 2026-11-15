@@ -7,7 +7,11 @@ import kotlin.coroutines.cancellation.CancellationException
 const val MIN_ROUTE_PLACES = 2
 
 /** The places for this open course only; the automatic bundle and saved places stay independent. */
-data class RouteSelection(val bundleId: String, val placeIds: Set<String>, val orderedPlaceIds: List<String> = emptyList())
+data class RouteSelection(
+    val bundleId: String, val placeIds: Set<String>, val orderedPlaceIds: List<String> = emptyList(),
+    /** The restaurants auto sort moved to a meal time (core/Meals.kt); empty once the user orders the places by hand. */
+    val mealFits: List<MealFit> = emptyList(),
+)
 
 /** Resolve against current saved data, ignoring deleted/ended places and keeping solver input stable. */
 fun selectedRoutePlaces(places: List<Place>, ids: Set<String>, now: Long): List<Place> =
