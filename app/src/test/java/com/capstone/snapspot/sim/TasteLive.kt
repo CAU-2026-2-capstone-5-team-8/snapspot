@@ -234,6 +234,17 @@ private fun humanLabels(): Map<Triple<String, String, String>, String> {
     }.toMap()
 }
 
+/**
+ * What the blind judge sees of a place: Kakao's path, and for a park the city park table's area when it
+ * has a row. From the name alone a judge took a 128,000㎡ 근린공원 for a corner spot and a tiny theme
+ * park for a walk; a person nearby would know the size.
+ */
+private fun judgeLabel(s: Suggestion): String {
+    if ("공원" !in s.path) return s.path
+    val row = ParkTable.match(s.name, Coords(s.latitude, s.longitude)) ?: return s.path
+    return "${s.path}, 넓이 약 ${String.format(Locale.ROOT, "%,.0f", row.area)}㎡"
+}
+
 /** A model picking, blind, which places suit a user. Measurement only; the app never calls it. */
 private abstract class BlindJudge(val model: String, private val cache: DiskCache) {
     protected val json = Json { ignoreUnknownKeys = true }
@@ -414,7 +425,7 @@ class TasteLive {
         val pool = Executors.newFixedThreadPool(if (judge is NvidiaJudge) NVIDIA_PARALLEL else 1)
         val t0 = System.nanoTime()
         // A question that still fails after its tries is left unjudged (counted below), not the whole run lost.
-        val picks = asks.map { (user, _, places) -> pool.submit<Set<Int>?> { runCatching { judge!!.pick(user, places.map { it.name to it.path }) }.getOrNull() } }
+        val picks = asks.map { (user, _, places) -> pool.submit<Set<Int>?> { runCatching { judge!!.pick(user, places.map { it.name to judgeLabel(it) }) }.getOrNull() } }
         var unjudged = 0
         asks.zip(picks).forEachIndexed { i, (a, f) ->
             val (_, both, places) = a
@@ -602,6 +613,7 @@ class TasteLive {
         appendLine("### 판정 규칙과 한계")
         appendLine()
         appendLine("- 분류 규칙: 디저트 = 분류에 베이커리·디저트·제과·도넛·케이크·아이스크림·떡,한과. 전시 = 미술관·갤러리·전시관·박물관·화랑·기념관. 국밥·노포 = 한식. 술집 = 술집. 산책 = 공원·하천·호수·도보여행·둘레길·숲. 섞인 취향 = 디저트 또는 술집.")
+        appendLine("- 블라인드 판정에는 공원마다 공원 표의 넓이를 같이 보여 줘요(표에 없는 공원은 이름과 분류만). 이름만으로는 큰 근린공원을 작은 쉼터로 보는 일이 많았어요.")
         appendLine("- 블라인드 판정도 AI라 틀릴 수 있어요. 분류 규칙과 얼마나 같은 답을 냈는지 위에 적었어요. 사람이 일부를 직접 보고 맞춰 보는 확인이 더 필요해요.")
         appendLine("- 동네에 그 취향의 가게가 실제로 없으면 후보에도 없어요. 이때도 상대 점수로 고르기 때문에 취향과 먼 곳이 뜰 수 있어요.")
         appendLine("- 가상 사용자예요. 실제로 마음에 들어 했는지는 사용자 테스트로 따로 봐야 해요.")
