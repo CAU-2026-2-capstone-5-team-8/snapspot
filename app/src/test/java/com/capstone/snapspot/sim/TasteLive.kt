@@ -63,6 +63,7 @@ import org.junit.jupiter.api.Test
 import java.io.File
 import java.time.LocalDate
 import java.util.Locale
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.nio.ByteBuffer
 import java.security.MessageDigest
@@ -233,35 +234,61 @@ private fun humanLabels(): Map<Triple<String, String, String>, String> {
     }.toMap()
 }
 
-/** A Gemini model picking, blind, which places suit a user. Measurement only. */
-private class BlindJudge(private val key: String, private val model: String, private val http: OkHttpClient, private val cache: DiskCache) {
-    private val json = Json { ignoreUnknownKeys = true }
+/** A model picking, blind, which places suit a user. Measurement only; the app never calls it. */
+private abstract class BlindJudge(val model: String, private val cache: DiskCache) {
+    protected val json = Json { ignoreUnknownKeys = true }
 
-    /** Prompts actually sent to Gemini in this run. */
-    var asked = 0
+    /** Prompts actually sent in this run (the rest came from [cache]). */
+    @Volatile var asked = 0
         private set
 
-    /** The same prompt is answered from [cache]; one more try after a timeout or a server error. */
+    /** The same prompt is answered from [cache]; a timeout or a server error gets [TRIES] tries in all. */
     fun pick(user: LiveUser, places: List<Pair<String, String>>): Set<Int> {
         val prompt = prompt(user, places)
         val answer = cache.get("judge", "$model\u0000$prompt")?.toString(Charsets.UTF_8)
-            ?: runCatching { ask(prompt) }.getOrElse { ask(prompt) }.also { cache.put("judge", "$model\u0000$prompt", it.toByteArray(Charsets.UTF_8)) }
-        return json.parseToJsonElement(answer).jsonArray.map { it.jsonPrimitive.int - 1 }.toSet()
+            ?: retry { asked++; ask(prompt) }.also { cache.put("judge", "$model\u0000$prompt", it.toByteArray(Charsets.UTF_8)) }
+        return numbers(answer).map { it - 1 }.filter { it in places.indices }.toSet()
     }
 
-    private fun prompt(user: LiveUser, places: List<Pair<String, String>>): String =
-        buildString {
-            appendLine("어떤 사람에게 근처 장소를 추천하려고 해요. 이 사람에게 맞는 장소의 번호만 고르세요.")
-            appendLine("이 사람: ${user.about}")
-            appendLine("이 사람이 저장해 둔 곳: ${user.saves.joinToString(", ") { it.first }}")
-            appendLine("후보:")
-            places.forEachIndexed { i, (name, cat) -> appendLine("${i + 1}. $name ($cat)") }
-            appendLine("이 사람이 가 보고 싶어 할 만한 곳이면 고르고, 취향과 거리가 멀면 고르지 마세요. 번호 배열만 JSON으로 답하세요.")
+    private fun <T> retry(f: () -> T): T {
+        var last: Exception? = null
+        repeat(TRIES) { i ->
+            try {
+                return f()
+            } catch (e: Exception) {
+                last = e
+                Thread.sleep(2_000L * (i + 1))
+            }
         }
+        throw last!!
+    }
 
-    /** Gemini's answer text: a JSON array of 1-based numbers. */
-    private fun ask(prompt: String): String {
-        asked++
+    /** The answer text, which holds a JSON array of 1-based numbers. */
+    protected abstract fun ask(prompt: String): String
+
+    companion object {
+        const val TRIES = 4
+
+        /** The last `[1, 3]`-style array in the answer: models that think out loud put it at the end. */
+        fun numbers(answer: String): List<Int> =
+            Regex("""\[\s*(\d+(\s*,\s*\d+)*)?\s*]""").findAll(answer).lastOrNull()?.value
+                ?.removeSurrounding("[", "]")?.split(",")?.mapNotNull { it.trim().toIntOrNull() }.orEmpty()
+
+        fun prompt(user: LiveUser, places: List<Pair<String, String>>): String =
+            buildString {
+                appendLine("어떤 사람에게 근처 장소를 추천하려고 해요. 이 사람에게 맞는 장소의 번호만 고르세요.")
+                appendLine("이 사람: ${user.about}")
+                appendLine("이 사람이 저장해 둔 곳: ${user.saves.joinToString(", ") { it.first }}")
+                appendLine("후보:")
+                places.forEachIndexed { i, (name, cat) -> appendLine("${i + 1}. $name ($cat)") }
+                appendLine("이 사람이 가 보고 싶어 할 만한 곳이면 고르고, 취향과 거리가 멀면 고르지 마세요. 번호 배열만 JSON으로 답하세요.")
+            }
+    }
+}
+
+/** Gemini as the judge, answering with a schema-checked JSON array. */
+private class GeminiJudge(private val key: String, model: String, private val http: OkHttpClient, cache: DiskCache) : BlindJudge(model, cache) {
+    override fun ask(prompt: String): String {
         val body = buildJsonObject {
             putJsonArray("contents") { add(buildJsonObject { put("role", "user"); putJsonArray("parts") { add(buildJsonObject { put("text", prompt) }) } }) }
             putJsonObject("generationConfig") {
@@ -283,9 +310,42 @@ private class BlindJudge(private val key: String, private val model: String, pri
     }
 }
 
+/**
+ * An open model on NVIDIA's free API (build.nvidia.com, OpenAI-style chat) as the judge, so measuring needs no
+ * Gemini quota. About 40 requests a minute and 20 to 60 seconds an answer, so several are asked at once.
+ */
+private class NvidiaJudge(private val key: String, model: String, private val http: OkHttpClient, cache: DiskCache) : BlindJudge(model, cache) {
+    override fun ask(prompt: String): String {
+        val body = buildJsonObject {
+            put("model", model)
+            putJsonArray("messages") { add(buildJsonObject { put("role", "user"); put("content", prompt) }) }
+            put("temperature", 0)
+            put("max_tokens", 4096)
+        }
+        val req = Request.Builder()
+            .url("https://integrate.api.nvidia.com/v1/chat/completions")
+            .header("Authorization", "Bearer $key")
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        http.newCall(req).execute().use { res ->
+            val raw = res.body?.string().orEmpty()
+            check(res.isSuccessful) { "판정 요청 실패 (${res.code}): ${raw.take(200)}" }
+            val text = json.parseToJsonElement(raw).jsonObject["choices"]!!.jsonArray[0].jsonObject["message"]!!.jsonObject["content"]!!.jsonPrimitive.content
+            check(Regex("""\[[\d\s,]*]""").containsMatchIn(text)) { "번호 배열이 없는 답: ${text.takeLast(200)}" }
+            return text
+        }
+    }
+}
+
 private fun pct(n: Int, d: Int) = if (d == 0) "-" else String.format(Locale.ROOT, "%.0f%%", 100.0 * n / d)
 private fun pct(x: Double) = String.format(Locale.ROOT, "%.0f%%", 100.0 * x)
 private fun f1(x: Double) = String.format(Locale.ROOT, "%.1f", x)
+
+/** Mistral Large 4 answered every Korean test question with no error (2026-11-17, five free models tried). */
+private const val NVIDIA_JUDGE_MODEL = "mistralai/mistral-large-4-1t-a52b"
+
+/** Questions to NVIDIA at once: well under its ~40 a minute at 20 to 60 seconds an answer. */
+private const val NVIDIA_PARALLEL = 5
 
 class TasteLive {
     @Test
@@ -293,15 +353,26 @@ class TasteLive {
         assumeTrue(System.getProperty("taste.live.run") == "true")
         val gKey = System.getProperty("taste.key").orEmpty()
         val kKey = System.getProperty("taste.kakao").orEmpty()
-        // -PtasteLiveOffline: no Gemini at all (no blind judge, no embedding method), rule and human sheet only.
+        // -PtasteLiveOffline: no Gemini at all (no embedding method, no Gemini judge), rule and human sheet only.
         val useGemini = System.getProperty("taste.live.gemini") != "false"
+        // -PtasteJudge=nvidia: an open model on NVIDIA's free API judges instead of Gemini (works with -PtasteLiveOffline).
+        val nvidia = System.getProperty("taste.judge") == "nvidia"
+        val nKey = System.getProperty("taste.nvidia.key").orEmpty()
         assumeTrue(kKey.isNotEmpty() && (gKey.isNotEmpty() || !useGemini), "KAKAO_REST_KEY가 있어야 해요 (Gemini를 쓰면 GEMINI_API_KEY도).")
+        assumeTrue(!nvidia || nKey.isNotEmpty(), "엔비디아 판정에는 NVIDIA_API_KEY가 있어야 해요.")
         val http = OkHttpClient.Builder().callTimeout(120, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS).build()
         val raw = KakaoHttp(kKey, http)
         val gemini = GeminiClient(gKey, "unused", http, timeoutMs = 60_000)
-        val judgeModel = System.getProperty("taste.judge.model").orEmpty().ifEmpty { "gemini-3.5-flash" }
         val cache = DiskCache(System.getProperty("sim.cache").orEmpty())
-        val judge = BlindJudge(gKey, judgeModel, http, cache)
+        val judge: BlindJudge? = when {
+            // The free endpoint queues: an answer can take minutes, so its own, longer timeout.
+            nvidia -> NvidiaJudge(
+                nKey, System.getProperty("taste.nvidia.model").orEmpty().ifEmpty { NVIDIA_JUDGE_MODEL },
+                http.newBuilder().callTimeout(300, TimeUnit.SECONDS).readTimeout(300, TimeUnit.SECONDS).build(), cache,
+            )
+            useGemini -> GeminiJudge(gKey, System.getProperty("taste.judge.model").orEmpty().ifEmpty { "gemini-3.5-flash" }, http, cache)
+            else -> null
+        }
         val embedder = MemoEmbedder(gemini, cache)
         val methods = if (useGemini) Method.entries else Method.entries - Method.EMBED
 
@@ -332,22 +403,38 @@ class TasteLive {
         // Blind judging: per user and spot, both methods' suggestions shuffled together, no labels.
         val judged = HashMap<Pair<Run, String>, Boolean>()
         val rnd = Random(7)
-        if (useGemini) for ((spot, _) in SPOTS) for (user in USERS) {
-            val both = runs.filter { it.spot == spot && it.user === user }
-            val places = both.flatMap { it.shown }.distinctBy { it.kakaoId }.shuffled(rnd)
-            if (places.isEmpty()) continue
-            val picked = judge.pick(user, places.map { it.name to it.path })
-            for (r in both) for (s in r.shown) judged[r to s.kakaoId] = places.indexOfFirst { it.kakaoId == s.kakaoId } in picked
+        // Shuffled in a fixed order first, so the prompts (and the cache) do not depend on how the asking is spread.
+        val asks = if (judge == null) emptyList() else SPOTS.flatMap { (spot, _) ->
+            USERS.mapNotNull { user ->
+                val both = runs.filter { it.spot == spot && it.user === user }
+                val places = both.flatMap { it.shown }.distinctBy { it.kakaoId }.shuffled(rnd)
+                if (places.isEmpty()) null else Triple(user, both, places)
+            }
         }
+        val pool = Executors.newFixedThreadPool(if (judge is NvidiaJudge) NVIDIA_PARALLEL else 1)
+        val t0 = System.nanoTime()
+        // A question that still fails after its tries is left unjudged (counted below), not the whole run lost.
+        val picks = asks.map { (user, _, places) -> pool.submit<Set<Int>?> { runCatching { judge!!.pick(user, places.map { it.name to it.path }) }.getOrNull() } }
+        var unjudged = 0
+        asks.zip(picks).forEachIndexed { i, (a, f) ->
+            val (_, both, places) = a
+            val picked = f.get() ?: run { unjudged++; null } ?: return@forEachIndexed
+            for (r in both) for (s in r.shown) judged[r to s.kakaoId] = places.indexOfFirst { it.kakaoId == s.kakaoId } in picked
+            if ((i + 1) % 10 == 0) println("판정 ${i + 1}/${asks.size} (${(System.nanoTime() - t0) / 1_000_000_000}초)")
+        }
+        pool.shutdown()
+        if (unjudged > 0) println("판정 못 한 질문: $unjudged/${asks.size}개 (다시 돌리면 그것만 물어요)")
 
-        if (!useGemini) {
+        if (judge == null) {
             println(offlineReport(runs)) // never written over docs/taste-live.md: it has no blind judge
             return@runBlocking
         }
-        val report = report(runs, judged, judgeModel)
+        val report = report(runs, judged, judge.model)
         println(report)
-        println("Gemini에 보낸 것: 임베딩 ${embedder.sent}개 문장, 판정 ${judge.asked}번 (나머지는 캐시)")
-        if (System.getProperty("taste.live.write") == "true") File(System.getProperty("taste.live.out")).writeText(report)
+        println("보낸 것: 임베딩 ${embedder.sent}개 문장(Gemini), 판정 ${judge.asked}번(${judge.model}) (나머지는 캐시)")
+        // An NVIDIA-judged report goes next to the Gemini one instead of over it.
+        val out = System.getProperty("taste.live.out").let { if (nvidia) it.replace("taste-live.md", "taste-live-nvidia.md") else it }
+        if (System.getProperty("taste.live.write") == "true") File(out).writeText(report)
     }
 
     /** The report without Gemini: category rule, human answer sheet, and what kinds each taste got. */
@@ -396,6 +483,9 @@ class TasteLive {
         val rule = rs.sumOf { it.ruleHits }
         val blind = rs.sumOf { r -> r.shown.count { judged[r to it.kakaoId] == true } }
         val agree = rs.sumOf { r -> r.shown.count { judged[r to it.kakaoId] == r.ruleFits(it) } }
+
+        /** Shown places the blind judge answered for: a question that failed is left out, not counted as a miss. */
+        val judgedShown = rs.sumOf { r -> r.shown.count { (r to it.kakaoId) in judged } }
         val nearRule = rs.sumOf { r -> r.nearest3.count { r.user.fits(it.category_name) } }
         val nearShown = rs.sumOf { it.nearest3.size }
         val randomExp = rs.filter { it.pool.isNotEmpty() }.map { it.poolFits.toDouble() / it.pool.size }.average()
@@ -423,7 +513,9 @@ class TasteLive {
     }
 
     private fun report(runs: List<Run>, judged: Map<Pair<Run, String>, Boolean>, judgeModel: String): String = buildString {
-        val sums = Method.entries.map { m -> Summary(runs.filter { it.method == m }, judged) }
+        // Without Gemini the embedding method does not run; its column is left out.
+        val methods = Method.entries.filter { m -> runs.any { it.method == m } }
+        val sums = methods.map { m -> Summary(runs.filter { it.method == m }, judged) }
         val c = sums[0]
         fun row(label: String, f: (Summary) -> String) = appendLine("| $label | ${sums.joinToString(" | ") { f(it) }} |")
 
@@ -433,18 +525,18 @@ class TasteLive {
         appendLine()
         appendLine("- **카카오 분류 단계 (앱)**: 카카오 분류(\"음식점 > 카페 > 테마카페 > 디저트카페\")를 위에서부터 몇 단계 공유하는지로 비슷함을 재요. 폰 안에서 계산하고 AI를 부르지 않아요(`core/TasteCategory.kt`).")
         appendLine("- **분류 단계 + 최소 유사도 0.7**: 같은 부모만 공유하는 곳(미술관 좋아하는 사람에게 공연장)은 점수가 0.67이라 빠져요. 맞는 곳이 없으면 아무것도 안 보여 줘요.")
-        appendLine("- **Gemini 임베딩 (이전 앱)**: \"이름 | 분류\"를 Gemini 임베딩으로 바꿔 비교해요.")
+        if (Method.EMBED in methods) appendLine("- **Gemini 임베딩 (이전 앱)**: \"이름 | 분류\"를 Gemini 임베딩으로 바꿔 비교해요.")
         appendLine("- 모두 같은 순서로 골라요. 저장한 프랜차이즈 지점은 취향에서 빼고(남은 곳이 3곳 미만이면 추천 없음), 저장한 곳을 카카오 분류 두 번째 칸으로 취향마다 묶어요(카페와 베이커리는 한 취향, 1곳뿐인 취향은 빼요). 취향마다 그 취향의 저장 장소 중 가장 비슷한 3곳의 평균으로 점수를 매기고, 다른 후보보다 0.5 표준편차 이상 튀는 곳만 남겨요. 3곳은 취향 수에 따라 3 / 2+1 / 1+1+1로 나누고, 점수가 같으면 분류가 더 구체적인 곳, 그다음 가까운 곳이에요(`core/TasteGroups.kt`). 후보는 같아요(분류마다 가까운 15곳 + 저장한 종류로 키워드 검색).")
         appendLine()
         appendLine("판정은 두 가지예요. 어느 쪽도 재는 방식 자체가 아니에요.")
-        appendLine("- **블라인드 판정**: `$judgeModel`에게 사용자 설명, 저장한 곳, 세 방식의 추천을 섞어 이름표 없이 보여 주고 맞는 곳을 고르게 했어요. 측정할 때만 쓰고 앱에는 없어요.")
+        appendLine("- **블라인드 판정**: `$judgeModel`에게 사용자 설명, 저장한 곳, ${methods.size}가지 방식의 추천을 섞어 이름표 없이 보여 주고 맞는 곳을 고르게 했어요. 측정할 때만 쓰고 앱에는 없어요.")
         appendLine("- **분류 규칙**: 취향마다 미리 정한 카카오 분류 규칙(아래). 분류 단계 방식과 같은 글자를 보니 그쪽에 유리해서, 이것만 믿지 않아요.")
         appendLine()
         appendLine("### 한눈에")
         appendLine()
-        appendLine("| 지표 | ${Method.entries.joinToString(" | ") { if (it == Method.CATEGORY) "**${it.label}**" else it.label }} |")
-        appendLine("|---|${Method.entries.joinToString("") { "---:|" }}")
-        row("취향 적중률: 블라인드 판정") { "${pct(it.blind, it.shown)} (${it.blind}/${it.shown})" }
+        appendLine("| 지표 | ${methods.joinToString(" | ") { if (it == Method.CATEGORY) "**${it.label}**" else it.label }} |")
+        appendLine("|---|${methods.joinToString("") { "---:|" }}")
+        row("취향 적중률: 블라인드 판정") { "${pct(it.blind, it.judgedShown)} (${it.blind}/${it.judgedShown})" }
         row("취향 적중률: 분류 규칙") { "${pct(it.rule, it.shown)} (${it.rule}/${it.shown})" }
         if (c.human.isNotEmpty()) row("사람 판정 정답표: 괜찮아요 / 애매·아니에요 / 표에 없음") { "${it.humanOk} / ${it.humanNot} / ${it.humanNone}곳" }
         row("비교: 가까운 순 3곳 / 무작위 3곳 (분류 규칙)") { "${pct(it.nearRule, it.nearShown)} / ${pct(it.randomExp)}" }
@@ -456,17 +548,17 @@ class TasteLive {
         row("점수 매기는 시간 (보통 / 최대, 카카오 요청 제외)") { "${it.ms[it.n / 2]} / ${it.ms.last()}ms" }
         row("AI 호출 (앱에서, 추천 한 번에)") { if (it.rs.first().method == Method.EMBED) "1번 (임베딩)" else "**0번**" }
         appendLine()
-        val all = sums.sumOf { it.shown }
+        val all = sums.sumOf { it.judgedShown }
         val agree = sums.sumOf { it.agree }
         appendLine("두 판정이 같은 답을 낸 비율: ${pct(agree, all)} (${agree}/${all}곳). 시간은 PC 기준이고, 임베딩 쪽은 Gemini 왕복이 들어가요.")
         appendLine()
         appendLine("### 취향별 (블라인드 판정 / 분류 규칙)")
         appendLine()
-        appendLine("| 취향 | ${Method.entries.joinToString(" | ") { it.label }} |")
-        appendLine("|---|${Method.entries.joinToString("") { "---:|" }}")
+        appendLine("| 취향 | ${methods.joinToString(" | ") { it.label }} |")
+        appendLine("|---|${methods.joinToString("") { "---:|" }}")
         for (u in USERS) {
-            val cells = Method.entries.map { m -> Summary(runs.filter { it.method == m && it.user === u }, judged) }
-            appendLine("| ${u.label} | ${cells.joinToString(" | ") { "${pct(it.blind, it.shown)} / ${pct(it.rule, it.shown)}" }} |")
+            val cells = methods.map { m -> Summary(runs.filter { it.method == m && it.user === u }, judged) }
+            appendLine("| ${u.label} | ${cells.joinToString(" | ") { "${pct(it.blind, it.judgedShown)} / ${pct(it.rule, it.shown)}" }} |")
         }
         appendLine()
         appendLine("### 동네별 (블라인드 판정, 카카오 분류 단계)")
@@ -475,7 +567,7 @@ class TasteLive {
         appendLine("|---|---:|---:|")
         for ((spot, _) in SPOTS) {
             val ss = Summary(runs.filter { it.method == Method.CATEGORY && it.spot == spot }, judged)
-            appendLine("| $spot | ${pct(ss.blind, ss.shown)} (${ss.blind}/${ss.shown}) | ${ss.ms.last()}ms |")
+            appendLine("| $spot | ${pct(ss.blind, ss.judgedShown)} (${ss.blind}/${ss.judgedShown}) | ${ss.ms.last()}ms |")
         }
         appendLine()
         val fails = runs.filter { it.method == Method.CATEGORY && it.shown.count { s -> judged[it to s.kakaoId] == true } <= 1 }
