@@ -2,6 +2,7 @@ package com.capstone.snapspot.notify
 
 import com.capstone.snapspot.core.AlertRecord
 import com.capstone.snapspot.core.Bundle
+import com.capstone.snapspot.core.alertsPaused
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.Digest
 import com.capstone.snapspot.core.PLACE_COOLDOWN_MS
@@ -60,6 +61,8 @@ class AlertService(
     private val log: AlertLogStore? = null,
     /** How long a region stays quiet after an alert: the user's setting, read at every decision. */
     private val regionLimitMs: () -> Long = { REGION_LIMIT_MS },
+    /** Alerts paused until then (the widgets' 알림 쉬기); null = on. Read at every decision. */
+    private val pausedUntil: () -> Long? = { null },
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = Mutex()
@@ -131,6 +134,7 @@ class AlertService(
 
     suspend fun onPlaceEnter(placeId: String, force: Boolean = false, trace: Trace = Trace()): Boolean = lock.withLock {
         val t = trace.copy(regionId = placeId)
+        if (!force && alertsPaused(pausedUntil(), clock())) return@withLock suppressed(t, "paused")
         if (!force && onScreen()) return@withLock suppressed(t, "app_on_screen")
         val places = repo.places.value
         val place = places.firstOrNull { it.id == placeId } ?: return@withLock suppressed(t, "unknown_place")
@@ -176,6 +180,7 @@ class AlertService(
 
     suspend fun onBranchEnter(regionId: String, force: Boolean = false, trace: Trace = Trace()): Boolean = lock.withLock {
         val t = trace.copy(regionId = regionId)
+        if (!force && alertsPaused(pausedUntil(), clock())) return@withLock suppressed(t, "paused")
         if (!force && onScreen()) return@withLock suppressed(t, "app_on_screen")
         val key = brandKeyOfRegion(regionId)
         val now = clock()

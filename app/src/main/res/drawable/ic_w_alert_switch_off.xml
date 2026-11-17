@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 알림 위젯 switch, drawn here so it looks the same on every phone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="36dp" android:height="20dp" android:viewportWidth="36" android:viewportHeight="20">
+    <path android:pathData="M10,0h16a10,10 0 0 1 0,20h-16a10,10 0 0 1 0,-20z" android:fillColor="#FFD1D6DB" />
+    <path android:pathData="M10,10m-7,0a7,7 0 1 0 14,0a7,7 0 1 0 -14,0z" android:fillColor="#FFFFFFFF" />
+</vector>

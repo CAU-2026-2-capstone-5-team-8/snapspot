@@ -110,7 +110,12 @@ class AddViewModel(app: Application) : AndroidViewModel(app) {
         cancel()
         val taken = uris.take(MAX_BATCH)
         if (taken.isEmpty()) return 0
-        val batch = Batch(taken.map { Draft(stage = Stage.READING, kind = "place", imageUri = it.toString()) }, id = System.nanoTime())
+        // Shared screenshots read in the background already: their drafts come ready, with no second read.
+        val ready = taken.map { c.quickDrafts.remove(it.toString()) }
+        val batch = Batch(
+            taken.mapIndexed { i, uri -> ready[i] ?: Draft(stage = Stage.READING, kind = "place", imageUri = uri.toString()) },
+            id = System.nanoTime(),
+        )
         _batch.value = batch
         val permits = Semaphore(PARALLEL_READS)
         reads = viewModelScope.launch {
@@ -118,7 +123,7 @@ class AddViewModel(app: Application) : AndroidViewModel(app) {
             val shots = taken.map { uri -> async { runCatching { Screenshots.prepare(getApplication(), uri) } } }
             prepared = shots
             readJobs = shots.mapIndexed { i, shot ->
-                launch { permits.withPermit { read(batch, i, shot.await()) } }
+                launch { if (ready[i] == null) permits.withPermit { read(batch, i, shot.await()) } }
             }
         }
         return uris.size - taken.size
@@ -155,14 +160,7 @@ class AddViewModel(app: Application) : AndroidViewModel(app) {
             val outcome = c.reader.read(shot)
             Log.i("SnapSpot", "screenshot read: route=${outcome.route} masked=${outcome.masked}")
             val ex = outcome.extracted
-            updateAt(batch, i) {
-                it.copy(
-                    stage = Stage.LOCATING, imageUri = shot.fileUri, name = ex.name, address = ex.address,
-                    category = ex.category, note = ex.note, endDate = ex.endDate.orEmpty(), isPlace = ex.isPlace,
-                    kind = ex.kind, brand = ex.brand, benefit = ex.benefit,
-                    barcode = outcome.barcode.takeIf { ex.kind == "coupon" },
-                )
-            }
+            updateAt(batch, i) { it.filledFrom(ex, outcome.barcode).copy(stage = Stage.LOCATING, imageUri = shot.fileUri) }
             if (ex.kind == "coupon") {
                 val branches = previewBranches(ex.brand)
                 updateAt(batch, i) { it.copy(branches = branches, stage = Stage.READY) }

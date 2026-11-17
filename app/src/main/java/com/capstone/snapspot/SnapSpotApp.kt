@@ -16,6 +16,7 @@ import com.capstone.snapspot.data.LastFixStore
 import com.capstone.snapspot.data.PendingStore
 import com.capstone.snapspot.data.RegionNames
 import com.capstone.snapspot.data.SettingsStore
+import com.capstone.snapspot.data.SuggestionCache
 import com.capstone.snapspot.data.TasteCategories
 import com.capstone.snapspot.data.TasteDislikes
 import com.capstone.snapspot.data.Repository
@@ -30,7 +31,16 @@ import com.capstone.snapspot.net.TmapWalk
 import com.capstone.snapspot.notify.AlertService
 import com.capstone.snapspot.notify.AndroidNotifier
 import com.capstone.snapspot.notify.ensureChannel
+import androidx.glance.appwidget.updateAll
+import com.capstone.snapspot.ui.widget.NearbyWidget
+import com.capstone.snapspot.ui.widget.refreshAroundOn
+import com.capstone.snapspot.ui.widget.refreshWidgetsOn
+import com.capstone.snapspot.ui.widget.updateSmallWidgets
+import com.capstone.snapspot.ui.widget.updateAllWidgets
 import com.kakao.vectormap.KakaoMapSdk
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -67,13 +77,21 @@ class AppContainer(ctx: Context) {
     val tasteCategories = TasteCategories(dir)
     /** "별로예요" taps on taste suggestions, on the phone only. */
     val tasteDislikes = TasteDislikes(dir)
+    /** The last taste suggestions, for the 동네 widget. */
+    val suggestionCache = SuggestionCache(dir)
     /** Set by the home screen's lifecycle; read by [AlertService]. */
     @Volatile var onScreen = false
     val alerts = AlertService(repo, AndroidNotifier(ctx), onScreen = { onScreen }, bundleName = { b -> regionNames.cached(b.center) ?: fallbackBundleName(b) },
         history = history, branchName = registration::branchName, log = alertLog,
-        regionLimitMs = { regionLimitMs(settings.state.value.regionHours) })
+        regionLimitMs = { regionLimitMs(settings.state.value.regionHours) },
+        pausedUntil = { settings.state.value.alertsPausedUntil })
     val geofenceSync = GeofenceSync(ctx, repo, kakao, branchCache, registration, history)
     val location = LocationTracker(ctx)
+    /**
+     * Shared screenshots read in the background that still need the user, by their copy's file URI.
+     * Lost with the process; the add screen then reads the copy again.
+     */
+    val quickDrafts = java.util.concurrent.ConcurrentHashMap<String, com.capstone.snapspot.ui.add.Draft>()
 }
 
 class SnapSpotApp : Application() {
@@ -90,5 +108,15 @@ class SnapSpotApp : Application() {
         ensureChannel(this)
         mapReady = BuildConfig.KAKAO_NATIVE_KEY.isNotEmpty() &&
             runCatching { KakaoMapSdk.init(this, BuildConfig.KAKAO_NATIVE_KEY) }.isSuccess
+        // Every write to gifticons or the alert window passes through these flows, so the widgets follow them.
+        CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            .refreshWidgetsOn(container.repo.coupons, container.repo.window) { updateAllWidgets(this@SnapSpotApp) }
+        // The 알림 and 동네 widgets follow the saved places, the geofence plan and the live fix.
+        CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            .refreshAroundOn(container.repo.places, container.repo.window, container.location.here) {
+                updateSmallWidgets(this@SnapSpotApp)
+                // The 동네 widget's course, nearest branch and distances follow the same position.
+                NearbyWidget().updateAll(this@SnapSpotApp)
+            }
     }
 }

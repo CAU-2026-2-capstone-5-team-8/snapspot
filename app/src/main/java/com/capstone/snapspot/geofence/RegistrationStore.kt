@@ -7,6 +7,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 enum class RegistrationPhase { PLANNED, REMOVING, REMOVED, ADDING, REGISTERED, FAILED, CANCELLED, INVALIDATED }
 enum class RequestOutcome { NOT_REQUESTED, REQUESTED, SUCCEEDED, FAILED }
@@ -59,7 +61,9 @@ class RegistrationStore(dir: File, private val bootCount: Int? = null) {
         val tmp = File(directory, "registration.json.tmp")
         val stamped = value.copy(bootCount = bootCount)
         tmp.writeText(json.encodeToString(stamped))
-        check(tmp.renameTo(file))
+        // Replaces the old file in one step on Android and on the desktop JVM alike (File.renameTo will not
+        // overwrite on Windows), so a crash leaves either the old state or the new one, never neither.
+        Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         mutable.value = stamped
     }
 

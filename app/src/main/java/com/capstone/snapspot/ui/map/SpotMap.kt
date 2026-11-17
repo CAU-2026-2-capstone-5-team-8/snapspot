@@ -43,6 +43,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.capstone.snapspot.R
 import com.capstone.snapspot.SnapSpotApp
 import com.capstone.snapspot.core.Coords
+import com.capstone.snapspot.image.MapCaptureHook
 import com.capstone.snapspot.image.focusCrop
 import com.capstone.snapspot.ui.components.MapUnavailable
 import com.capstone.snapspot.ui.theme.SnapColors
@@ -95,6 +96,9 @@ data class MapBranch(val id: String, val at: Coords, val urgent: Boolean, val ne
  */
 data class MapFocus(val at: Coords, val seq: Long, val zoom: Int? = 16)
 
+/** Points the camera should bring into view; `seq` changes for every request. */
+data class MapFit(val points: List<Coords>, val seq: Long)
+
 private const val FOLLOW_ZOOM = 15
 
 private val SEOUL = Coords(37.5665, 126.9780)
@@ -115,6 +119,7 @@ fun SpotMap(
     here: Coords?,
     focus: MapFocus?,
     modifier: Modifier = Modifier,
+    fit: MapFit? = null,
     refresh: Pair<Coords, Double>? = null,
     cornerRadius: Dp = 0.dp,
     maskColor: Color = SnapColors.bg,
@@ -139,6 +144,8 @@ fun SpotMap(
     val startAt = remember { focus?.at ?: here ?: places.firstOrNull()?.at ?: SEOUL }
     val density = LocalDensity.current.density
     val face = remember { ResourcesCompat.getFont(ctx, R.font.pretendard_bold) ?: Typeface.DEFAULT_BOLD }
+    // The 동네 widget's map background: a copy of this map once the camera rests (image/MapCapture.kt).
+    val captureHook = remember { MapCaptureHook(ctx, lifecycle) }
 
     val view = remember {
         MapView(ctx).apply {
@@ -159,9 +166,12 @@ fun SpotMap(
                             true
                         }
                         // A move the app makes (following, focusing, fitting a route) reports no gesture; a hand does.
+                        kakaoMap.setOnCameraMoveStartListener { _, _ -> captureHook.cancel() }
                         kakaoMap.setOnCameraMoveEndListener { _, position, gesture ->
                             onRest(Coords(position.position.latitude, position.position.longitude), position.zoomLevel, gesture != GestureType.Unknown)
+                            captureHook.onRest(kakaoMap, this@apply)
                         }
+                        captureHook.onRest(kakaoMap, this@apply)
                         map = kakaoMap
                     }
 
@@ -184,6 +194,7 @@ fun SpotMap(
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) view.resume()
         onDispose {
             lifecycle.removeObserver(observer)
+            captureHook.cancel()
             view.finish()
         }
     }
@@ -219,6 +230,13 @@ fun SpotMap(
         val m = map ?: return@LaunchedEffect
         val f = focus ?: return@LaunchedEffect
         m.moveCamera(CameraUpdateFactory.newCenterPosition(LatLng.from(f.at.latitude, f.at.longitude), f.zoom ?: maxOf(m.zoomLevel, FOLLOW_ZOOM)), CameraAnimation.from(350))
+    }
+
+    LaunchedEffect(map, fit) {
+        val m = map ?: return@LaunchedEffect
+        val f = fit ?: return@LaunchedEffect
+        if (f.points.size < 2) return@LaunchedEffect
+        m.moveCamera(CameraUpdateFactory.fitMapPoints(f.points.map(::latLng).toTypedArray(), (ROUTE_FIT_DP * density).toInt()), CameraAnimation.from(350))
     }
 
     // A new route (a bundle opened, coupons toggled, the walking path arriving) brings all of it into view.

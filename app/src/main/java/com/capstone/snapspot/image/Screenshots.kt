@@ -20,7 +20,16 @@ data class PreparedShot(val fileUri: String)
 object Screenshots {
     private const val WIDTH = 1024
 
-    suspend fun prepare(ctx: Context, uri: Uri): PreparedShot = withContext(Dispatchers.IO) {
+    private fun dir(ctx: Context) = File(ctx.filesDir, "shots")
+
+    /** A copy this app already made (a screenshot shared earlier and read in the background), used as is. */
+    fun ownCopy(ctx: Context, uri: Uri): PreparedShot? {
+        if (uri.scheme != "file") return null
+        val file = File(uri.path ?: return null).canonicalFile
+        return PreparedShot(uri.toString()).takeIf { file.parentFile == dir(ctx).canonicalFile && file.isFile }
+    }
+
+    suspend fun prepare(ctx: Context, uri: Uri): PreparedShot = ownCopy(ctx, uri) ?: withContext(Dispatchers.IO) {
         try {
             val orientation = runCatching {
                 ctx.contentResolver.openInputStream(uri).use { stream ->
@@ -50,7 +59,7 @@ object Screenshots {
             } finally {
                 scaled.recycle()
             }
-            val dir = File(ctx.filesDir, "shots").apply { mkdirs() }
+            val dir = dir(ctx).apply { mkdirs() }
             val file = File(dir, "${UUID.randomUUID()}.jpg").apply { writeBytes(bytes) }
             PreparedShot(Uri.fromFile(file).toString())
         } finally {

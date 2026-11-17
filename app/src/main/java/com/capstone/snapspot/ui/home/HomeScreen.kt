@@ -49,12 +49,17 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetScaffoldState
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -64,6 +69,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
@@ -87,6 +95,14 @@ import com.capstone.snapspot.core.couponsForBrand
 import com.capstone.snapspot.core.dDay
 import com.capstone.snapspot.core.daysLeft
 import com.capstone.snapspot.core.distanceMeters
+import com.capstone.snapspot.core.hours
+import com.capstone.snapspot.core.MealWindow
+import com.capstone.snapspot.core.isMeal
+import com.capstone.snapspot.core.legSeconds
+import com.capstone.snapspot.core.mealWindowAt
+import com.capstone.snapspot.core.roundedTime
+import com.capstone.snapspot.core.schedule
+import com.capstone.snapspot.core.stayMinutes
 import com.capstone.snapspot.core.formatDistance
 import com.capstone.snapspot.core.limitBranches
 import com.capstone.snapspot.core.model.Coupon
@@ -111,6 +127,10 @@ import com.capstone.snapspot.ui.components.Segmented
 import com.capstone.snapspot.ui.components.SheetHandle
 import com.capstone.snapspot.ui.components.Shot
 import com.capstone.snapspot.ui.map.MapBranch
+import androidx.compose.ui.platform.LocalContext
+import android.widget.Toast
+import com.capstone.snapspot.core.fitAround
+import com.capstone.snapspot.ui.map.MapFit
 import com.capstone.snapspot.ui.map.MapPlace
 import com.capstone.snapspot.ui.map.SpotMap
 import com.capstone.snapspot.ui.map.brandTone
@@ -120,6 +140,11 @@ import com.capstone.snapspot.ui.theme.SnapShapes
 import com.capstone.snapspot.ui.theme.SnapSpace
 import com.capstone.snapspot.ui.theme.SnapType
 import kotlin.math.roundToInt
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class Tab { PLACES, COUPONS }
@@ -150,6 +175,8 @@ fun HomeScreen(
     vm: HomeViewModel,
     onCamera: () -> Unit,
     onGallery: () -> Unit,
+    /** Set while the clipboard holds an image the user has not added yet. */
+    onPaste: (() -> Unit)?,
     onStatus: () -> Unit,
     onSettings: () -> Unit,
     onCoupon: (String) -> Unit,
@@ -184,9 +211,14 @@ fun HomeScreen(
     var deletingCoupon by remember { mutableStateOf<Coupon?>(null) }
     // The place whose card is up over the map, after its pin was tapped.
     var info by remember { mutableStateOf<String?>(null) }
+    val ctx = LocalContext.current
+    /** Which gifticon branches the map draws: every brand's nearest (the default), one brand's key, or none. */
+    var branchView by rememberSaveable { mutableStateOf(BRANCHES_ALL) }
     val listState = rememberLazyListState()
     val sheet = rememberBottomSheetScaffoldState()
     val now = System.currentTimeMillis()
+    // Nothing else recomposes a course left open: its "leaving now" times follow this clock.
+    val clock = minuteClock()
     val near = nearPlaces(places, here, now)
     val header = listHeader(perms.alertsOn, bundleItems.isNotEmpty())
     val scope = rememberCoroutineScope()
@@ -211,6 +243,10 @@ fun HomeScreen(
     // An open bundle numbers its stops in walking order; coupon stops are the branch the route picked.
     val stops = open?.let { routeStops(it) }.orEmpty()
     val numberOf = stops.mapIndexedNotNull { i, st -> st.placeId?.let { it to i + 1 } }.toMap()
+    // Leaving now: when the course reaches each stop, by the street path's time once TMAP answers.
+    val visits = open?.let { o ->
+        schedule(clock, legSeconds(o.start, stops.map { it.at }, walks[o.walkKey]?.seconds), stops.map { stayMinutes(it.category, it.placeId == null) })
+    }.orEmpty()
     // Follows the streets once TMAP answers, straight lines until then.
     val walked = open?.let { walks[it.walkKey]?.line }
     // A place whose end date has passed stays in the list but leaves the map.
@@ -227,12 +263,28 @@ fun HomeScreen(
     }
     val routeLine = if (open == null) emptyList() else walked ?: open.line
     // Gifticon branches: the alert plan's around the user plus what the map looked up where it was looking,
-    // drawn only near the user (while following) or the map's center, the nearest few of each brand.
+    // drawn only near the user (while following) or the map's center: each brand's nearest, or one brand's few.
     val urgentBrands = coupons.filter { it.urgent }.map { brandKey(it.coupon.brand) }.toSet()
     val branchPins: Map<String, Pair<Coords, Boolean>> =
         found.mapValues { (id, b) -> Coords(b.latitude, b.longitude) to (brandKeyOfRegion(id) in urgentBrands) } +
             win?.branches.orEmpty().mapValues { (_, b) -> Coords(b.latitude, b.longitude) to b.urgent }
-    val shown = limitBranches(branchPins.mapValues { it.value.first }, if (following) here else camera?.first ?: here)
+    // One chip per brand of an unused gifticon, in the list's order (expiring first).
+    val brands = coupons.filter { it.active }.map { brandKey(it.coupon.brand) to it.coupon.brand }.distinctBy { it.first }
+    val view = branchView.takeIf { v -> v == BRANCHES_NONE || v == BRANCHES_ALL || brands.any { it.first == v } } ?: BRANCHES_ALL
+    val shown = if (view == BRANCHES_NONE) emptySet() else limitBranches(
+        branchPins.mapValues { it.value.first }, if (following) here else camera?.first ?: here, view.takeIf { it != BRANCHES_ALL },
+    )
+    // Spreading a brand also zooms the map, around the same center, until its nearest branches all show.
+    var fit by remember { mutableStateOf<MapFit?>(null) }
+    fun spreadBrand(key: String) {
+        branchView = key
+        val center = if (following) here else camera?.first ?: here
+        val spot = center?.let { c ->
+            limitBranches(branchPins.mapValues { it.value.first }, c, key).mapNotNull { branchPins[it]?.first }
+        }.orEmpty()
+        if (center != null && spot.isNotEmpty()) fit = MapFit(fitAround(center, spot), System.nanoTime())
+        if (vm.takeSpreadHint()) Toast.makeText(ctx, "같은 핀을 한 번 더 누르면 기프티콘을 열어요", Toast.LENGTH_SHORT).show()
+    }
     val mapBranches = branchPins.filterKeys { it in shown }.map { (id, v) ->
         MapBranch(id, v.first, v.second, here?.let { distanceMeters(it, v.first) <= BRANCH_RADIUS_M } == true, tones[brandKeyOfRegion(id)] ?: 0)
     }
@@ -357,6 +409,14 @@ fun HomeScreen(
                         item(key = "route-start") {
                             RouteStartNotice(open.start != null, locationKnown = here != null)
                         }
+                        visits.lastOrNull()?.let { last ->
+                            item(key = "route-times") {
+                                Text(
+                                    "지금 출발하면 ${clockText(last.leaveAt)}쯤 끝나요. 머무는 시간은 어림한 값이에요.",
+                                    style = SnapType.meta, modifier = Modifier.padding(start = 4.dp, top = SnapSpace.gap, bottom = SnapSpace.gap),
+                                )
+                            }
+                        }
                         if (open.couponsLoading) item(key = "bundle-loading") {
                             Notice("이 코스에서 쓸 기프티콘 지점을 찾고 있어요.", modifier = Modifier.padding(bottom = SnapSpace.gap))
                         }
@@ -370,6 +430,9 @@ fun HomeScreen(
                             val p = places.firstOrNull { it.id == st.placeId }
                             StopRow(
                                 i + 1, st, p, near = p != null && p.id in near, tone = tones[brandKey(st.brand.orEmpty())] ?: 0, shape = groupShape(i, stops.size),
+                                arriveAt = visits.getOrNull(i)?.arriveAt,
+                                // Auto sort moved this restaurant to a meal time: its chip says why when tapped.
+                                mealMoved = open.selection?.mealFits.orEmpty().any { it.placeId == st.placeId },
                                 onClick = p?.let { { vm.focusOn(it.id); showMap() } },
                             )
                         }
@@ -396,6 +459,7 @@ fun HomeScreen(
                     branches = mapBranches,
                     here = here,
                     focus = focus,
+                    fit = fit,
                     modifier = Modifier.fillMaxSize(),
                     route = routeLine,
                     padBottom = peek,
@@ -408,7 +472,10 @@ fun HomeScreen(
                             else -> brandKeyOfRegion(id)
                         }
                         val gift = brand?.let { couponsForBrand(coupons.map { it.coupon }, it, now).firstOrNull() }
+                        // A branch pin first spreads out its brand's nearby branches; tapped again, it opens the gifticon.
+                        val spread = !id.startsWith("route-") && brand != null && view != brand && brands.any { it.first == brand }
                         when {
+                            spread -> spreadBrand(brand!!)
                             gift != null -> onCoupon(gift.id)
                             places.any { it.id == id } -> { tab = Tab.PLACES; vm.focusOn(id); info = id }
                             else -> vm.focusOn(id)
@@ -451,10 +518,17 @@ fun HomeScreen(
                         modifier = Modifier.size(20.dp),
                     )
                 }
+                val withChips = openBundle == null && brands.isNotEmpty()
+                if (withChips) {
+                    BrandChips(
+                        brands, view, tones, onPick = { v -> if (v == BRANCHES_ALL || v == BRANCHES_NONE) branchView = v else spreadBrand(v) },
+                        modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(top = 60.dp, end = 64.dp),
+                    )
+                }
                 // After moving the map by hand far from the last search: look up gifticon branches there.
                 val rest = camera
-                if (openBundle == null && !following && rest != null && coupons.any { it.active }) {
-                    val chip = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 64.dp)
+                if (openBundle == null && !following && rest != null && coupons.any { it.active } && view != BRANCHES_NONE) {
+                    val chip = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = if (withChips) 112.dp else 64.dp)
                     if (rest.second < MAP_MIN_SEARCH_ZOOM) {
                         FloatingChip(chip) { Text("지도를 확대하면 지점을 찾을 수 있어요", style = SnapType.label) }
                     } else if (needsMapSearch(searchAt, rest.first)) {
@@ -468,7 +542,7 @@ fun HomeScreen(
             }
         }
         if (openBundle == null) {
-            PhotoSourceFab(onCamera = onCamera, onGallery = onGallery)
+            PhotoSourceFab(onCamera = onCamera, onGallery = onGallery, onPaste = onPaste)
         }
         places.firstOrNull { it.id == info }?.let { p ->
             val bundle = bundleItems.firstOrNull { b -> b.bundle.places.any { it.id == p.id } }
@@ -489,11 +563,12 @@ fun HomeScreen(
                 originalIds = source.bundle.places.map { it.id }.toSet(),
                 initialIds = request.initialIds,
                 initialOrderedPlaceIds = request.initialOrderedPlaceIds,
+                initialMealFits = request.initialMealFits,
                 here = here,
-                now = now,
+                now = clock,
                 onDismiss = vm::dismissRoutePlacePicker,
-                onApply = { ids ->
-                    vm.applyRoutePlaces(ids).also { applied ->
+                onApply = { ids, mealFits ->
+                    vm.applyRoutePlaces(ids, mealFits).also { applied ->
                         if (applied) showMap()
                     }
                 },
@@ -723,14 +798,14 @@ private fun TicketRow(item: CouponItem, tone: Int, now: Long, shape: Shape, onCl
 }
 
 /** One stop of an open bundle's route: a saved place, or the branch picked for a coupon brand. */
-private class RouteStop(val placeId: String?, val name: String, val at: Coords, val brand: String? = null)
+private class RouteStop(val placeId: String?, val name: String, val at: Coords, val brand: String? = null, val category: String = "")
 
 private fun routeStops(b: BundleItem): List<RouteStop> = b.route.order.indices.map { i ->
     val s = b.route.order[i]
     val k = b.route.picks[i]
     if (s < b.routePlaces.size) {
         val p = b.routePlaces[s]
-        RouteStop(p.id, p.name, Coords(p.latitude, p.longitude))
+        RouteStop(p.id, p.name, Coords(p.latitude, p.longitude), category = p.category)
     } else {
         val cs = b.coupons[s - b.routePlaces.size]
         val br = cs.branches[k]
@@ -739,7 +814,7 @@ private fun routeStops(b: BundleItem): List<RouteStop> = b.route.order.indices.m
 }
 
 @Composable
-private fun StopRow(number: Int, stop: RouteStop, place: Place?, near: Boolean, tone: Int, shape: Shape, onClick: (() -> Unit)?) {
+private fun StopRow(number: Int, stop: RouteStop, place: Place?, near: Boolean, tone: Int, shape: Shape, arriveAt: Long?, mealMoved: Boolean, onClick: (() -> Unit)?) {
     Row(
         Modifier.fillMaxWidth().clip(shape).background(SnapColors.surface)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
@@ -751,11 +826,74 @@ private fun StopRow(number: Int, stop: RouteStop, place: Place?, near: Boolean, 
         if (place != null) Shot(place.imageUri, 40.dp, 40.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(stop.name, style = SnapType.title.copy(fontSize = 15.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(if (place != null) place.category else "기프티콘 · ${stop.brand.orEmpty()}", style = SnapType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // With times on the row, say how long the stop is taken to last: the gap to the next time is mostly this.
+            val stay = if (arriveAt != null) "${stayMinutes(stop.category, place == null)}분 머묾" else null
+            val kind = if (place != null) place.category.takeIf { it.isNotBlank() } else "기프티콘 · ${stop.brand.orEmpty()}"
+            Text(listOfNotNull(kind, stay).joinToString(" · "), style = SnapType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (near) NearChip()
+        if (arriveAt != null) Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("${clockText(arriveAt)}쯤", style = SnapType.label, maxLines = 1)
+            // A restaurant the course reaches at lunch or dinner says so.
+            val meal = if (place != null && isMeal(stop.category)) mealWindowAt(arriveAt) else null
+            if (meal != null) MealChip(meal, mealMoved)
+        }
     }
 }
+
+/**
+ * "ⓘ 점심 시간" under a restaurant's arrival. Tapping it says what the meal time is and, when auto
+ * sort moved the stop for it, that the order is not the shortest one. Plain, not lime: lime stays
+ * "near you right now" (NearChip).
+ */
+@Composable
+private fun MealChip(meal: MealWindow, moved: Boolean) {
+    var open by remember { mutableStateOf(false) }
+    val below = with(LocalDensity.current) { 32.dp.roundToPx() }
+    Box {
+        Row(
+            Modifier.clip(SnapShapes.small).background(SnapColors.bg)
+                .clickable(onClickLabel = "${meal.name} 시간 설명 보기") { open = !open }
+                .padding(start = 6.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Outlined.Info, contentDescription = null, tint = SnapColors.ink2, modifier = Modifier.size(14.dp))
+            Text("${meal.name} 시간", style = SnapType.meta.copy(fontWeight = FontWeight.Bold, color = SnapColors.ink), maxLines = 1)
+        }
+        if (open) Popup(
+            alignment = Alignment.TopEnd, offset = IntOffset(0, below),
+            onDismissRequest = { open = false }, properties = PopupProperties(focusable = true),
+        ) {
+            Text(
+                mealChipText(meal, moved), style = SnapType.meta.copy(color = SnapColors.surface),
+                modifier = Modifier.widthIn(max = 260.dp).shadow(6.dp, SnapShapes.small).clip(SnapShapes.small)
+                    .background(SnapColors.ink).padding(horizontal = 12.dp, vertical = 10.dp),
+            )
+        }
+    }
+}
+
+internal fun mealChipText(meal: MealWindow, moved: Boolean): String =
+    if (moved) "${meal.name} 시간(${meal.hours})에 도착하도록 순서를 조정했어요. 가장 짧은 순서와는 달라요."
+    else "${meal.name} 시간(${meal.hours})에 도착해요."
+
+/** The time now, read again whenever the minute changes. */
+@Composable
+private fun minuteClock(): Long {
+    val time by produceState(System.currentTimeMillis()) {
+        while (true) {
+            delay(60_000L - System.currentTimeMillis() % 60_000L)
+            value = System.currentTimeMillis()
+        }
+    }
+    return time
+}
+
+/** An estimated time to the nearest five minutes, the way people say it ("오후 12:10", "오후 5:35"). */
+private fun clockText(at: Long): String =
+    CLOCK.format(Instant.ofEpochMilli(roundedTime(at)).atZone(ZoneId.systemDefault()))
+
+private val CLOCK = DateTimeFormatter.ofPattern("a h:mm", Locale.KOREAN)
 
 /** Route numbers match the map: ink circle with a lime digit for places, a square in the brand's color for coupon branches. */
 @Composable
@@ -785,5 +923,47 @@ private fun BundleCard(b: BundleItem, modifier: Modifier, onOpen: () -> Unit) {
             style = SnapType.meta.copy(fontWeight = FontWeight.ExtraBold, color = SnapColors.lime),
             modifier = Modifier.clip(SnapShapes.small).background(SnapColors.ink).padding(horizontal = 10.dp, vertical = 8.dp),
         )
+    }
+}
+
+private const val BRANCHES_NONE = "none"
+private const val BRANCHES_ALL = "all"
+
+/**
+ * Chips over the map for gifticon branches: 가까운 곳 (each brand's nearest, the default), one brand (its nearest few),
+ * or 표시 안 함. Scrolls sideways when there are many brands; a brand chip's dot matches its pins.
+ */
+@Composable
+private fun BrandChips(
+    brands: List<Pair<String, String>>, view: String, tones: Map<String, Int>, onPick: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyRow(
+        modifier, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        item { BrandChip("가까운 곳", null, view == BRANCHES_ALL) { onPick(BRANCHES_ALL) } }
+        items(brands, key = { it.first }) { (key, name) ->
+            BrandChip(name, brandTone(tones[key] ?: 0), view == key) { onPick(if (view == key) BRANCHES_ALL else key) }
+        }
+        item { BrandChip("표시 안 함", null, view == BRANCHES_NONE) { onPick(BRANCHES_NONE) } }
+    }
+}
+
+@Composable
+private fun BrandChip(label: String, dot: androidx.compose.ui.graphics.Color?, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.height(36.dp).shadow(3.dp, SnapShapes.card).clip(SnapShapes.card)
+            .background(if (selected) SnapColors.ink else SnapColors.surface)
+            .clickable(role = Role.Tab, onClick = onClick)
+            .semantics { this.selected = selected }
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (dot != null) {
+            Box(Modifier.size(10.dp).clip(CircleShape).background(dot).border(1.5.dp, SnapColors.surface, CircleShape))
+            Gap(6.dp)
+        }
+        Text(label, style = SnapType.label.copy(color = if (selected) SnapColors.lime else SnapColors.ink), maxLines = 1)
     }
 }
