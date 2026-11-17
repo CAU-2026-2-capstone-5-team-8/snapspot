@@ -36,7 +36,19 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="snapspot" />
             </intent-filter>
-            <!-- Screenshots shared from other apps go straight into the add flow. -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+        </activity>
+
+        <!-- Screenshots shared from other apps are read in the background; the sender stays on screen. -->
+        <activity
+            android:name=".share.ShareActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter android:label="SnapSpot에 저장">
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
@@ -71,6 +83,55 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
+        </receiver>
+
+        <!-- Home-screen widgets (Glance). -->
+        <receiver
+            android:name=".ui.widget.ExpiringWidgetReceiver"
+            android:exported="true"
+            android:label="기프티콘">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/expiring_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".ui.widget.NearbyWidgetReceiver"
+            android:exported="true"
+            android:label="동네">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/nearby_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".ui.widget.QuickWidgetReceiver"
+            android:exported="true"
+            android:label="빠른 실행">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/quick_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".ui.widget.AlertWidgetReceiver"
+            android:exported="true"
+            android:label="알림">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/alert_widget_info" />
         </receiver>
 
         <!-- Expedited geofence work runs as a foreground service on Android 11 and below. -->

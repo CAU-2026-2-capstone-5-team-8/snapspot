@@ -199,14 +199,14 @@ class TasteGroupsTest {
     }
 
     @Test
-    fun `small parks by name come after the real parks`() = runTest {
+    fun `playgrounds and rest spots by name are not suggested`() = runTest {
         val park = "여행 > 공원 > 도시근린공원"
         val walks = listOf(save("서울숲", park), save("올림픽공원", park), save("선유도", park))
         val cands = listOf(
             doc("햇님어린이공원", park, 0.001), doc("역앞쉼터", park, 0.0015), doc("큰근린공원", park, 0.004), doc("호수공원", park, 0.005),
         ) + others()
         val out = pickSuggestions(here, walks, cands)
-        assertEquals(listOf("큰근린공원", "호수공원", "햇님어린이공원"), out.map { it.name }, out.toString())
+        assertEquals(listOf("큰근린공원", "호수공원"), out.map { it.name }, out.toString())
         assertTrue(smallPark(doc("엄지어린이공원", park)) && !smallPark(doc("어린이대공원 카페", "음식점 > 카페")))
     }
 

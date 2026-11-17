@@ -15,11 +15,17 @@
  *
  *   ./gradlew :app:testDebugUnitTest -PtasteLive                   # prints the report
  *   ./gradlew :app:testDebugUnitTest -PtasteLive -PtasteLiveWrite  # also writes docs/taste-live.md
+ *   ./gradlew :app:testDebugUnitTest -PtasteLive -PtasteLiveOffline  # no Gemini call: rule and human sheet only
+ *
+ * Gemini answers (embeddings, judging) are cached in app/build/sim-cache, so a rerun with the same
+ * inputs calls Gemini only for what changed.
  */
 package com.capstone.snapspot.sim
 
 import com.capstone.snapspot.core.CategoryScorer
 import com.capstone.snapspot.core.Coords
+import com.capstone.snapspot.core.ParkTable
+import com.capstone.snapspot.core.isSmall
 import com.capstone.snapspot.core.Embedder
 import com.capstone.snapspot.core.EmbeddingScorer
 import com.capstone.snapspot.core.KakaoApi
@@ -58,7 +64,10 @@ import java.io.File
 import java.time.LocalDate
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import kotlin.random.Random
+import com.capstone.snapspot.net.GEMINI_EMBED_MODEL
 
 /**
  * [single]: one theme, counted in the overlap between users. [resolve]: false for places typed in by
@@ -161,11 +170,40 @@ private class MemoKakao(private val inner: KakaoApi) : KakaoApi {
     override suspend fun address(query: String) = inner.address(query)
 }
 
-private class MemoEmbedder(private val gemini: GeminiClient) : Embedder {
-    val memo = HashMap<String, FloatArray>()
+/**
+ * Gemini answers kept on disk (app/build/sim-cache, gone with `clean`), so a rerun with the same
+ * inputs sends nothing: a text is embedded once, a judging prompt asked once.
+ */
+private class DiskCache(dir: String) {
+    private val root = File(dir.ifEmpty { "build/sim-cache" }).apply { mkdirs() }
+    private fun file(kind: String, key: String): File {
+        val h = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        return File(root, "$kind-$h")
+    }
+    fun get(kind: String, key: String): ByteArray? = file(kind, key).takeIf { it.isFile }?.readBytes()
+    fun put(kind: String, key: String, value: ByteArray) = file(kind, key).writeBytes(value)
+}
+
+private fun FloatArray.toBytes(): ByteArray = ByteBuffer.allocate(4 * size).also { b -> forEach { b.putFloat(it) } }.array()
+private fun ByteArray.toFloats(): FloatArray = ByteBuffer.wrap(this).let { b -> FloatArray(size / 4) { b.getFloat() } }
+
+/** One for the whole run (the same saves and candidates come up in every spot), backed by [DiskCache]. */
+private class MemoEmbedder(private val gemini: GeminiClient, private val cache: DiskCache) : Embedder {
+    private val memo = HashMap<String, FloatArray>()
+    /** Texts actually sent to Gemini in this run. */
+    var sent = 0
+        private set
     override suspend fun embed(texts: List<String>): List<FloatArray> {
-        val missing = texts.distinct().filter { it !in memo }
-        if (missing.isNotEmpty()) missing.zip(gemini.embed(missing)).forEach { (t, v) -> memo[t] = v }
+        val unique = texts.distinct()
+        for (t in unique) if (t !in memo) cache.get("embed", "$GEMINI_EMBED_MODEL\u0000$t")?.let { memo[t] = it.toFloats() }
+        val missing = unique.filter { it !in memo }
+        if (missing.isNotEmpty()) {
+            sent += missing.size
+            missing.zip(gemini.embed(missing)).forEach { (t, v) ->
+                memo[t] = v
+                cache.put("embed", "$GEMINI_EMBED_MODEL\u0000$t", v.toBytes())
+            }
+        }
         return texts.map { memo.getValue(it) }
     }
 }
@@ -196,14 +234,23 @@ private fun humanLabels(): Map<Triple<String, String, String>, String> {
 }
 
 /** A Gemini model picking, blind, which places suit a user. Measurement only. */
-private class BlindJudge(private val key: String, private val model: String, private val http: OkHttpClient) {
+private class BlindJudge(private val key: String, private val model: String, private val http: OkHttpClient, private val cache: DiskCache) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    /** One more try after a timeout or a server error. */
-    fun pick(user: LiveUser, places: List<Pair<String, String>>): Set<Int> = runCatching { ask(user, places) }.getOrElse { ask(user, places) }
+    /** Prompts actually sent to Gemini in this run. */
+    var asked = 0
+        private set
 
-    private fun ask(user: LiveUser, places: List<Pair<String, String>>): Set<Int> {
-        val prompt = buildString {
+    /** The same prompt is answered from [cache]; one more try after a timeout or a server error. */
+    fun pick(user: LiveUser, places: List<Pair<String, String>>): Set<Int> {
+        val prompt = prompt(user, places)
+        val answer = cache.get("judge", "$model\u0000$prompt")?.toString(Charsets.UTF_8)
+            ?: runCatching { ask(prompt) }.getOrElse { ask(prompt) }.also { cache.put("judge", "$model\u0000$prompt", it.toByteArray(Charsets.UTF_8)) }
+        return json.parseToJsonElement(answer).jsonArray.map { it.jsonPrimitive.int - 1 }.toSet()
+    }
+
+    private fun prompt(user: LiveUser, places: List<Pair<String, String>>): String =
+        buildString {
             appendLine("어떤 사람에게 근처 장소를 추천하려고 해요. 이 사람에게 맞는 장소의 번호만 고르세요.")
             appendLine("이 사람: ${user.about}")
             appendLine("이 사람이 저장해 둔 곳: ${user.saves.joinToString(", ") { it.first }}")
@@ -211,6 +258,10 @@ private class BlindJudge(private val key: String, private val model: String, pri
             places.forEachIndexed { i, (name, cat) -> appendLine("${i + 1}. $name ($cat)") }
             appendLine("이 사람이 가 보고 싶어 할 만한 곳이면 고르고, 취향과 거리가 멀면 고르지 마세요. 번호 배열만 JSON으로 답하세요.")
         }
+
+    /** Gemini's answer text: a JSON array of 1-based numbers. */
+    private fun ask(prompt: String): String {
+        asked++
         val body = buildJsonObject {
             putJsonArray("contents") { add(buildJsonObject { put("role", "user"); putJsonArray("parts") { add(buildJsonObject { put("text", prompt) }) } }) }
             putJsonObject("generationConfig") {
@@ -227,8 +278,7 @@ private class BlindJudge(private val key: String, private val model: String, pri
         http.newCall(req).execute().use { res ->
             val raw = res.body?.string().orEmpty()
             check(res.isSuccessful) { "판정 요청 실패 (${res.code}): ${raw.take(200)}" }
-            val text = json.parseToJsonElement(raw).jsonObject["candidates"]!!.jsonArray[0].jsonObject["content"]!!.jsonObject["parts"]!!.jsonArray[0].jsonObject["text"]!!.jsonPrimitive.content
-            return json.parseToJsonElement(text).jsonArray.map { it.jsonPrimitive.int - 1 }.toSet()
+            return json.parseToJsonElement(raw).jsonObject["candidates"]!!.jsonArray[0].jsonObject["content"]!!.jsonObject["parts"]!!.jsonArray[0].jsonObject["text"]!!.jsonPrimitive.content
         }
     }
 }
@@ -243,12 +293,17 @@ class TasteLive {
         assumeTrue(System.getProperty("taste.live.run") == "true")
         val gKey = System.getProperty("taste.key").orEmpty()
         val kKey = System.getProperty("taste.kakao").orEmpty()
-        assumeTrue(gKey.isNotEmpty() && kKey.isNotEmpty(), "GEMINI_API_KEY와 KAKAO_REST_KEY가 있어야 해요.")
+        // -PtasteLiveOffline: no Gemini at all (no blind judge, no embedding method), rule and human sheet only.
+        val useGemini = System.getProperty("taste.live.gemini") != "false"
+        assumeTrue(kKey.isNotEmpty() && (gKey.isNotEmpty() || !useGemini), "KAKAO_REST_KEY가 있어야 해요 (Gemini를 쓰면 GEMINI_API_KEY도).")
         val http = OkHttpClient.Builder().callTimeout(120, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS).build()
         val raw = KakaoHttp(kKey, http)
         val gemini = GeminiClient(gKey, "unused", http, timeoutMs = 60_000)
         val judgeModel = System.getProperty("taste.judge.model").orEmpty().ifEmpty { "gemini-3.5-flash" }
-        val judge = BlindJudge(gKey, judgeModel, http)
+        val cache = DiskCache(System.getProperty("sim.cache").orEmpty())
+        val judge = BlindJudge(gKey, judgeModel, http, cache)
+        val embedder = MemoEmbedder(gemini, cache)
+        val methods = if (useGemini) Method.entries else Method.entries - Method.EMBED
 
         // Saved places found on Kakao as the app does when saving: real ids, coordinates and category paths.
         val savesOf = USERS.associateWith { user ->
@@ -262,9 +317,9 @@ class TasteLive {
         val runs = mutableListOf<Run>()
         for ((spot, at) in SPOTS) {
             val kakao = MemoKakao(raw)
-            for (user in USERS) for (m in Method.entries) {
+            for (user in USERS) for (m in methods) {
                 val saves = savesOf.getValue(user)
-                val scorer: TasteScorer = if (m == Method.EMBED) EmbeddingScorer(MemoEmbedder(gemini)) else CategoryScorer
+                val scorer: TasteScorer = if (m == Method.EMBED) EmbeddingScorer(embedder) else CategoryScorer
                 tasteCandidates(at, tasteSaves(saves), kakao) // Kakao answers cached first, so the time below is the method's own
                 val t0 = System.nanoTime()
                 val shown = suggestNearby(at, saves, kakao, scorer, minSimilarity = if (m == Method.FLOOR) 0.7 else 0.0)
@@ -277,7 +332,7 @@ class TasteLive {
         // Blind judging: per user and spot, both methods' suggestions shuffled together, no labels.
         val judged = HashMap<Pair<Run, String>, Boolean>()
         val rnd = Random(7)
-        for ((spot, _) in SPOTS) for (user in USERS) {
+        if (useGemini) for ((spot, _) in SPOTS) for (user in USERS) {
             val both = runs.filter { it.spot == spot && it.user === user }
             val places = both.flatMap { it.shown }.distinctBy { it.kakaoId }.shuffled(rnd)
             if (places.isEmpty()) continue
@@ -285,9 +340,54 @@ class TasteLive {
             for (r in both) for (s in r.shown) judged[r to s.kakaoId] = places.indexOfFirst { it.kakaoId == s.kakaoId } in picked
         }
 
+        if (!useGemini) {
+            println(offlineReport(runs)) // never written over docs/taste-live.md: it has no blind judge
+            return@runBlocking
+        }
         val report = report(runs, judged, judgeModel)
         println(report)
+        println("Gemini에 보낸 것: 임베딩 ${embedder.sent}개 문장, 판정 ${judge.asked}번 (나머지는 캐시)")
         if (System.getProperty("taste.live.write") == "true") File(System.getProperty("taste.live.out")).writeText(report)
+    }
+
+    /** The report without Gemini: category rule, human answer sheet, and what kinds each taste got. */
+    private fun offlineReport(runs: List<Run>): String = buildString {
+        val ms = Method.entries.filter { m -> runs.any { it.method == m } }
+        val sums = ms.map { m -> Summary(runs.filter { it.method == m }, emptyMap()) }
+        fun row(label: String, f: (Summary) -> String) = appendLine("| $label | ${sums.joinToString(" | ") { f(it) }} |")
+        appendLine("## 취향 추천 실측, Gemini 없이 (${LocalDate.now()})")
+        appendLine()
+        appendLine("블라인드 판정과 Gemini 임베딩 방식은 뺐어요. 분류 규칙과 사람 판정 정답표로만 봐요.")
+        appendLine()
+        appendLine("| 지표 | ${ms.joinToString(" | ") { it.label }} |")
+        appendLine("|---|${ms.joinToString("") { "---:|" }}")
+        row("취향 적중률: 분류 규칙") { "${pct(it.rule, it.shown)} (${it.rule}/${it.shown})" }
+        if (sums[0].human.isNotEmpty()) row("사람 판정 정답표: 괜찮아요 / 애매·아니에요 / 표에 없음") { "${it.humanOk} / ${it.humanNot} / ${it.humanNone}곳" }
+        row("추천이 하나도 없던 경우") { "${it.empty}/${it.n}번" }
+        row("취향이 여럿인 사용자: 취향마다 하나 이상 나온 경우") { "${it.covered}/${it.multi.size}번" }
+        row("추천 3곳의 종류 수 (평균)") { f1(it.kinds) }
+        appendLine()
+        appendLine("### 취향마다 뜬 종류 (카카오 분류 단계, 앱)")
+        appendLine()
+        for (u in USERS) {
+            val kinds = runs.filter { it.method == Method.CATEGORY && it.user === u }.flatMap { r -> r.shown.map { it.category } }
+                .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }
+            appendLine("- ${u.label}: ${kinds.joinToString(", ") { "${it.key} ${it.value}" }.ifEmpty { "(없음)" }}")
+        }
+        // Parks each walker got, with the city park table's row (kind, area) when it has one.
+        val human = humanLabels()
+        appendLine()
+        appendLine("### 산책·공원 취향이 받은 공원 (공원 표: 종류·면적)")
+        appendLine()
+        appendLine("| 동네 | 추천 | 공원 표 | 사람 |")
+        appendLine("|---|---|---|---|")
+        for (r in runs.filter { it.method == Method.CATEGORY && "공원" in it.user.label }) {
+            for (s in r.shown) {
+                val row = ParkTable.match(s.name, Coords(s.latitude, s.longitude))
+                val info = row?.let { "${it.name}: ${it.kind} ${String.format(Locale.ROOT, "%,.0f", it.area)}㎡${if (it.isSmall()) " (작음)" else ""}" } ?: "없음"
+                appendLine("| ${r.spot} | ${s.name} (${s.category}) | $info | ${human[Triple(r.spot, r.user.label, s.name)] ?: "-"} |")
+            }
+        }
     }
 
     private class Summary(val rs: List<Run>, judged: Map<Pair<Run, String>, Boolean>) {

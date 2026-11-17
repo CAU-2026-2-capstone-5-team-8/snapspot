@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_gallery_short">갤러리에서 넣기</string>
+    <string name="shortcut_gallery_long">갤러리에서 캡처 넣기</string>
+    <string name="shortcut_camera_short">사진 찍어 넣기</string>
+    <string name="shortcut_camera_long">사진 찍어서 넣기</string>
+</resources>

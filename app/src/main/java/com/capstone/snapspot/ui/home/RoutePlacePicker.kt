@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,7 +62,10 @@ import com.capstone.snapspot.core.MIN_ROUTE_PLACES
 import com.capstone.snapspot.core.model.Place
 import com.capstone.snapspot.core.moveRoutePlace
 import com.capstone.snapspot.core.placeEnded
-import com.capstone.snapspot.core.recommendRouteOrder
+import com.capstone.snapspot.core.MealFit
+import com.capstone.snapspot.core.hours
+import com.capstone.snapspot.core.mealWindow
+import com.capstone.snapspot.core.recommendTimedOrder
 import com.capstone.snapspot.core.walkingRouteStart
 import com.capstone.snapspot.ui.components.IconTap
 import com.capstone.snapspot.ui.components.PrimaryButton
@@ -74,12 +78,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
+/** [MealFit]s across a rotation, next to the saved draft order they explain. */
+private val MealFitsSaver = listSaver<List<MealFit>, String>(
+    save = { fits -> fits.flatMap { listOf(it.placeId, it.meal) } },
+    restore = { saved -> saved.chunked(2).map { (placeId, meal) -> MealFit(placeId, meal) } },
+)
+
 /** Selection and drag order are drafts until confirmed; dismissing preserves the previous course. */
 @Composable
 internal fun RoutePlacePicker(
     requestId: Long, places: List<Place>, originalIds: Set<String>, initialIds: Set<String>,
-    initialOrderedPlaceIds: List<String>, here: Coords?, now: Long,
-    onDismiss: () -> Unit, onApply: (List<String>) -> Boolean,
+    initialOrderedPlaceIds: List<String>, initialMealFits: List<MealFit>, here: Coords?, now: Long,
+    onDismiss: () -> Unit, onApply: (List<String>, List<MealFit>) -> Boolean,
 ) {
     val available = remember(places, originalIds, now / 60_000L) {
         places.filterNot { placeEnded(it, now) }.distinctBy { it.id }
@@ -92,29 +102,41 @@ internal fun RoutePlacePicker(
     var appliedSortRequest by remember(requestId) { mutableIntStateOf(0) }
     var sorting by remember(requestId) { mutableStateOf(false) }
     var error by remember(requestId) { mutableStateOf<String?>(null) }
+    // The restaurants auto sort moved to a meal time: why this order is not the shortest one. A course
+    // reopened unchanged keeps its reasons; they go once the user picks or orders by hand.
+    var mealFits by rememberSaveable(requestId, stateSaver = MealFitsSaver) { mutableStateOf(initialMealFits) }
     val orderedIds = chosen.distinct().filter { it in byId }
     val selected = orderedIds.map { byId.getValue(it) }
     val excluded = available.filter { it.id !in orderedIds }
     val list = rememberLazyListState()
+    val mealNote = mealFits.firstOrNull { it.placeId in orderedIds }?.let { fit ->
+        val hours = mealWindow(fit.meal)?.hours.orEmpty()
+        "${fit.meal} 시간($hours)에 맞게 '${byId[fit.placeId]?.name.orEmpty()}' 순서를 ${orderedIds.indexOf(fit.placeId) + 1}번으로 추천했어요."
+    }
 
     // A late first GPS fix may improve the default. A tap or drag freezes the user's draft order.
-    LaunchedEffect(requestId, selected.map { it.id }.toSet(), here, userOrdered, sortRequest) {
+    // The suggestion leaves "now": a new minute can change which order still reaches a meal time.
+    LaunchedEffect(requestId, selected.map { it.id }.toSet(), here, userOrdered, sortRequest, now / 60_000L) {
         if (userOrdered) { sorting = false; return@LaunchedEffect }
         sorting = true
         try {
-            val recommended = withContext(Dispatchers.Default) { recommendRouteOrder(selected, here) }
+            // Leaving now: a restaurant is moved to lunch or dinner when a short detour gets it there.
+            val timed = withContext(Dispatchers.Default) { recommendTimedOrder(selected, here, now) }
+            val recommended = timed.order
             // A fresh location may update the suggestion while the user browses other saved places.
             // Preserve that viewport; explicitly asking to sort/reset still reveals the first place.
             if (sortRequest != appliedSortRequest || !list.canScrollBackward && !list.isScrollInProgress) {
                 list.requestScrollToItem(0)
             }
             chosen = recommended
+            mealFits = timed.movedFits
             appliedSortRequest = sortRequest
         }
         finally { if (isActive) sorting = false }
     }
     val move: (String, String) -> Unit = { from, to ->
         userOrdered = true
+        mealFits = emptyList()
         // Keep the viewport at the same slot instead of anchoring it to a row whose index moved.
         list.requestScrollToItem(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
         chosen = moveRoutePlace(orderedIds, from, to)
@@ -123,6 +145,7 @@ internal fun RoutePlacePicker(
     val drag = rememberRouteOrderDragState(list, orderedIds, move)
     val toggle: (String) -> Unit = { id ->
         userOrdered = true
+        mealFits = emptyList()
         chosen = if (id in orderedIds) orderedIds - id else orderedIds + id
         error = null
     }
@@ -159,6 +182,7 @@ internal fun RoutePlacePicker(
                 Text(
                     if (selected.size < MIN_ROUTE_PLACES) "${MIN_ROUTE_PLACES}곳 이상 골라 주세요."
                     else if (sorting) "방문 순서를 추천하고 있어요."
+                    else if (mealNote != null) mealNote
                     else if (here == null) "위치를 확인하지 못해도 순서를 직접 정할 수 있어요."
                     else "자동 정렬은 현재 위치에서 가까운 곳을 1번으로 추천해요.",
                     style = SnapType.meta,
@@ -208,7 +232,7 @@ internal fun RoutePlacePicker(
             Text("기프티콘 지점은 정한 장소 순서를 지키면서 함께 넣어요. 저장한 장소와 알림은 유지돼요.", style = SnapType.meta)
             PrimaryButton(
                 "선택한 ${selected.size}곳 동선 보기",
-                onClick = { if (!onApply(orderedIds)) error = "장소 목록이 바뀌었어요. ${MIN_ROUTE_PLACES}곳 이상 다시 골라 주세요." },
+                onClick = { if (!onApply(orderedIds, mealFits)) error = "장소 목록이 바뀌었어요. ${MIN_ROUTE_PLACES}곳 이상 다시 골라 주세요." },
                 enabled = selected.size >= MIN_ROUTE_PLACES && !sorting,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
             )

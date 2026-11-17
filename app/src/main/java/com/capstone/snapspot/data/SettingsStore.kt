@@ -15,6 +15,7 @@ import java.io.File
 /**
  * What the user chose in the app. `regionHours`: how long the same region stays quiet after an alert
  * (docs/피드백-수정사항-점검.md, 알림 한도). `introSeen`: the first-run explanation was shown.
+ * `alertsPausedUntil`: alerts are paused until then (core/AlertPause.kt); null = on, [com.capstone.snapspot.core.ALERTS_OFF] = off.
  */
 @Serializable
 data class Settings(
@@ -22,6 +23,9 @@ data class Settings(
     val introSeen: Boolean = false,
     /** Debug builds only: which way of telling walking from a vehicle runs (core/motion). Release builds ignore it. */
     val motionVariant: String = MOTION_VARIANT_DEFAULT,
+    val alertsPausedUntil: Long? = null,
+    /** The map's "tap again to open the gifticon" hint was shown once. */
+    val spreadHintSeen: Boolean = false,
 )
 
 /**
@@ -49,4 +53,7 @@ class SettingsStore(dir: File) {
     suspend fun markIntroSeen() = update { it.copy(introSeen = true) }
 
     suspend fun setMotionVariant(id: String) = update { it.copy(motionVariant = id) }
+
+    /** Pauses alerts until [until]; null turns them back on. */
+    suspend fun setAlertsPausedUntil(until: Long?) = update { it.copy(alertsPausedUntil = until) }
 }
