@@ -5,12 +5,14 @@
  * Real Seoul places (sim/seoul.json): in each of the 8 neighborhoods, the [CLUSTER] places nearest its center,
  * and the center itself as the user's start. Every pair is walked once with TMAP pedestrian routes (cached in
  * app/build/sim-cache/walk-pairs.tsv, so a rerun sends nothing), then every subset of [SIZES] places is ordered
- * twice: by straight lines as the app does ([exactRoute]) and by the walked distances (every order tried).
+ * twice: as the course picker recommends ([recommendRouteOrder]: the place nearest the start first, the rest by
+ * straight lines) and with the same first place, the rest by the walked distances (every order tried). Also, with
+ * no first-place rule, the straight-line optimum ([exactRoute]) against the walked one: the metric alone.
  *
  * Also measured, with no more calls: how often the best of the k shortest straight-line orders is the walking
  * optimum (what an app could afford: k whole-route calls instead of a pair matrix), how far streets are from
  * straight lines (the app's [DETOUR_FACTOR]), TMAP's walking pace (the app's [WALK_M_PER_MIN]), and whether a pair
- * walks the same both ways.
+ * walks the same both ways. The report is written only when every pair and reverse check was walked.
  *
  * ./gradlew :app:testDebugUnitTest -PwalkBench [-PwalkWrite] [-PwalkMaxCalls=N] → docs/route-walk.md
  */
@@ -21,6 +23,8 @@ import com.capstone.snapspot.core.DETOUR_FACTOR
 import com.capstone.snapspot.core.WALK_M_PER_MIN
 import com.capstone.snapspot.core.distanceMeters
 import com.capstone.snapspot.core.exactRoute
+import com.capstone.snapspot.core.model.Place
+import com.capstone.snapspot.core.recommendRouteOrder
 import com.capstone.snapspot.core.stopsOf
 import com.capstone.snapspot.net.TmapWalk
 import kotlinx.coroutines.delay
@@ -171,23 +175,46 @@ private fun length(d: Array<DoubleArray>, start: Int, places: List<Int>, order: 
     return total
 }
 
-private class Trial(val hood: String, val n: Int, val appWalk: Double, val bestWalk: Double, val topK: Map<Int, Double>) {
+/**
+ * One course of [n] places, walked lengths from the start. [appWalk]: the order the course picker recommends.
+ * [bestWalk]: the same first place, the rest in the shortest walked order. [topK]: the best walked length among the
+ * k shortest straight-line orders with that first place. [freeStraightWalk] and [freeBestWalk]: with no first-place
+ * rule, the straight-line optimum and the walked optimum.
+ */
+private class Trial(
+    val hood: String, val n: Int, val appWalk: Double, val bestWalk: Double, val topK: Map<Int, Double>,
+    val freeStraightWalk: Double, val freeBestWalk: Double,
+) {
     val saved get() = appWalk - bestWalk
     val changed get() = saved >= SAME_M
     val savedPct get() = saved / appWalk * 100
+    val freeSaved get() = freeStraightWalk - freeBestWalk
 }
+
+/** A saved place for [recommendRouteOrder]; ids sort like [index], so the app's order maps back to positions. */
+private fun place(index: Int, at: Coords) = Place(
+    id = "%02d".format(index), name = "", address = "", category = "", note = "", endDate = null,
+    latitude = at.latitude, longitude = at.longitude, radius = 0, imageUri = null, createdAt = 0,
+)
 
 private fun trials(h: HoodSet, mx: Matrix, size: Int, perms: List<IntArray>): List<Trial> {
     val straight = Array(h.nodes.size) { i -> DoubleArray(h.nodes.size) { j -> distanceMeters(h.nodes[i], h.nodes[j]) } }
     return combinations(h.places.indices.toList(), size).map { places ->
-        // The app's own solver, straight lines from the start.
-        val app = exactRoute(stopsOf(places.map { h.nodes[it] }), h.start).order.toIntArray()
+        // The picker's own suggestion (core/RouteSelection.kt), before any meal-time move.
+        val app = recommendRouteOrder(places.mapIndexed { i, node -> place(i, h.nodes[node]) }, h.start).map { it.toInt() }.toIntArray()
         val ls = perms.map { length(straight, h.startNode, places, it) }
         val lw = perms.map { length(mx.meters, h.startNode, places, it) }
-        assertTrue(length(straight, h.startNode, places, app) <= ls.min() + 1e-6, "exactRoute is the straight-line optimum")
-        val byStraight = perms.indices.sortedWith(compareBy({ ls[it] }, { it }))
+        val sameFirst = perms.indices.filter { perms[it][0] == app[0] }
+        assertTrue(length(straight, h.startNode, places, app) <= sameFirst.minOf { ls[it] } + 1e-6, "after its first place the app's order is the straight-line optimum")
+        val byStraight = sameFirst.sortedWith(compareBy({ ls[it] }, { it }))
         val topK = KS.associateWith { k -> byStraight.take(k).minOf { lw[it] } }
-        Trial(h.name, size, length(mx.meters, h.startNode, places, app), lw.min(), topK)
+        // No first-place rule: the straight-line optimum against the walked optimum.
+        val free = exactRoute(stopsOf(places.map { h.nodes[it] }), h.start).order.toIntArray()
+        assertTrue(length(straight, h.startNode, places, free) <= ls.min() + 1e-6, "exactRoute is the straight-line optimum")
+        Trial(
+            h.name, size, length(mx.meters, h.startNode, places, app), sameFirst.minOf { lw[it] }, topK,
+            length(mx.meters, h.startNode, places, free), lw.min(),
+        )
     }
 }
 
@@ -256,8 +283,16 @@ class WalkOrderBench {
 
         val doc = report(done, missing, all, ratios.sorted(), paces.sorted(), reversed, stood, walker)
         println(doc)
-        if (System.getProperty("walk.write") == "true" && missing.isEmpty()) File(System.getProperty("walk.out")!!).writeText(doc)
-        else if (System.getProperty("walk.write") == "true") println("동네 ${missing.size}곳의 쌍이 다 걸어지지 않아서 문서는 쓰지 않았어요. 다시 돌리면 캐시에 없는 쌍만 물어요.")
+        // Only a whole measurement replaces the report: no neighborhood cut short, no pair stood in for, every reverse check walked.
+        val expectedReversed = hoods.size * REVERSED_PER_HOOD
+        val complete = missing.isEmpty() && stood == 0 && reversed.size == expectedReversed
+        if (System.getProperty("walk.write") == "true") {
+            if (complete) File(System.getProperty("walk.out")!!).writeText(doc)
+            else println(
+                "측정이 다 되지 않아서 문서는 그대로 뒀어요: 빠진 동네 ${missing.size}곳, 직선으로 대신한 쌍 ${stood}개, " +
+                    "반대 방향 ${reversed.size}/${expectedReversed}쌍. 다시 돌리면 캐시에 없는 쌍만 물어요.",
+            )
+        }
     }
 }
 
@@ -273,8 +308,8 @@ private fun report(
     appendLine("- 데이터: 실제 서울 ${done.size}개 동네(`sim/seoul.json`)마다 동네 중심에서 가장 가까운 장소 ${CLUSTER}곳, 출발점은 동네 중심.")
     appendLine("- 거리표: 그 ${CLUSTER + 1}곳의 모든 쌍을 TMAP 보행자 경로로 한 번씩 걸었어요(동네마다 ${(CLUSTER + 1) * CLUSTER / 2}쌍, 모두 ${pairs}쌍). 장소끼리는 한쪽 방향만 걷고 반대 방향도 같다고 봤어요(아래 대칭 확인).")
     appendLine("- 비교: ${CLUSTER}곳 중 ${SIZES.first}~${SIZES.last}곳을 고르는 모든 경우(동네마다 ${SIZES.sumOf { combinations((0 until CLUSTER).toList(), it).size }}가지, 모두 ${all.size}가지)에서 두 순서를 걸은 거리로 비교했어요.")
-    appendLine("  - **직선 순서**: 지금 앱과 같은 계산(`exactRoute`, 직선 거리로 가장 짧은 순서)")
-    appendLine("  - **걷는 거리 순서**: 걸은 거리표로 모든 순서를 따져 본 가장 짧은 순서")
+    appendLine("  - **지금 앱 순서**: 코스 장소 선택 화면이 추천하는 순서와 같은 계산(`recommendRouteOrder`). 출발점에서 직선으로 가장 가까운 곳이 1번이고, 나머지는 직선 거리로 가장 짧은 순서예요. 식당을 식사 시간에 맞춰 옮기는 조정(`recommendTimedOrder`)은 출발 시각과 식당 여부에 따라 달라져서 뺐어요.")
+    appendLine("  - **걷는 거리 순서**: 1번은 그대로 두고, 나머지를 걸은 거리표로 모든 순서를 따져 본 가장 짧은 순서")
     appendLine("- TMAP으로 걸은 쌍: 거리표 ${pairs}쌍 + 반대 방향 ${reversed.size}쌍. 걷지 못해 직선 × ${DETOUR_FACTOR}로 대신한 쌍 ${stood}개.")
     if (missing.isNotEmpty()) appendLine("- 빠진 동네: ${missing.joinToString { it.name }} (호출 한도에 걸림)")
     appendLine()
@@ -295,7 +330,13 @@ private fun report(
     for (n in SIZES) row("${n}곳", all.filter { it.n == n })
     row("전체", all)
     appendLine()
-    appendLine("거리는 출발점에서 마지막 장소까지 걸은 거리예요. \"줄어든 거리\"는 직선 순서를 걸은 거리에서 걷는 거리 순서를 걸은 거리를 뺀 값이에요.")
+    appendLine("거리는 출발점에서 마지막 장소까지 걸은 거리예요. \"줄어든 거리\"는 지금 앱 순서를 걸은 거리에서 걷는 거리 순서를 걸은 거리를 뺀 값이에요.")
+    appendLine()
+    val freeChanged = all.count { it.freeSaved >= SAME_M }
+    appendLine(
+        "1번 규칙 없이 거리 기준만 바꿔 보면(직선으로 가장 짧은 순서 `exactRoute` 대 걸은 거리로 가장 짧은 순서): 걷는 거리 순서가 더 짧은 경우 " +
+            "${pct(freeChanged, all.size)}, 줄어든 거리 평균 ${f0(all.map { it.freeSaved }.average())}m (${f1(all.map { it.freeSaved / it.freeStraightWalk * 100 }.average())}%).",
+    )
     appendLine()
     appendLine("동네별 (${SIZES.first}~${SIZES.last}곳 모두):")
     appendLine()
@@ -306,7 +347,7 @@ private fun report(
 
     appendLine("### 싸게 하는 방법: 직선으로 짧은 순서 k개만 걸어 보기")
     appendLine()
-    appendLine("모든 쌍을 걷는 대신, 직선 거리로 가장 짧은 순서 k개를 하나씩 통째로 걸어 보고 그중 가장 짧은 걸 고르는 방법이에요. k = 1이 지금 앱이에요.")
+    appendLine("모든 쌍을 걷는 대신, 1번은 그대로 두고 직선 거리로 가장 짧은 순서 k개를 하나씩 통째로 걸어 보고 그중 가장 짧은 걸 고르는 방법이에요. k = 1이 지금 앱이에요.")
     appendLine()
     appendLine("| k | 코스 하나에 TMAP 호출 (${SIZES.first}~6곳 / 7곳) | 걷는 거리 최적을 찾은 경우 | 바뀌어야 하는 경우 중 찾은 비율 | 남은 차이 평균 |")
     appendLine("|---:|---:|---:|---:|---:|")
