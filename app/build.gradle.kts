@@ -126,6 +126,19 @@ android {
                 it.testLogging.showStandardStreams = true
                 it.outputs.upToDateWhen { false }
             }
+            // ./gradlew :app:testDebugUnitTest -PwalkBench [-PwalkWrite]: straight-line vs walked course order on real Seoul places, TMAP pedestrian routes (docs/route-walk.md).
+            if (project.hasProperty("walkBench")) {
+                it.filter.includeTestsMatching("*WalkOrderBench*")
+                it.systemProperty("walk.run", "true")
+                it.systemProperty("walk.write", project.hasProperty("walkWrite").toString())
+                it.systemProperty("walk.out", rootProject.file("docs/route-walk.md").absolutePath)
+                it.systemProperty("walk.tmapKey", localProps.getProperty("TMAP_APP_KEY") ?: System.getenv("TMAP_APP_KEY") ?: "")
+                // TMAP answers are cached in build/sim-cache; -PwalkMaxCalls caps one run's new calls (TMAP gives 1,000 a day free).
+                it.systemProperty("walk.maxCalls", project.findProperty("walkMaxCalls")?.toString() ?: "320")
+                it.systemProperty("sim.cache", layout.buildDirectory.dir("sim-cache").get().asFile.absolutePath)
+                it.testLogging.showStandardStreams = true
+                it.outputs.upToDateWhen { false }
+            }
             // ./gradlew :app:testDebugUnitTest -ProuteBench [-ProuteWrite]: route algorithm benchmark (docs/route.md).
             if (project.hasProperty("routeBench")) {
                 it.filter.includeTestsMatching("*RouteBench*")
