@@ -103,7 +103,7 @@ android {
                 it.testLogging.showStandardStreams = true
                 it.outputs.upToDateWhen { false }
             }
-            // ./gradlew :app:testDebugUnitTest -PtasteLive [-PtasteLiveWrite | -PtasteLiveOffline]: taste suggestions against real Kakao and Gemini (docs/taste-live.md).
+            // ./gradlew :app:testDebugUnitTest -PtasteLive [-PtasteLiveWrite | -PtasteLiveOffline] [-PtasteJudge=nvidia]: taste suggestions against real Kakao and Gemini (docs/taste-live.md).
             if (project.hasProperty("tasteLive")) {
                 it.filter.includeTestsMatching("*TasteLive*")
                 it.systemProperty("taste.live.run", "true")
@@ -113,6 +113,11 @@ android {
                 it.systemProperty("taste.key", localProps.getProperty("GEMINI_API_KEY") ?: System.getenv("GEMINI_API_KEY") ?: "")
                 it.systemProperty("taste.kakao", localProps.getProperty("KAKAO_REST_KEY") ?: System.getenv("KAKAO_REST_KEY") ?: "")
                 it.systemProperty("taste.judge.model", localProps.getProperty("GEMINI_JUDGE_MODEL") ?: "")
+                // -PtasteJudge=nvidia: an open model on NVIDIA's free API judges (NVIDIA_API_KEY, NVIDIA_JUDGE_MODEL); writes docs/taste-live-nvidia.md.
+                it.systemProperty("taste.judge", project.findProperty("tasteJudge")?.toString() ?: "gemini")
+                it.systemProperty("taste.nvidia.key", localProps.getProperty("NVIDIA_API_KEY") ?: System.getenv("NVIDIA_API_KEY") ?: "")
+                it.systemProperty("taste.nvidia.model", localProps.getProperty("NVIDIA_JUDGE_MODEL") ?: "")
+                it.systemProperty("taste.file.model", project.findProperty("tasteFileModel")?.toString() ?: "")
                 // -PtasteLiveOffline: no Gemini calls (rule and human sheet only). Gemini answers are cached in build/sim-cache.
                 it.systemProperty("taste.live.gemini", (!project.hasProperty("tasteLiveOffline")).toString())
                 it.systemProperty("sim.cache", layout.buildDirectory.dir("sim-cache").get().asFile.absolutePath)
