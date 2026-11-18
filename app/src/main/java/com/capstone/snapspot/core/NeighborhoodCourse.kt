@@ -61,11 +61,36 @@ fun suggestionCards(suggestions: List<Suggestion>, here: Coords?): List<Suggesti
     suggestions.map { s ->
         val at = Coords(s.latitude, s.longitude)
         val meters = here?.let { distanceMeters(it, at) }
-        SuggestionCard(s.kakaoId, s.name, s.category, at, meters?.roundToInt(), suggestionReason(s.category)) to (meters ?: s.meters)
+        SuggestionCard(s.kakaoId, s.name, s.category, at, meters?.roundToInt(), shortTasteReason(s)) to (meters ?: s.meters)
     }.sortedBy { it.second }.take(NEIGHBORHOOD_SUGGESTIONS).map { it.first }
 
 /** "저장한 카페와 비슷해요", "저장한 음식점과 비슷해요"; without a category, "저장한 곳과 비슷해요". */
 fun suggestionReason(category: String): String = "저장한 ${withAnd(category.trim().ifEmpty { "곳" })} 비슷해요"
+
+/**
+ * Why a suggestion came up, naming the saves it is like: "저장한 찰스H, 르챔버와 같은 칵테일바예요", or with
+ * only a top level in common "저장한 레이어드와 비슷한 곳이에요". Null for a suggestion kept from before
+ * the names were recorded.
+ */
+fun tasteReason(s: Suggestion): String? {
+    if (s.like.isEmpty()) return null
+    val names = withAnd(s.like.joinToString(", "))
+    val kind = s.shared.replace(",", "·")
+    return if (kind.isEmpty()) "저장한 $names 비슷한 곳이에요" else "저장한 $names 같은 ${withIs(kind)}"
+}
+
+/** The widget's short reason: "찰스H와 비슷해요", or [suggestionReason] when no save is named. */
+fun shortTasteReason(s: Suggestion): String = s.like.firstOrNull()?.let { "${withAnd(it)} 비슷해요" } ?: suggestionReason(s.category)
+
+/** "칵테일바" → "칵테일바예요", "한식" → "한식이에요". */
+fun withIs(word: String): String = word + if (hasBatchim(word)) "이에요" else "예요"
+
+private fun hasBatchim(word: String): Boolean = when (val last = word.lastOrNull()) {
+    null -> false
+    in '가'..'힣' -> (last - '가') % 28 != 0
+    in '0'..'9' -> last in DIGITS_WITH_BATCHIM
+    else -> false
+}
 
 /** Digits read with a final consonant: 영 일 삼 육 칠 팔 (as ui/home/HomeCopy.kt `copula`). */
 private const val DIGITS_WITH_BATCHIM = "013678"
