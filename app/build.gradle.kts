@@ -118,6 +118,8 @@ android {
                 it.systemProperty("taste.nvidia.key", localProps.getProperty("NVIDIA_API_KEY") ?: System.getenv("NVIDIA_API_KEY") ?: "")
                 it.systemProperty("taste.nvidia.model", localProps.getProperty("NVIDIA_JUDGE_MODEL") ?: "")
                 it.systemProperty("taste.file.model", project.findProperty("tasteFileModel")?.toString() ?: "")
+                // -PtasteTeamOut=<file>: app and nearest picks as JSON for the teammate test page.
+                it.systemProperty("taste.team.out", project.findProperty("tasteTeamOut")?.toString() ?: "")
                 // -PtasteLiveOffline: no Gemini calls (rule and human sheet only). Gemini answers are cached in build/sim-cache.
                 it.systemProperty("taste.live.gemini", (!project.hasProperty("tasteLiveOffline")).toString())
                 it.systemProperty("sim.cache", layout.buildDirectory.dir("sim-cache").get().asFile.absolutePath)
