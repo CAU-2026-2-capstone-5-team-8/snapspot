@@ -321,7 +321,7 @@
 | **팀원 블라인드** ([`docs/taste-team.md`](docs/taste-team.md)) | 팀원 2명이 15문제에서 앱 추천 3곳과 가까운 순 3곳을 이름표 없이 섞어 보고 "이 사람이라면 가 보고 싶어 할 곳"을 고름 | 앱 추천 **92%**, 가까운 순 18%. 두 사람 판단 일치 92% | 2명 × 15문제(90곳). 가상 사용자를 대신 판단 |
 | 분류 규칙 | 취향마다 미리 정한 분류 단어(디저트 = 베이커리·디저트·제과…) | 96%, 가까운 순 14%, 무작위 30% | 앱과 같은 분류 글자를 봐서 앱에 유리 |
 | Gemini 블라인드 (11/08 앱) | 세 방식의 추천을 섞어 이름표 없이 맞는 곳을 고르게 함(측정할 때만) | 62~74% (공원 면적·전시 정리 전) | 같은 추천도 다시 물으면 12%가 뒤집힘. 결제가 막혀 지금 앱으로는 다시 못 쟀어요 |
-| 다른 모델 블라인드 | 같은 질문을 Mistral Large 4(엔비디아 무료 API, [`docs/taste-live-nvidia.md`](docs/taste-live-nvidia.md))와 Claude Fable 5.2(에이전트가 파일로 답함, [`docs/taste-live-claude.md`](docs/taste-live-claude.md))에게. 공원은 공원 표의 넓이도 보여 줘요 | Mistral 75%, Fable **88%** (둘 다 지금 앱, 같은 질문. Mistral은 128문항 중 11개가 시간 초과로 빠짐) | 팀원과 같은 판단: Fable 84~87%, Mistral 76~78%(사람끼리는 98%). 둘 다 사람보다 근린공원에 엄격하고, Mistral은 이름만으로 모르는 칵테일바·곰탕집도 빼요 |
+| 다른 모델 블라인드 | 같은 질문을 Mistral Large 4(엔비디아 무료 API, [`docs/taste-live-nvidia.md`](docs/taste-live-nvidia.md)), Claude Fable 5.2(에이전트가 파일로 답함, [`docs/taste-live-claude.md`](docs/taste-live-claude.md)), Gemini Carbon(학교 챗봇에 32문항씩 붙여 넣음, [`docs/taste-live-gemini-carbon.md`](docs/taste-live-gemini-carbon.md))에게. 공원은 공원 표의 넓이도 보여 줘요 | Gemini Carbon 60%, Mistral 75%, Fable **88%** (모두 지금 앱, 같은 질문. Mistral은 128문항 중 11개가 시간 초과로 빠짐) | 팀원과 같은 판단: Fable 84~87%, Mistral 76~78%, Gemini Carbon 61~64%(사람끼리는 98%). 셋 다 사람보다 근린공원에 엄격하고, Mistral과 Gemini는 이름만으로 모르는 칵테일바·곰탕집·작은 갤러리도 빼요. Gemini는 앱 추천 44곳 중 28곳만 골라(팀원은 42~43곳) 가장 엄격해요 |
 
 바꾼 효과는 흔들리지 않는 사람 정답표로 봐요. 처음엔 어린이공원·공연장도 "괜찮아요"로 눌렀는데, 다시 보니 서울숲·미술관 좋아하는 사람에게는 덜 보여 주는 게 낫다고 정해서 그 11곳은 "애매"로 바꿨어요(표의 메모 칸).
 
