@@ -104,10 +104,10 @@ fun <T> reweighed(scored: List<Scored<T>>, weight: (T) -> Double): List<Scored<T
     scored.map { it.copy(similarity = it.similarity * weight(it.item)) }.sortedByDescending { it.similarity }
 
 /**
- * At most this many [looseMatch] places among the suggestions. Kakao files 곰탕, 감자탕 and a barbecue
- * place all under "음식점 > 한식", and galleries and theaters under "문화,예술 > 문화시설", so with no
- * 곰탕 place or gallery nearby any 한식 place or theater scores as a near match; one is shown, the rest
- * of the slots go to the user's other tastes. "별로예요" on it brings the next one.
+ * At most this many [looseMatch] places among the suggestions of a user with one taste. Kakao files
+ * 곰탕, 감자탕 and a barbecue place all under "음식점 > 한식", so with no 곰탕 place nearby any 한식
+ * place scores as a near match; one is shown, and "별로예요" on it brings the next one. A user with
+ * more than one taste gets none ([pickSuggestions]): their other tastes take the slot.
  */
 const val MAX_LOOSE = 1
 

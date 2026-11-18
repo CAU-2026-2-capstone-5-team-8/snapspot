@@ -353,6 +353,9 @@ private class NvidiaJudge(private val key: String, model: String, private val ht
 /** A [FileJudge] question nobody has answered yet: not retried, left unjudged for this run. */
 private class NoAnswerYet : Exception()
 
+/** The agents that answered the files first (docs/taste-live-claude.md). */
+private const val FILE_JUDGE_MODEL = "claude-fable-5-2"
+
 /**
  * Answers written by hand or by agents (Claude sessions, no API key): each question the run needs is
  * written to `pending/<hash>.txt` under [dir], and an answer put in `answers/<hash>.txt` is read on the
@@ -401,10 +404,13 @@ class TasteLive {
         val raw = KakaoHttp(kKey, http)
         val gemini = GeminiClient(gKey, "unused", http, timeoutMs = 60_000)
         val cache = DiskCache(System.getProperty("sim.cache").orEmpty())
+        // -PtasteFileModel=<name>: who answers the files (another chat model pasted by hand), in its own folder.
+        val fileModel = System.getProperty("taste.file.model").orEmpty().ifEmpty { FILE_JUDGE_MODEL }
         val judge: BlindJudge? = when {
             byFile -> FileJudge(
-                System.getProperty("taste.file.model").orEmpty().ifEmpty { "claude-fable-5-2" },
-                File(System.getProperty("sim.cache").orEmpty().ifEmpty { "build/sim-cache" }).resolveSibling("sim-judge"), cache,
+                fileModel,
+                File(System.getProperty("sim.cache").orEmpty().ifEmpty { "build/sim-cache" })
+                    .resolveSibling(if (fileModel == FILE_JUDGE_MODEL) "sim-judge" else "sim-judge-$fileModel"), cache,
             )
             // The free endpoint queues: an answer can take minutes, so its own, longer timeout.
             nvidia -> NvidiaJudge(
@@ -504,7 +510,7 @@ class TasteLive {
         // An NVIDIA-judged report goes next to the Gemini one instead of over it.
         val out = System.getProperty("taste.live.out").let { when {
             nvidia -> it.replace("taste-live.md", "taste-live-nvidia.md")
-            byFile -> it.replace("taste-live.md", "taste-live-claude.md")
+            byFile -> it.replace("taste-live.md", if (fileModel == FILE_JUDGE_MODEL) "taste-live-claude.md" else "taste-live-$fileModel.md")
             else -> it
         } }
         if (System.getProperty("taste.live.write") == "true") File(out).writeText(report)

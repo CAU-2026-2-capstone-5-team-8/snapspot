@@ -108,6 +108,7 @@ import com.capstone.snapspot.core.limitBranches
 import com.capstone.snapspot.core.model.Coupon
 import com.capstone.snapspot.core.model.Place
 import com.capstone.snapspot.core.Suggestion
+import com.capstone.snapspot.core.tasteReason
 import com.capstone.snapspot.core.needsMapSearch
 import com.capstone.snapspot.core.placeDaysLeft
 import com.capstone.snapspot.core.placeEnded
@@ -683,7 +684,13 @@ private fun SuggestionCard(s: Suggestion, onSave: () -> Unit, onDislike: () -> U
                 Text(s.name, style = SnapType.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(suggestionMeta(s), style = SnapType.label)
                 if (s.address.isNotBlank()) Text(s.address, style = SnapType.body.copy(fontSize = 14.sp, color = SnapColors.ink2))
-                Text(TASTE_WHY, style = SnapType.meta)
+                val why = tasteReason(s)
+                if (why != null) {
+                    Text(why, style = SnapType.body.copy(fontSize = 14.sp))
+                    Text(TASTE_SAVE_HINT, style = SnapType.meta)
+                } else {
+                    Text(TASTE_WHY, style = SnapType.meta)
+                }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(SnapSpace.gap)) {
                 s.placeUrl?.let { url -> SecondaryButton("카카오맵에서 보기", { runCatching { uri.openUri(url) } }, Modifier.weight(1f)) }
