@@ -266,6 +266,8 @@ private abstract class BlindJudge(val model: String, private val cache: DiskCach
         repeat(TRIES) { i ->
             try {
                 return f()
+            } catch (e: NoAnswerYet) {
+                throw e
             } catch (e: Exception) {
                 last = e
                 Thread.sleep(2_000L * (i + 1))
@@ -348,6 +350,28 @@ private class NvidiaJudge(private val key: String, model: String, private val ht
     }
 }
 
+/** A [FileJudge] question nobody has answered yet: not retried, left unjudged for this run. */
+private class NoAnswerYet : Exception()
+
+/**
+ * Answers written by hand or by agents (Claude sessions, no API key): each question the run needs is
+ * written to `pending/<hash>.txt` under [dir], and an answer put in `answers/<hash>.txt` is read on the
+ * next run. A question without an answer is left unjudged, so the first run only writes them out.
+ */
+private class FileJudge(model: String, private val dir: File, cache: DiskCache) : BlindJudge(model, cache) {
+    override fun ask(prompt: String): String {
+        val h = MessageDigest.getInstance("SHA-256").digest(prompt.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }.take(16)
+        File(dir, "answers/$h.txt").takeIf { it.isFile }?.readText(Charsets.UTF_8)?.let { a ->
+            check(Regex("""\[[\d\s,]*]""").containsMatchIn(a)) { "번호 배열이 없는 답: answers/$h.txt" }
+            File(dir, "pending/$h.txt").delete()
+            return a
+        }
+        File(dir, "pending").mkdirs()
+        File(dir, "pending/$h.txt").writeText(prompt, Charsets.UTF_8)
+        throw NoAnswerYet()
+    }
+}
+
 private fun pct(n: Int, d: Int) = if (d == 0) "-" else String.format(Locale.ROOT, "%.0f%%", 100.0 * n / d)
 private fun pct(x: Double) = String.format(Locale.ROOT, "%.0f%%", 100.0 * x)
 private fun f1(x: Double) = String.format(Locale.ROOT, "%.1f", x)
@@ -368,6 +392,8 @@ class TasteLive {
         val useGemini = System.getProperty("taste.live.gemini") != "false"
         // -PtasteJudge=nvidia: an open model on NVIDIA's free API judges instead of Gemini (works with -PtasteLiveOffline).
         val nvidia = System.getProperty("taste.judge") == "nvidia"
+        // -PtasteJudge=file: questions go to files and agents answer them (see FileJudge), no API at all.
+        val byFile = System.getProperty("taste.judge") == "file"
         val nKey = System.getProperty("taste.nvidia.key").orEmpty()
         assumeTrue(kKey.isNotEmpty() && (gKey.isNotEmpty() || !useGemini), "KAKAO_REST_KEY가 있어야 해요 (Gemini를 쓰면 GEMINI_API_KEY도).")
         assumeTrue(!nvidia || nKey.isNotEmpty(), "엔비디아 판정에는 NVIDIA_API_KEY가 있어야 해요.")
@@ -376,6 +402,10 @@ class TasteLive {
         val gemini = GeminiClient(gKey, "unused", http, timeoutMs = 60_000)
         val cache = DiskCache(System.getProperty("sim.cache").orEmpty())
         val judge: BlindJudge? = when {
+            byFile -> FileJudge(
+                System.getProperty("taste.file.model").orEmpty().ifEmpty { "claude-fable-5-2" },
+                File(System.getProperty("sim.cache").orEmpty().ifEmpty { "build/sim-cache" }).resolveSibling("sim-judge"), cache,
+            )
             // The free endpoint queues: an answer can take minutes, so its own, longer timeout.
             nvidia -> NvidiaJudge(
                 nKey, System.getProperty("taste.nvidia.model").orEmpty().ifEmpty { NVIDIA_JUDGE_MODEL },
@@ -444,7 +474,11 @@ class TasteLive {
         println(report)
         println("보낸 것: 임베딩 ${embedder.sent}개 문장(Gemini), 판정 ${judge.asked}번(${judge.model}) (나머지는 캐시)")
         // An NVIDIA-judged report goes next to the Gemini one instead of over it.
-        val out = System.getProperty("taste.live.out").let { if (nvidia) it.replace("taste-live.md", "taste-live-nvidia.md") else it }
+        val out = System.getProperty("taste.live.out").let { when {
+            nvidia -> it.replace("taste-live.md", "taste-live-nvidia.md")
+            byFile -> it.replace("taste-live.md", "taste-live-claude.md")
+            else -> it
+        } }
         if (System.getProperty("taste.live.write") == "true") File(out).writeText(report)
     }
 
