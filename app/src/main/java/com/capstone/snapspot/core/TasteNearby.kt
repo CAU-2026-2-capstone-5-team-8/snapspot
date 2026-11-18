@@ -194,6 +194,10 @@ suspend fun pickSuggestions(
             .filter { it.lift >= minLift && it.similarity >= minSimilarity }
             .filter { t.family.isEmpty() || tasteFamily(it.item.category_name) == t.family }
             .filter { parkWeight(it.item) > 0.0 } // playgrounds and corner plazas are not suggested
+            .filter { !notExhibit(it.item) } // nor kids' play rooms and studios filed as 미술관
+            // A science hall or a cultural center is no stand-in for a gallery: with no culture place
+            // of a saved kind near, the slot goes to another taste or stays empty.
+            .filter { !looseCulture(it.item, saves) }
         val stand = reweighed(fit) { dislikeWeight(it, dislikes) * parkWeight(it) }
             // Ties: the more specific Kakao kind first ("디저트카페" before a plain "카페", which is what
             // Kakao calls any coffee shop), then the nearer place.

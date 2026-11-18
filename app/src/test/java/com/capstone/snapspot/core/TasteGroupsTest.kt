@@ -124,7 +124,8 @@ class TasteGroupsTest {
 
     @Test
     fun `disliking theaters twice lets a museum come before them, but theaters are not banned`() = runTest {
-        val art = listOf(save("a", gallery), save("b", gallery), save("c", gallery))
+        // One theater among the saves, so theaters are a kind of the user's own and can be suggested.
+        val art = listOf(save("a", gallery), save("b", gallery), save("c", gallery), save("d", theater))
         val cands = listOf(
             doc("극장1", theater, 0.001, "t1"), doc("극장2", theater, 0.002, "t2"), doc("극장3", theater, 0.003, "t3"), doc("극장4", theater, 0.0035, "t4"),
             doc("박물관", "문화,예술 > 문화시설 > 박물관", 0.004, "m"),
@@ -184,14 +185,14 @@ class TasteGroupsTest {
     }
 
     @Test
-    fun `a gallery lover gets museums freely but one theater at most`() = runTest {
+    fun `a gallery lover gets museums freely and no theater`() = runTest {
         val art = listOf(save("a", gallery), save("b", gallery), save("c", gallery))
         val cands = listOf(
             doc("극장1", theater, 0.001), doc("극장2", theater, 0.002), doc("극장3", theater, 0.003),
             doc("박물관", "문화,예술 > 문화시설 > 박물관", 0.004),
         ) + others()
         val out = pickSuggestions(here, art, cands)
-        assertEquals(1, out.count { it.category == "공연장,연극극장" }, out.toString())
+        assertEquals(0, out.count { it.category == "공연장,연극극장" }, out.toString())
         assertTrue(out.any { it.name == "박물관" }, out.toString())
         assertTrue(!looseCulture(doc("전시관", "문화,예술 > 문화시설 > 전시관"), art))
         // Someone who saved a theater gets theaters freely.
@@ -224,5 +225,16 @@ class TasteGroupsTest {
         val out = pickSuggestions(here, saves, cands)
         assertTrue(out.none { it.name == "호프" }, out.toString())
         assertEquals(3, out.size, out.toString())
+    }
+
+    @Test
+    fun `kids play rooms, studios and art class branches filed as 미술관 are not exhibitions`() {
+        val museum = "문화,예술 > 문화시설 > 미술관"
+        assertTrue(notExhibit(doc("모래야놀자", "문화,예술 > 문화시설 > 전시관")))
+        assertTrue(notExhibit(doc("한스타일 스튜디오", museum)))
+        assertTrue(notExhibit(doc("성수미술관 연남점", museum)))
+        assertTrue(!notExhibit(doc("리움미술관", museum)) && !notExhibit(doc("갤러리신라 이태원", museum)))
+        assertTrue(!notExhibit(doc("롯데갤러리 잠실 에비뉴엘점", museum)))
+        assertTrue(!notExhibit(doc("키즈카페 놀자", "음식점 > 카페")))
     }
 }
