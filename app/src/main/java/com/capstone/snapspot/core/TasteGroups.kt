@@ -128,6 +128,18 @@ fun looseCulture(d: KakaoDoc, saves: List<TasteSave>): Boolean {
 /** [looseMeal] or [looseCulture]: shares only the parent kind with the user's saves. */
 fun looseMatch(d: KakaoDoc, saves: List<TasteSave>): Boolean = looseMeal(d, saves) || looseCulture(d, saves)
 
+/** Words in the names of places Kakao files as a 미술관 or 전시관 that are not shows: kids' play rooms, studios, classes. */
+private val NOT_EXHIBIT_WORDS = listOf("놀자", "키즈", "어린이", "스튜디오", "학원", "체험", "공방", "교실")
+
+/**
+ * A place filed as an exhibition venue that is not one by its name: a kids' play room ("모래야놀자"),
+ * a photo studio, or a 미술관 with branches ("성수미술관 연남점" is an art class), which a gallery
+ * lover would not go out for. A gallery's branch stays ("롯데갤러리 잠실 에비뉴엘점").
+ */
+fun notExhibit(d: KakaoDoc): Boolean =
+    kindOf(d.category_name) == "전시" &&
+        (NOT_EXHIBIT_WORDS.any { it in d.place_name } || Regex("""미술관\s\S+점$""").containsMatchIn(d.place_name))
+
 /** Words in the names of small parks (playgrounds, rest spots, Seoul's 마을마당 plazas), which Kakao files like 서울숲. */
 private val SMALL_PARK_WORDS = listOf("어린이", "놀이터", "쉼터", "소공원", "쌈지", "마을마당")
 
