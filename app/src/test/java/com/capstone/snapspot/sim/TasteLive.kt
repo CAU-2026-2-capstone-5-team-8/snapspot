@@ -441,32 +441,6 @@ class TasteLive {
             }
         }
 
-        // -PtasteTeamOut=<file>: the app's 3 and the nearest 3 per user and spot, for the teammate test page.
-        System.getProperty("taste.team.out").orEmpty().takeIf { it.isNotEmpty() }?.let { path ->
-            val doc = buildJsonObject {
-                putJsonArray("runs") {
-                    for (r in runs.filter { it.method == Method.CATEGORY && it.shown.isNotEmpty() }) add(buildJsonObject {
-                        put("spot", r.spot); put("user", r.user.label); put("about", r.user.about)
-                        putJsonArray("saves") { r.user.saves.forEach { (n, c) -> add(buildJsonObject { put("name", n); put("kind", c) }) } }
-                        putJsonArray("app") {
-                            r.shown.forEach { s -> add(buildJsonObject {
-                                put("id", s.kakaoId); put("name", s.name); put("path", judgeLabel(s)); put("url", s.placeUrl.orEmpty())
-                                put("m", distanceMeters(r.at, Coords(s.latitude, s.longitude)).toInt())
-                            }) }
-                        }
-                        putJsonArray("near") {
-                            r.nearest3.forEach { d -> add(buildJsonObject {
-                                put("id", d.id); put("name", d.place_name); put("path", d.category_name); put("url", d.place_url)
-                                put("m", distanceMeters(r.at, Coords(d.y.toDouble(), d.x.toDouble())).toInt())
-                            }) }
-                        }
-                    })
-                }
-            }
-            File(path).writeText(doc.toString())
-            println("팀원 테스트 데이터: $path")
-        }
-
         // Blind judging: per user and spot, both methods' suggestions shuffled together, no labels.
         val judged = HashMap<Pair<Run, String>, Boolean>()
         val rnd = Random(7)
@@ -491,6 +465,34 @@ class TasteLive {
         }
         pool.shutdown()
         if (unjudged > 0) println("판정 못 한 질문: $unjudged/${asks.size}개 (다시 돌리면 그것만 물어요)")
+
+        // -PtasteTeamOut=<file>: the app's 3 (with the blind judge's verdict) and the nearest 3 per user and spot, for the teammate test page.
+        System.getProperty("taste.team.out").orEmpty().takeIf { it.isNotEmpty() }?.let { path ->
+            val doc = buildJsonObject {
+                putJsonArray("runs") {
+                    for (r in runs.filter { it.method == Method.CATEGORY && it.shown.isNotEmpty() }) add(buildJsonObject {
+                        put("spot", r.spot); put("user", r.user.label); put("about", r.user.about)
+                        putJsonArray("saves") { r.user.saves.forEach { (n, c) -> add(buildJsonObject { put("name", n); put("kind", c) }) } }
+                        putJsonArray("app") {
+                            r.shown.forEach { s -> add(buildJsonObject {
+                                put("id", s.kakaoId); put("name", s.name); put("path", judgeLabel(s)); put("url", s.placeUrl.orEmpty())
+                                put("m", distanceMeters(r.at, Coords(s.latitude, s.longitude)).toInt())
+                                judged[r to s.kakaoId]?.let { put("ai", it) }
+                            }) }
+                        }
+                        putJsonArray("near") {
+                            r.nearest3.forEach { d -> add(buildJsonObject {
+                                put("id", d.id); put("name", d.place_name); put("path", d.category_name); put("url", d.place_url)
+                                put("m", distanceMeters(r.at, Coords(d.y.toDouble(), d.x.toDouble())).toInt())
+                            }) }
+                        }
+                    })
+                }
+            }
+            File(path).writeText(doc.toString())
+            println("팀원 테스트 데이터: $path")
+        }
+
 
         if (judge == null) {
             println(offlineReport(runs)) // never written over docs/taste-live.md: it has no blind judge
