@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.capstone.snapspot.SnapSpotApp
+import com.capstone.snapspot.core.DAILY_ALERT_CAP
+import com.capstone.snapspot.core.GAP_HOURS_DEFAULT
 import com.capstone.snapspot.core.REGION_HOURS_DEFAULT
 import com.capstone.snapspot.data.Settings
 import kotlinx.coroutines.flow.StateFlow
@@ -19,6 +21,18 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun resetRegionHours() = setRegionHours(REGION_HOURS_DEFAULT)
+
+    fun setDailyCap(cap: Int) {
+        viewModelScope.launch { store.setDailyCap(cap) }
+    }
+
+    fun resetDailyCap() = setDailyCap(DAILY_ALERT_CAP)
+
+    fun setGapHours(hours: Int) {
+        viewModelScope.launch { store.setGapHours(hours) }
+    }
+
+    fun resetGapHours() = setGapHours(GAP_HOURS_DEFAULT)
 
     /** The first-run explanation is done: keep the chosen hours and do not show it again. */
     fun finishIntro(hours: Int) {

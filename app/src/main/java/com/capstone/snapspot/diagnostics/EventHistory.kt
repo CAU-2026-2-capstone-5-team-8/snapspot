@@ -33,7 +33,7 @@ data class Trace(
 /**
  * What the alert limits saw when an alert was held back or sent (developer diagnostics, debug builds only).
  * Numbers only: no coordinates, names or ids. `kind` is "coupon" or "place" (each is counted on its own);
- * `normalToday`/`urgentToday` are alerts of that kind / on the urgent allowance in the last 24h;
+ * `normalToday`/`urgentToday` are alerts of that kind / on the urgent allowance in the last 24h (the cap is `dailyCap`);
  * `sinceLastMin` and `nearestM` describe the latest alert of that kind and the nearest one in the last 18h;
  * `urgent` = the alert holds an item ending within 3 days, `urgentQuota` = it was sent on the urgent allowance.
  */
@@ -50,6 +50,10 @@ data class LimitEvidence(
     val places: Int,
     /** The region time (hours) the user had set when this was decided; 18 is the default. */
     val regionLimitHours: Int = 18,
+    /** The daily cap (alerts per kind per 24h) the user had set when this was decided; 3 is the default. */
+    val dailyCap: Int = 3,
+    /** The minimum gap (hours) between alerts the user had set when this was decided; 3 is the default. */
+    val minGapHours: Int = 3,
 )
 
 @Serializable

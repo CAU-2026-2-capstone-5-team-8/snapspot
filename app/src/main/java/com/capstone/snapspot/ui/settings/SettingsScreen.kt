@@ -26,6 +26,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.capstone.snapspot.core.DAILY_ALERT_CAP
+import com.capstone.snapspot.core.DAILY_CAP_MAX
+import com.capstone.snapspot.core.DAILY_CAP_MIN
+import com.capstone.snapspot.core.GAP_HOURS_DEFAULT
+import com.capstone.snapspot.core.GAP_HOURS_MAX
+import com.capstone.snapspot.core.GAP_HOURS_MIN
 import com.capstone.snapspot.core.REGION_HOURS_DEFAULT
 import com.capstone.snapspot.ui.components.BigTitle
 import com.capstone.snapspot.ui.components.Card
@@ -41,7 +47,15 @@ internal const val REGION_HOURS_EXPLANATION =
     "같은 지역(반경 1km)에서 알림을 한 번 보낸 뒤에는, 이 시간 동안 같은 지역의 알림을 다시 보내지 않아요. " +
         "기본은 ${REGION_HOURS_DEFAULT}시간이에요."
 
-/** Settings: for now one choice, how long the same region stays quiet after an alert. */
+internal const val DAILY_CAP_EXPLANATION =
+    "하루에 보낼 수 있는 알림의 최대 개수예요. 쿠폰 알림과 장소 알림에 각각 적용돼요. " +
+        "마감이 임박한 알림은 이 개수와 별도로 올 수 있어요. 기본은 ${DAILY_ALERT_CAP}개예요."
+
+internal const val GAP_HOURS_EXPLANATION =
+    "같은 종류의 알림 사이에 두는 최소 시간이에요. 같은 지역 알림 간격보다 길게 정하면 이 간격이 먼저 적용돼요. " +
+        "기본은 ${GAP_HOURS_DEFAULT}시간이에요."
+
+/** Settings: how long a region stays quiet, the most alerts per day, and the least time between alerts. */
 @Composable
 fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
     val settings by vm.settings.collectAsState()
@@ -59,6 +73,32 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                     HoursWheel(settings.regionHours, vm::setRegionHours, Modifier.align(Alignment.CenterHorizontally))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                         QuietButton("기본값(${REGION_HOURS_DEFAULT}시간)으로", vm::resetRegionHours)
+                    }
+                }
+            }
+            Card {
+                Column(Modifier.padding(SnapSpace.card), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("하루 최대 알림 개수", style = SnapType.title)
+                    Text(DAILY_CAP_EXPLANATION, style = SnapType.meta)
+                    HoursWheel(
+                        settings.dailyCap, vm::setDailyCap, Modifier.align(Alignment.CenterHorizontally),
+                        min = DAILY_CAP_MIN, max = DAILY_CAP_MAX, label = "하루 최대 알림 개수", unit = "개",
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                        QuietButton("기본값(${DAILY_ALERT_CAP}개)으로", vm::resetDailyCap)
+                    }
+                }
+            }
+            Card {
+                Column(Modifier.padding(SnapSpace.card), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("알림 사이 최소 간격", style = SnapType.title)
+                    Text(GAP_HOURS_EXPLANATION, style = SnapType.meta)
+                    HoursWheel(
+                        settings.gapHours, vm::setGapHours, Modifier.align(Alignment.CenterHorizontally),
+                        min = GAP_HOURS_MIN, max = GAP_HOURS_MAX, label = "알림 사이 최소 간격", unit = "시간",
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                        QuietButton("기본값(${GAP_HOURS_DEFAULT}시간)으로", vm::resetGapHours)
                     }
                 }
             }

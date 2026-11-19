@@ -4,7 +4,9 @@ import com.capstone.snapspot.core.AlertRecord
 import com.capstone.snapspot.core.Bundle
 import com.capstone.snapspot.core.alertsPaused
 import com.capstone.snapspot.core.Coords
+import com.capstone.snapspot.core.DAILY_ALERT_CAP
 import com.capstone.snapspot.core.Digest
+import com.capstone.snapspot.core.MIN_ALERT_GAP_MS
 import com.capstone.snapspot.core.PLACE_COOLDOWN_MS
 import com.capstone.snapspot.core.REGION_LIMIT_MS
 import com.capstone.snapspot.core.REGION_RADIUS_M
@@ -63,6 +65,10 @@ class AlertService(
     private val regionLimitMs: () -> Long = { REGION_LIMIT_MS },
     /** Alerts paused until then (the widgets' 알림 쉬기); null = on. Read at every decision. */
     private val pausedUntil: () -> Long? = { null },
+    /** Max alerts per kind per 24h: the user's setting, read at every decision. */
+    private val dailyCap: () -> Int = { DAILY_ALERT_CAP },
+    /** Minimum gap between alerts of one kind: the user's setting, read at every decision. */
+    private val minGapMs: () -> Long = { MIN_ALERT_GAP_MS },
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = Mutex()
@@ -95,9 +101,11 @@ class AlertService(
         val records = store.all()
         val created = coupons.map { it.createdAt } + places.map { it.createdAt }
         val region = regionLimitMs()
-        val reason = limitReason(records, here, now, urgent, created, place, region)
-        val urgentQuota = reason == null && usesUrgentQuota(records, here, now, urgent, created, place, region)
-        val evidence = limitEvidence(records, here, now, place, urgent, coupons.size, places.size, region).copy(urgentQuota = urgentQuota)
+        val cap = dailyCap()
+        val gap = minGapMs()
+        val reason = limitReason(records, here, now, urgent, created, place, region, dailyCap = cap, minGapMs = gap)
+        val urgentQuota = reason == null && usesUrgentQuota(records, here, now, urgent, created, place, region, dailyCap = cap, minGapMs = gap)
+        val evidence = limitEvidence(records, here, now, place, urgent, coupons.size, places.size, region, dailyCap = cap, minGapMs = gap).copy(urgentQuota = urgentQuota)
         return Limit(reason, urgentQuota, place, evidence)
     }
 

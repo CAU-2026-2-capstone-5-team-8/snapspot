@@ -47,6 +47,29 @@ class LimitEvidenceJsonTest {
     }
 
     @Test
+    fun `the daily cap and the gap are written with the documented field names`() {
+        EventHistory(JsonlEventSink(dir)).record(
+            "notification_request", Trace(regionId = "p1"), "sent",
+            limit = LimitEvidence(kind = "coupon", urgent = false, normalToday = 1, urgentToday = 0,
+                coupons = 1, places = 0, dailyCap = 5, minGapHours = 6),
+        )
+        val limit = lines().single()["limit"]!!.jsonObject
+        assertEquals(5, limit["dailyCap"]!!.jsonPrimitive.int)
+        assertEquals(6, limit["minGapHours"]!!.jsonPrimitive.int)
+        assertEquals(18, limit["regionLimitHours"]!!.jsonPrimitive.int)
+    }
+
+    @Test
+    fun `evidence written before the cap and the gap were settings reads with 3 and 3`() {
+        val old = """{"kind":"place","urgent":false,"urgentQuota":false,"normalToday":2,"urgentToday":0,"sinceLastMin":90,"nearestM":640,"coupons":0,"places":1,"regionLimitHours":12}"""
+        val e = Json.decodeFromString(LimitEvidence.serializer(), old)
+        assertEquals(3, e.dailyCap)
+        assertEquals(3, e.minGapHours)
+        assertEquals(12, e.regionLimitHours)
+        assertEquals(2, e.normalToday)
+    }
+
+    @Test
     fun `an event without evidence carries no limit values`() {
         EventHistory(JsonlEventSink(dir)).record("notification_suppressed", Trace(), "app_on_screen")
         val event = lines().single()
