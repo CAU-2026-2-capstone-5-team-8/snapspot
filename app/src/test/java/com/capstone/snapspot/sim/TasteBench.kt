@@ -11,7 +11,7 @@
  * Calls the real Gemini embedding API (about 160 texts, 2 requests).
  *
  *   ./gradlew :app:testDebugUnitTest -PtasteBench                # prints the report
- *   ./gradlew :app:testDebugUnitTest -PtasteBench -PtasteWrite   # also writes docs/taste.md
+ *   ./gradlew :app:testDebugUnitTest -PtasteBench -PtasteWrite   # also writes docs/recommend/taste.md
  */
 package com.capstone.snapspot.sim
 

@@ -16,7 +16,7 @@ import java.io.File
 
 /**
  * What the user chose in the app. `regionHours`: how long the same region stays quiet after an alert
- * (docs/피드백-수정사항-점검.md, 알림 한도). `introSeen`: the first-run explanation was shown.
+ * (docs/feedback/피드백-수정사항-점검.md, 알림 한도). `introSeen`: the first-run explanation was shown.
  * `alertsPausedUntil`: alerts are paused until then (core/AlertPause.kt); null = on, [com.capstone.snapspot.core.ALERTS_OFF] = off.
  */
 @Serializable

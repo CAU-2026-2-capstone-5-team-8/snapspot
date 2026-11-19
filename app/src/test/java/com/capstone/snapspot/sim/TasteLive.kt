@@ -14,7 +14,7 @@
  * one neighborhood (Jaccard; low = the suggestions follow the user), and time.
  *
  *   ./gradlew :app:testDebugUnitTest -PtasteLive                   # prints the report
- *   ./gradlew :app:testDebugUnitTest -PtasteLive -PtasteLiveWrite  # also writes docs/taste-live.md
+ *   ./gradlew :app:testDebugUnitTest -PtasteLive -PtasteLiveWrite  # also writes docs/recommend/taste-live.md
  *   ./gradlew :app:testDebugUnitTest -PtasteLive -PtasteLiveOffline  # no Gemini call: rule and human sheet only
  *
  * Gemini answers (embeddings, judging) are cached in app/build/sim-cache, so a rerun with the same
@@ -222,7 +222,7 @@ private class Run(val method: Method, val user: LiveUser, val spot: String, val 
 }
 
 /**
- * Places a person judged by hand (docs/taste-human.tsv): (spot, user label, place name) → "O", "△" or "X".
+ * Places a person judged by hand (docs/recommend/taste-human.tsv): (spot, user label, place name) → "O", "△" or "X".
  * A fixed answer sheet, so a change is scored the same way every run (the blind judge flips about 12%).
  */
 private fun humanLabels(): Map<Triple<String, String, String>, String> {
@@ -353,7 +353,7 @@ private class NvidiaJudge(private val key: String, model: String, private val ht
 /** A [FileJudge] question nobody has answered yet: not retried, left unjudged for this run. */
 private class NoAnswerYet : Exception()
 
-/** The agents that answered the files first (docs/taste-live-claude.md). */
+/** The agents that answered the files first (docs/recommend/taste-live-claude.md). */
 private const val FILE_JUDGE_MODEL = "claude-fable-5-2"
 
 /**
@@ -501,7 +501,7 @@ class TasteLive {
 
 
         if (judge == null) {
-            println(offlineReport(runs)) // never written over docs/taste-live.md: it has no blind judge
+            println(offlineReport(runs)) // never written over docs/recommend/taste-live.md: it has no blind judge
             return@runBlocking
         }
         val report = report(runs, judged, judge.model)

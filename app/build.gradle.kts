@@ -46,12 +46,12 @@ android {
         unitTests.isReturnDefaultValues = true
         unitTests.all {
             it.useJUnitPlatform()
-            // ./gradlew :app:testDebugUnitTest -Psim [-PsimWrite]: refresh radius experiment + real-Seoul check (docs/refresh-radius.md).
+            // ./gradlew :app:testDebugUnitTest -Psim [-PsimWrite]: refresh radius experiment + real-Seoul check (docs/alerts/refresh-radius.md).
             if (project.hasProperty("sim")) {
                 it.filter.includeTestsMatching("*UniformBranches*")
                 it.systemProperty("sim.run", "true")
                 it.systemProperty("sim.write", project.hasProperty("simWrite").toString())
-                it.systemProperty("sim.out", rootProject.file("docs/refresh-radius.md").absolutePath)
+                it.systemProperty("sim.out", rootProject.file("docs/alerts/refresh-radius.md").absolutePath)
                 it.testLogging.showStandardStreams = true
                 it.outputs.upToDateWhen { false }
             }
@@ -64,21 +64,21 @@ android {
                 it.testLogging.showStandardStreams = true
                 it.outputs.upToDateWhen { false }
             }
-            // ./gradlew :app:testDebugUnitTest -PredactBench [-PredactWrite]: redaction rate on synthetic screenshots (docs/redaction.md).
+            // ./gradlew :app:testDebugUnitTest -PredactBench [-PredactWrite]: redaction rate on synthetic screenshots (docs/privacy/redaction.md).
             if (project.hasProperty("redactBench")) {
                 it.filter.includeTestsMatching("*RedactBench*")
                 it.systemProperty("redact.run", "true")
                 it.systemProperty("redact.write", project.hasProperty("redactWrite").toString())
-                it.systemProperty("redact.out", rootProject.file("docs/redaction.md").absolutePath)
+                it.systemProperty("redact.out", rootProject.file("docs/privacy/redaction.md").absolutePath)
                 it.testLogging.showStandardStreams = true
                 it.outputs.upToDateWhen { false }
             }
-            // ./gradlew :app:testDebugUnitTest -PtasteBench [-PtasteWrite]: taste recommendation accuracy, real Gemini embeddings (docs/taste.md).
+            // ./gradlew :app:testDebugUnitTest -PtasteBench [-PtasteWrite]: taste recommendation accuracy, real Gemini embeddings (docs/recommend/taste.md).
             if (project.hasProperty("tasteBench")) {
                 it.filter.includeTestsMatching("*TasteBench*")
                 it.systemProperty("taste.run", "true")
                 it.systemProperty("taste.write", project.hasProperty("tasteWrite").toString())
-                it.systemProperty("taste.out", rootProject.file("docs/taste.md").absolutePath)
+                it.systemProperty("taste.out", rootProject.file("docs/recommend/taste.md").absolutePath)
                 it.systemProperty("taste.key", localProps.getProperty("GEMINI_API_KEY") ?: System.getenv("GEMINI_API_KEY") ?: "")
                 it.testLogging.showStandardStreams = true
                 it.outputs.upToDateWhen { false }
@@ -103,17 +103,17 @@ android {
                 it.testLogging.showStandardStreams = true
                 it.outputs.upToDateWhen { false }
             }
-            // ./gradlew :app:testDebugUnitTest -PtasteLive [-PtasteLiveWrite | -PtasteLiveOffline] [-PtasteJudge=nvidia]: taste suggestions against real Kakao and Gemini (docs/taste-live.md).
+            // ./gradlew :app:testDebugUnitTest -PtasteLive [-PtasteLiveWrite | -PtasteLiveOffline] [-PtasteJudge=nvidia]: taste suggestions against real Kakao and Gemini (docs/recommend/taste-live.md).
             if (project.hasProperty("tasteLive")) {
                 it.filter.includeTestsMatching("*TasteLive*")
                 it.systemProperty("taste.live.run", "true")
                 it.systemProperty("taste.live.write", project.hasProperty("tasteLiveWrite").toString())
-                it.systemProperty("taste.live.out", rootProject.file("docs/taste-live.md").absolutePath)
-                it.systemProperty("taste.human", rootProject.file("docs/taste-human.tsv").absolutePath)
+                it.systemProperty("taste.live.out", rootProject.file("docs/recommend/taste-live.md").absolutePath)
+                it.systemProperty("taste.human", rootProject.file("docs/recommend/taste-human.tsv").absolutePath)
                 it.systemProperty("taste.key", localProps.getProperty("GEMINI_API_KEY") ?: System.getenv("GEMINI_API_KEY") ?: "")
                 it.systemProperty("taste.kakao", localProps.getProperty("KAKAO_REST_KEY") ?: System.getenv("KAKAO_REST_KEY") ?: "")
                 it.systemProperty("taste.judge.model", localProps.getProperty("GEMINI_JUDGE_MODEL") ?: "")
-                // -PtasteJudge=nvidia: an open model on NVIDIA's free API judges (NVIDIA_API_KEY, NVIDIA_JUDGE_MODEL); writes docs/taste-live-nvidia.md.
+                // -PtasteJudge=nvidia: an open model on NVIDIA's free API judges (NVIDIA_API_KEY, NVIDIA_JUDGE_MODEL); writes docs/recommend/taste-live-nvidia.md.
                 it.systemProperty("taste.judge", project.findProperty("tasteJudge")?.toString() ?: "gemini")
                 it.systemProperty("taste.nvidia.key", localProps.getProperty("NVIDIA_API_KEY") ?: System.getenv("NVIDIA_API_KEY") ?: "")
                 it.systemProperty("taste.nvidia.model", localProps.getProperty("NVIDIA_JUDGE_MODEL") ?: "")
@@ -126,12 +126,12 @@ android {
                 it.testLogging.showStandardStreams = true
                 it.outputs.upToDateWhen { false }
             }
-            // ./gradlew :app:testDebugUnitTest -PwalkBench [-PwalkWrite]: straight-line vs walked course order on real Seoul places, TMAP pedestrian routes (docs/route-walk.md).
+            // ./gradlew :app:testDebugUnitTest -PwalkBench [-PwalkWrite]: straight-line vs walked course order on real Seoul places, TMAP pedestrian routes (docs/neighborhood/route-walk.md).
             if (project.hasProperty("walkBench")) {
                 it.filter.includeTestsMatching("*WalkOrderBench*")
                 it.systemProperty("walk.run", "true")
                 it.systemProperty("walk.write", project.hasProperty("walkWrite").toString())
-                it.systemProperty("walk.out", rootProject.file("docs/route-walk.md").absolutePath)
+                it.systemProperty("walk.out", rootProject.file("docs/neighborhood/route-walk.md").absolutePath)
                 it.systemProperty("walk.tmapKey", localProps.getProperty("TMAP_APP_KEY") ?: System.getenv("TMAP_APP_KEY") ?: "")
                 // TMAP answers are cached in build/sim-cache; -PwalkMaxCalls caps one run's new calls (TMAP gives 1,000 a day free).
                 it.systemProperty("walk.maxCalls", project.findProperty("walkMaxCalls")?.toString() ?: "320")
@@ -139,14 +139,14 @@ android {
                 it.testLogging.showStandardStreams = true
                 it.outputs.upToDateWhen { false }
             }
-            // ./gradlew :app:testDebugUnitTest -ProuteBench [-ProuteWrite]: route algorithm benchmark (docs/route.md).
+            // ./gradlew :app:testDebugUnitTest -ProuteBench [-ProuteWrite]: route algorithm benchmark (docs/neighborhood/route.md).
             if (project.hasProperty("routeBench")) {
                 it.filter.includeTestsMatching("*RouteBench*")
                 // Held-Karp at n = 20 keeps about 250MB of tables.
                 it.maxHeapSize = "2g"
                 it.systemProperty("route.run", "true")
                 it.systemProperty("route.write", project.hasProperty("routeWrite").toString())
-                it.systemProperty("route.out", rootProject.file("docs/route.md").absolutePath)
+                it.systemProperty("route.out", rootProject.file("docs/neighborhood/route.md").absolutePath)
                 it.testLogging.showStandardStreams = true
                 it.outputs.upToDateWhen { false }
             }

@@ -1,5 +1,5 @@
 /**
- * How often alerts may reach the user (docs/수정사항.pdf, 알림 피로도). Pure, so tests cover every rule.
+ * How often alerts may reach the user (docs/feedback/수정사항.pdf, 알림 피로도). Pure, so tests cover every rule.
  * Walking through a neighborhood should cost one alert, not one per brand, and a busy day a few, not dozens.
  */
 package com.capstone.snapspot.core
@@ -130,7 +130,7 @@ fun limitReason(
 }
 
 /**
- * What the limits saw, for the developer diagnostics (docs/알림-한도-측정.md). Counts the same records the
+ * What the limits saw, for the developer diagnostics (docs/alerts/알림-한도-측정.md). Counts the same records the
  * normal limits count: alerts of this `place` kind that did not use the urgent allowance.
  */
 fun limitEvidence(

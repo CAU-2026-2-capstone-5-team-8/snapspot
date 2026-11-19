@@ -8,7 +8,7 @@
  * All values are made up from a fixed seed; no real data is used.
  *
  *   ./gradlew :app:testDebugUnitTest -PredactBench                 # prints the report
- *   ./gradlew :app:testDebugUnitTest -PredactBench -PredactWrite   # also writes docs/redaction.md
+ *   ./gradlew :app:testDebugUnitTest -PredactBench -PredactWrite   # also writes docs/privacy/redaction.md
  */
 package com.capstone.snapspot.sim
 
