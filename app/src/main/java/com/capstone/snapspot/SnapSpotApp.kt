@@ -77,7 +77,10 @@ class AppContainer(ctx: Context) {
     val alerts = AlertService(repo, AndroidNotifier(ctx), onScreen = { onScreen }, bundleName = { b -> regionNames.cached(b.center) ?: fallbackBundleName(b) },
         history = history, branchName = registration::branchName, log = alertLog,
         regionLimitMs = { regionLimitMs(settings.state.value.regionHours) },
-        pausedUntil = { settings.state.value.alertsPausedUntil })
+        pausedUntil = { settings.state.value.alertsPausedUntil },
+        mutedPlaceIds = { settings.state.value.mutedPlaceIds },
+        mutedBrandKeys = { settings.state.value.mutedBrandKeys },
+        mutedBranchIds = { settings.state.value.mutedBranchIds })
     val geofenceSync = GeofenceSync(ctx, repo, kakao, branchCache, registration, history)
     val location = LocationTracker(ctx)
     /**

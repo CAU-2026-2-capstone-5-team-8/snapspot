@@ -14,6 +14,7 @@ import java.io.File
  * What the user chose in the app. `regionHours`: how long the same region stays quiet after an alert
  * (docs/피드백-수정사항-점검.md, 알림 한도). `introSeen`: the first-run explanation was shown.
  * `alertsPausedUntil`: alerts are paused until then (core/AlertPause.kt); null = on, [com.capstone.snapspot.core.ALERTS_OFF] = off.
+ * `mutedPlaceIds`: places whose alerts are switched off one by one (core/PlaceMute.kt).
  */
 @Serializable
 data class Settings(
@@ -22,6 +23,12 @@ data class Settings(
     val alertsPausedUntil: Long? = null,
     /** The map's "tap again to open the gifticon" hint was shown once. */
     val spreadHintSeen: Boolean = false,
+    /** Ids of places whose alerts the user switched off (core/PlaceMute.kt). Old files without it read as empty. */
+    val mutedPlaceIds: Set<String> = emptySet(),
+    /** Brand keys (brandKey(brand)) whose coupon alerts the user switched off (core/CouponMute.kt). Old files without it read as empty. */
+    val mutedBrandKeys: Set<String> = emptySet(),
+    /** Geofence region ids ("b|<brandKey>|<kakaoId>") of single branches the user switched off (core/CouponMute.kt). Old files without it read as empty. */
+    val mutedBranchIds: Set<String> = emptySet(),
 )
 
 /**
@@ -50,4 +57,16 @@ class SettingsStore(dir: File) {
 
     /** Pauses alerts until [until]; null turns them back on. */
     suspend fun setAlertsPausedUntil(until: Long?) = update { it.copy(alertsPausedUntil = until) }
+
+    /** Switches alerts of one place off ([muted] true) or back on. */
+    suspend fun setPlaceMuted(id: String, muted: Boolean) =
+        update { it.copy(mutedPlaceIds = if (muted) it.mutedPlaceIds + id else it.mutedPlaceIds - id) }
+
+    /** Switches coupon alerts of one brand off ([muted] true) or back on; [key] is brandKey(brand). */
+    suspend fun setBrandMuted(key: String, muted: Boolean) =
+        update { it.copy(mutedBrandKeys = if (muted) it.mutedBrandKeys + key else it.mutedBrandKeys - key) }
+
+    /** Switches coupon alerts of one branch off ([muted] true) or back on; [regionId] is its geofence region id. */
+    suspend fun setBranchMuted(regionId: String, muted: Boolean) =
+        update { it.copy(mutedBranchIds = if (muted) it.mutedBranchIds + regionId else it.mutedBranchIds - regionId) }
 }

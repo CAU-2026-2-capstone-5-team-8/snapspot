@@ -20,7 +20,9 @@ import com.capstone.snapspot.core.digestText
 import com.capstone.snapspot.core.distanceMeters
 import com.capstone.snapspot.core.fallbackBundleName
 import com.capstone.snapspot.core.isActive
+import com.capstone.snapspot.core.isBranchMuted
 import com.capstone.snapspot.core.isPlaceUrgent
+import com.capstone.snapspot.core.isMuted
 import com.capstone.snapspot.core.isUrgent
 import com.capstone.snapspot.core.limitEvidence
 import com.capstone.snapspot.core.limitReason
@@ -30,6 +32,7 @@ import com.capstone.snapspot.core.placeAlertText
 import com.capstone.snapspot.core.regionDigest
 import com.capstone.snapspot.core.suppressReason
 import com.capstone.snapspot.core.usesUrgentQuota
+import com.capstone.snapspot.core.withoutMuted
 import com.capstone.snapspot.data.AlertLogStore
 import com.capstone.snapspot.data.Repository
 import com.capstone.snapspot.diagnostics.EventHistory
@@ -63,6 +66,12 @@ class AlertService(
     private val regionLimitMs: () -> Long = { REGION_LIMIT_MS },
     /** Alerts paused until then (the widgets' 알림 쉬기); null = on. Read at every decision. */
     private val pausedUntil: () -> Long? = { null },
+    /** Places whose alerts the user switched off one by one (core/PlaceMute.kt). Read at every decision. */
+    private val mutedPlaceIds: () -> Set<String> = { emptySet() },
+    /** Brand keys whose coupon alerts the user switched off (core/CouponMute.kt). Read at every decision. */
+    private val mutedBrandKeys: () -> Set<String> = { emptySet() },
+    /** Branch region ids the user switched off one by one (core/CouponMute.kt). Read at every decision. */
+    private val mutedBranchIds: () -> Set<String> = { emptySet() },
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = Mutex()
@@ -113,11 +122,14 @@ class AlertService(
         log?.add(AlertRecord(now, here?.latitude, here?.longitude, limit.urgentQuota, limit.place))
     }
 
-    /** Brands that have a registered branch within the region radius of `entry`. */
-    private fun nearBrandKeys(entry: Coords): Set<String> =
-        repo.window.value?.branches?.values.orEmpty()
-            .filter { distanceMeters(entry, Coords(it.latitude, it.longitude)) <= REGION_RADIUS_M }
-            .map { it.brandKey }.toSet()
+    /** Brands that have a registered, not muted branch within the region radius of `entry` (a muted branch does not bring its brand along). */
+    private fun nearBrandKeys(entry: Coords): Set<String> {
+        val brands = mutedBrandKeys()
+        val branches = mutedBranchIds()
+        return repo.window.value?.branches?.entries.orEmpty()
+            .filter { (id, b) -> !isBranchMuted(id, brands, branches) && distanceMeters(entry, Coords(b.latitude, b.longitude)) <= REGION_RADIUS_M }
+            .map { it.value.brandKey }.toSet()
+    }
 
     /** One alert for the whole region: coupons of several brands and saved places together. */
     private suspend fun postDigest(d: Digest, entry: Coords, now: Long, t: Trace, limit: Limit): Boolean {
@@ -136,8 +148,12 @@ class AlertService(
         val t = trace.copy(regionId = placeId)
         if (!force && alertsPaused(pausedUntil(), clock())) return@withLock suppressed(t, "paused")
         if (!force && onScreen()) return@withLock suppressed(t, "app_on_screen")
-        val places = repo.places.value
-        val place = places.firstOrNull { it.id == placeId } ?: return@withLock suppressed(t, "unknown_place")
+        val all = repo.places.value
+        val place = all.firstOrNull { it.id == placeId } ?: return@withLock suppressed(t, "unknown_place")
+        val muted = if (force) emptySet() else mutedPlaceIds()
+        if (isMuted(placeId, muted)) return@withLock suppressed(t, "place_muted")
+        // Muted places neither join a bundle or digest nor get stamped as notified.
+        val places = withoutMuted(all, muted)
         val now = clock()
         val here = Coords(place.latitude, place.longitude)
         val bundle = bundleOf(places, placeId, now)
@@ -182,6 +198,7 @@ class AlertService(
         val t = trace.copy(regionId = regionId)
         if (!force && alertsPaused(pausedUntil(), clock())) return@withLock suppressed(t, "paused")
         if (!force && onScreen()) return@withLock suppressed(t, "app_on_screen")
+        if (!force && isBranchMuted(regionId, mutedBrandKeys(), mutedBranchIds())) return@withLock suppressed(t, "branch_muted")
         val key = brandKeyOfRegion(regionId)
         val now = clock()
         val coupons = repo.coupons.value
@@ -192,7 +209,7 @@ class AlertService(
         val here = branch?.let { Coords(it.latitude, it.longitude) }
         if (!force && here != null) {
             // Other brands' coupons and saved places around this branch go out together as one alert.
-            val digest = regionDigest(here, repo.places.value, coupons, nearBrandKeys(here) + key, now)
+            val digest = regionDigest(here, withoutMuted(repo.places.value, mutedPlaceIds()), coupons, nearBrandKeys(here) + key, now)
             if (digest.size >= 2) {
                 val digestLimit = limited(here, now, digest.coupons, digest.places, place = digest.coupons.isEmpty())
                 digestLimit.reason?.let { return@withLock suppressed(t, it, digestLimit.evidence) }
