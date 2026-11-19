@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
-/** The variant and what it read land in events.jsonl under the names docs/활동-인식-측정.md queries. */
+/** The variant and what it read land in events.jsonl under the names docs/motion/활동-인식-측정.md queries. */
 class MotionTraceJsonTest {
     @TempDir lateinit var dir: File
 

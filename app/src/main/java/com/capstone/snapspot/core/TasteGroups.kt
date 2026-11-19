@@ -2,7 +2,7 @@
  * Splitting the user's saves into tastes, and the "별로예요" feedback on suggestions.
  *
  * Someone who saves dessert cafés, galleries and gukbap places has three tastes. Ranking all saves
- * together let the strongest one take every slot (in docs/taste-live.md the dessert + bar user got
+ * together let the strongest one take every slot (in docs/recommend/taste-live.md the dessert + bar user got
  * only bars in 13 of 13 neighborhoods), so each taste is ranked on its own saves and gets its share.
  */
 package com.capstone.snapspot.core

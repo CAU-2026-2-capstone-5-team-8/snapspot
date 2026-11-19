@@ -48,9 +48,9 @@
 
 갱신 반경이 작으면 등록된 지점이 늘 지금 위치 근처라 놓치지 않지만 자주 갱신해요. 크면 갱신은 드물지만, 멀어진 뒤에는 "아까 자리 근처" 지점만 등록돼 있어서 지금 지나가는 지점을 놓쳐요.
 
-지점 50곳을 원 안에 고르게 뿌리고(위도·경도만), 가상 사용자 1,500명이 그 안을 걷게 해서 반경별로 비교했어요. 원 크기를 바꿔 밀도를 서울 번화가(km²당 15.9곳), 메가커피 서울 평균(1.8곳), 올리브영 서울 평균(0.6곳) 세 가지로 봤어요. 자세한 설정과 전체 표는 [docs/refresh-radius.md](docs/refresh-radius.md)에 있어요.
+지점 50곳을 원 안에 고르게 뿌리고(위도·경도만), 가상 사용자 1,500명이 그 안을 걷게 해서 반경별로 비교했어요. 원 크기를 바꿔 밀도를 서울 번화가(km²당 15.9곳), 메가커피 서울 평균(1.8곳), 올리브영 서울 평균(0.6곳) 세 가지로 봤어요. 자세한 설정과 전체 표는 [docs/alerts/refresh-radius.md](docs/alerts/refresh-radius.md)에 있어요.
 
-<p><img src="docs/sim/uniform-missed.svg" width="480" alt="처음 지나간 지점을 놓친 비율. 1km까지는 세 밀도 모두 1.3% 이하, 서울 평균 밀도에서 1.5km 5.7%, 2km 10.3%, 3km 12.9%" /></p>
+<p><img src="docs/alerts/sim/uniform-missed.svg" width="480" alt="처음 지나간 지점을 놓친 비율. 1km까지는 세 밀도 모두 1.3% 이하, 서울 평균 밀도에서 1.5km 5.7%, 2km 10.3%, 3km 12.9%" /></p>
 
 | 갱신 반경 (서울 평균 밀도, 갱신 지연 2분) | 처음 지나간 지점에서 알림 | km당 갱신 횟수 |
 |---|---|---|
@@ -65,7 +65,7 @@
 
 #### 실제 서울 데이터로 확인
 
-위 실험은 지점을 고르게 뿌리고 걷기만 봤어요. 같은 계획 코드(`planRegions`)를 **실제 서울 데이터**와 버스 이동으로도 돌려서, 1km 설정이 실제 환경에서도 알림을 잃지 않는지 확인했어요. 가정과 전체 표는 [docs/refresh-radius.md](docs/refresh-radius.md#실제-서울-데이터로-확인)에 있어요.
+위 실험은 지점을 고르게 뿌리고 걷기만 봤어요. 같은 계획 코드(`planRegions`)를 **실제 서울 데이터**와 버스 이동으로도 돌려서, 1km 설정이 실제 환경에서도 알림을 잃지 않는지 확인했어요. 가정과 전체 표는 [docs/alerts/refresh-radius.md](docs/alerts/refresh-radius.md#실제-서울-데이터로-확인)에 있어요.
 - **장소와 지점**: 카카오 로컬 API에서 받은 8개 동네(성수, 연남·홍대, 을지로 등)의 카페·음식점·전시장 160곳, 그리고 스타벅스 755곳, 메가커피 1,282곳, 올리브영 434곳이에요.
 - **이동**: 가상 사용자 40명이 동네 사이는 버스로, 동네 안은 걸어서 다녀요. 1인당 5번씩, 시드 3개로 반복해서 모두 600번, 약 13,800km를 다녔어요.
 
@@ -90,7 +90,7 @@
 
 ## 이동수단: 버스·택시로 지나갈 때는 알림을 미뤄요
 
-버스를 타고 저장한 장소 앞을 지나가면 "근처예요" 알림이 와도 내릴 수가 없어요. 실제 서울 데이터 시뮬레이션에서는 지금 설정에서 울리는 알림의 **약 63%가 버스로 지나가며 울리는 알림**이었어요([docs/refresh-radius.md](docs/refresh-radius.md#실제-서울-데이터로-확인)).
+버스를 타고 저장한 장소 앞을 지나가면 "근처예요" 알림이 와도 내릴 수가 없어요. 실제 서울 데이터 시뮬레이션에서는 지금 설정에서 울리는 알림의 **약 63%가 버스로 지나가며 울리는 알림**이었어요([docs/alerts/refresh-radius.md](docs/alerts/refresh-radius.md#실제-서울-데이터로-확인)).
 그래서 차량으로 지나갈 때는 알림을 미뤄 두었다가, **그 근처에서 내려 걸을 때** 알려요.
 
 ```
@@ -131,7 +131,7 @@
 
 ## 최단 경로 (동네 묶음)
 
-동네 묶음의 걷기 동선은 출발점이 있고 돌아오지 않는 외판원 문제예요. 기프티콘 지점을 넣으면 브랜드마다 여러 지점 중 한 곳만 고르는 **일반화 외판원 문제(Generalized TSP)**가 돼요. 자세한 내용은 [docs/route.md](docs/route.md)에 있어요.
+동네 묶음의 걷기 동선은 출발점이 있고 돌아오지 않는 외판원 문제예요. 기프티콘 지점을 넣으면 브랜드마다 여러 지점 중 한 곳만 고르는 **일반화 외판원 문제(Generalized TSP)**가 돼요. 자세한 내용은 [docs/neighborhood/route.md](docs/neighborhood/route.md)에 있어요.
 
 ### 이번 코스에서 갈 곳 고르기
 
@@ -167,7 +167,7 @@
 | **오차 상한** (`lowerBound`) | 두 들를 곳 사이 거리를 "후보끼리의 최소 거리"로 둔 최소 신장 트리. 어떤 동선도 이보다 짧을 수 없어요 | O(g²·k²) | 휴리스틱이 최적에서 얼마나 먼지 계산 |
 | 완전 탐색 (`bruteForceRoute`) | 모든 순서 × 모든 지점 선택 | O(g!·∏kᵢ) | 테스트와 실험에서 정답 확인용 |
 
-쉽게 말하면 이래요. 예시와 함께 [docs/route.md](docs/route.md#각-방법을-쉽게-말하면)에 더 자세히 적었어요.
+쉽게 말하면 이래요. 예시와 함께 [docs/neighborhood/route.md](docs/neighborhood/route.md#각-방법을-쉽게-말하면)에 더 자세히 적었어요.
 - **완전 탐색**: 가능한 순서를 전부 재 봐요. 확실하지만 한 곳 늘 때마다 대략 n배 느려져서, 정답 확인용으로만 써요.
 - **Held-Karp**: "A, B, C를 들렀고 지금 C에 있다"처럼 상황이 같은 경로는 짧은 것 하나만 기억해요. 정확하지만 2ⁿ으로 늘어서 11곳까지만 써요.
 - **2-opt·Or-opt 휴리스틱**: 가까운 곳부터 이은 뒤(최근접 이웃), X자로 엇갈린 선을 풀고(2-opt), 1~3곳을 다른 자리로 옮겨 보고(Or-opt), 브랜드 지점을 다시 골라요. 더 줄지 않을 때까지 반복해요.
@@ -183,8 +183,8 @@
 - 기프티콘 브랜드가 여러 개여도 휴리스틱은 정답보다 평균 0.2%, 가장 나쁜 경우 3.4% 길어요(브랜드 3개까지 실제 지점으로 측정). 한 곳을 다른 자리로 옮길 때 그 브랜드의 다른 지점으로 바꿔 끼우는 것까지 함께 따지기 때문이에요. 이걸 하기 전에는 브랜드 4개에서 최악 40%까지 길어졌어요.
   묶음 장소들이 이미 700m 안에 몰려 있어서 가장 가까운 지점도 대개 동선 근처라 평균 차이는 작아요. 대신 브랜드가 늘수록 효과가 커지고, 지점이 동선 반대편에 있는 경우에는 크게 줄어요.
 
-<p><img src="docs/route/time.svg" width="480" alt="장소 수별 계산 시간(로그 축). 완전 탐색은 10곳에서 PC 5ms(폰 50ms) 한도선을 넘고 13곳에서 약 3초, 그 뒤는 점선 추정. Held-Karp는 13곳에서 한도를 넘어 20곳에서 1.5초. 2-opt·Or-opt는 20곳에서도 한도 아래. 11곳과 12곳 사이에 앱이 2-opt·Or-opt로 바꾸는 구분선" /></p>
-<p><img src="docs/route/gap.svg" width="480" alt="방법별 동선 길이, 정답 대비. Held-Karp는 정답이라 모든 n에서 0%. 최근접 이웃만 쓰면 6~17%, 2-opt를 더하면 0~6%, Or-opt까지 더하면 0~4%, 끼워 넣기 시작까지 더한 앱의 휴리스틱은 0~1% 길다" /></p>
+<p><img src="docs/neighborhood/route/time.svg" width="480" alt="장소 수별 계산 시간(로그 축). 완전 탐색은 10곳에서 PC 5ms(폰 50ms) 한도선을 넘고 13곳에서 약 3초, 그 뒤는 점선 추정. Held-Karp는 13곳에서 한도를 넘어 20곳에서 1.5초. 2-opt·Or-opt는 20곳에서도 한도 아래. 11곳과 12곳 사이에 앱이 2-opt·Or-opt로 바꾸는 구분선" /></p>
+<p><img src="docs/neighborhood/route/gap.svg" width="480" alt="방법별 동선 길이, 정답 대비. Held-Karp는 정답이라 모든 n에서 0%. 최근접 이웃만 쓰면 6~17%, 2-opt를 더하면 0~6%, Or-opt까지 더하면 0~4%, 끼워 넣기 시작까지 더한 앱의 휴리스틱은 0~1% 길다" /></p>
 
 ### 왜 11곳까지 Held-Karp인가요
 
@@ -250,7 +250,7 @@
 
 장소를 3곳 이상 저장하면 장소 탭 아래에 "저장한 곳과 비슷한 근처 장소"가 최대 3곳 떠요. 누르면 카드가 열리고 "저장하기"로 바로 저장하거나 "별로예요, 다른 곳 보기"로 다른 곳을 볼 수 있어요. **추천 한 번에 AI 호출은 0번이고, 점수 계산은 2018년 폰(LG G7+)에서도 보통 4~41ms예요**(저장 5~30곳, 후보 60~105곳). 점수는 카카오 분류와 Gemini 임베딩(단어 벡터)을 함께 써요. 임베딩은 가게마다 실행 중에 부르지 않고, 카카오 분류 이름끼리만 앱을 만들 때 PC에서 한 번 계산해 표로 넣었어요.
 
-![취향 추천이 3곳을 고르는 순서](docs/taste/flow.svg)
+![취향 추천이 3곳을 고르는 순서](docs/recommend/taste/flow.svg)
 
 ### 어떻게 고르나
 
@@ -275,7 +275,7 @@
 
 ### 단어 벡터: 분류 이름끼리의 거리
 
-![단어 벡터와 코사인 유사도: 곰탕·미술관 기준 각도](docs/taste/vectors.svg)
+![단어 벡터와 코사인 유사도: 곰탕·미술관 기준 각도](docs/recommend/taste/vectors.svg)
 
 카카오는 곰탕·국밥·고깃집을 모두 "음식점 > 한식 > …"로만 나눠요. 단계만 세면 곰탕을 저장한 사람에게 국밥집과 고깃집이 똑같이 멀어요. 그래서 같은 부모 아래 분류 이름끼리의 Gemini 임베딩 코사인 유사도를 PC에서 한 번 계산해 표로 넣었어요(`core/TasteKinds.kt`, `app/src/main/resources/taste-kinds.tsv`).
 
@@ -286,13 +286,13 @@
 
 ### 얼마나 맞나
 
-![같은 후보에서 3곳을 고르면, 취향에 맞는 비율](docs/taste/baseline.svg)
+![같은 후보에서 3곳을 고르면, 취향에 맞는 비율](docs/recommend/taste/baseline.svg)
 
-가상 사용자 11명(한 취향 5명, 섞인 취향, 경계 사용자: 딱 3곳, 세 취향, 잡음 저장, 프랜차이즈만, 카카오에 없는 곳만)을 13개 동네(서울 핫플·주거지역, 부산 서면, 대전 둔산)에 세워 실제 카카오 데이터로 143번 추천했어요([`docs/taste-live.md`](docs/taste-live.md), `-PtasteLive -PtasteLiveWrite`, 약 12분). 판정은 세 가지예요.
+가상 사용자 11명(한 취향 5명, 섞인 취향, 경계 사용자: 딱 3곳, 세 취향, 잡음 저장, 프랜차이즈만, 카카오에 없는 곳만)을 13개 동네(서울 핫플·주거지역, 부산 서면, 대전 둔산)에 세워 실제 카카오 데이터로 143번 추천했어요([`docs/recommend/taste-live.md`](docs/recommend/taste-live.md), `-PtasteLive -PtasteLiveWrite`, 약 12분). 판정은 세 가지예요.
 
 | 판정 | 방법 | 결과 (지금 앱) | 한계 |
 |---|---|---|---|
-| **사람 정답표** ([`docs/taste-human.tsv`](docs/taste-human.tsv)) | 사람이 직접 본 188곳을 괜찮아요 / 애매로 표시 | 표에 있는 145곳 중 **137곳(94%)** 괜찮아요 | 한 사람 판정. 표에 없는 추천은 못 잼 |
+| **사람 정답표** ([`docs/recommend/taste-human.tsv`](docs/recommend/taste-human.tsv)) | 사람이 직접 본 188곳을 괜찮아요 / 애매로 표시 | 표에 있는 145곳 중 **137곳(94%)** 괜찮아요 | 한 사람 판정. 표에 없는 추천은 못 잼 |
 | 분류 규칙 | 취향마다 미리 정한 분류 단어(디저트 = 베이커리·디저트·제과…) | 96%, 가까운 순 14%, 무작위 30% | 앱과 같은 분류 글자를 봐서 앱에 유리 |
 | Gemini 블라인드 | 세 방식의 추천을 섞어 이름표 없이 맞는 곳을 고르게 함(측정할 때만) | 62~74% | 같은 추천도 다시 물으면 12%가 뒤집힘 |
 
@@ -300,7 +300,7 @@
 
 ### 개선 과정
 
-![개선 전후](docs/taste/before-after.svg)
+![개선 전후](docs/recommend/taste/before-after.svg)
 
 | 바꾼 것 | 측정해서 본 문제 | 결과 |
 |---|---|---|
@@ -327,7 +327,7 @@
 
 | 지표 | 지금 앱 | 실행 중 임베딩 (이전) |
 |---|---:|---:|
-| 빼고 맞히기 MRR: 기본 / 헷갈리는 오답 / 두 취향 / 세 취향 / 두 취향+잡음 ([`docs/taste.md`](docs/taste.md)) | **0.972 / 0.896 / 0.788** / 0.540 / **0.804** | 0.914 / 0.859 / 0.760 / **0.544** / 0.661 |
+| 빼고 맞히기 MRR: 기본 / 헷갈리는 오답 / 두 취향 / 세 취향 / 두 취향+잡음 ([`docs/recommend/taste.md`](docs/recommend/taste.md)) | **0.972 / 0.896 / 0.788** / 0.540 / **0.804** | 0.914 / 0.859 / 0.760 / **0.544** / 0.661 |
 | 실측 분류 규칙 / 블라인드 판정 | **96%** / 62~74% | 91% / 72~76% |
 | 추천 한 번에 AI 호출 | **0번** | 1번 |
 | 점수 매기는 시간 (PC, 카카오 요청 제외) | **1ms** | 약 2초 |
@@ -359,7 +359,7 @@
 - 카드는 뒤로 가기·바깥 누르기로 닫히고, "카카오맵에서 보기"가 열려요. 추천을 저장하면 그 장소의 카카오 분류도 함께 저장돼요.
 - 카드의 "별로예요, 다른 곳 보기"를 누르면 그 자리에 같은 취향의 다른 곳이 바로 들어와요.
 
-그림은 `./gradlew :app:testDebugUnitTest -PtasteFigures`로 다시 그려요(`sim/TasteFigures.kt`, 숫자는 `docs/taste-live.md` 기준).
+그림은 `./gradlew :app:testDebugUnitTest -PtasteFigures`로 다시 그려요(`sim/TasteFigures.kt`, 숫자는 `docs/recommend/taste-live.md` 기준).
 
 ## 동작 흐름
 
@@ -443,7 +443,7 @@
   - 캡처가 없는 곳은 연한 바탕에 핀과 경로만 그려요.
   - 유료 지도 API는 쓰지 않아요.
 - 위젯은 위치를 직접 요청하지 않아요. 위치가 오래되면 "앱을 열면 주위를 다시 볼게요"가 나와요.
-- 정한 것과 이유는 `docs/widget-nearby-decisions.md`에 있어요. 위 사진은 시연용 샘플 기프티콘과, 카카오 장소 검색에서 받은 실제 카페로 채운 화면이에요.
+- 정한 것과 이유는 `docs/widget/widget-nearby-decisions.md`에 있어요. 위 사진은 시연용 샘플 기프티콘과, 카카오 장소 검색에서 받은 실제 카페로 채운 화면이에요.
 - 위젯 코드는 `ui/widget/`(Jetpack Glance)에 있어요. 무엇을 몇 줄 보일지 같은 규칙은 `core/WidgetGifticons.kt`에 순수 함수로 두고 JVM에서 테스트해요. 기프티콘이 바뀌면 위젯도 바로 다시 그려요(`ui/widget/WidgetRefresh.kt`).
 
 ## 폴더 구조
@@ -470,7 +470,7 @@ app/src/main/java/com/capstone/snapspot/
 
 app/src/test/           단위 테스트 (JUnit 5) + 시뮬레이터 sim/SimulateWindow.kt, sim/UniformBranches.kt
 eval/                   정답 달린 스크린샷 (장소 매칭 정확도 측정용)
-docs/refresh-radius.md  갱신 반경을 1km로 고른 근거 (통제 실험 + 실제 서울 데이터로 확인)
+docs/alerts/refresh-radius.md  갱신 반경을 1km로 고른 근거 (통제 실험 + 실제 서울 데이터로 확인)
 ```
 
 ## 실행 방법
@@ -514,11 +514,11 @@ Android Studio로 프로젝트를 열고 실행하거나, 명령줄에서:
 
 ```bash
 ./gradlew testDebugUnitTest                                   # 단위 테스트 303개 (그중 측정용 6개는 건너뜀)
-./gradlew :app:testDebugUnitTest -Psim -PsimWrite             # 갱신 반경 실험 + 실제 서울 데이터 확인 → docs/refresh-radius.md
-./gradlew :app:testDebugUnitTest -PtasteBench -PtasteWrite   # 취향 추천 빼고 맞히기(분류 단계 vs 임베딩) → docs/taste.md
-./gradlew :app:testDebugUnitTest -PtasteLive -PtasteLiveWrite # 취향 추천 실측(실제 카카오, 11명 × 13동네, 사람 정답표·블라인드 판정) → docs/taste-live.md
+./gradlew :app:testDebugUnitTest -Psim -PsimWrite             # 갱신 반경 실험 + 실제 서울 데이터 확인 → docs/alerts/refresh-radius.md
+./gradlew :app:testDebugUnitTest -PtasteBench -PtasteWrite   # 취향 추천 빼고 맞히기(분류 단계 vs 임베딩) → docs/recommend/taste.md
+./gradlew :app:testDebugUnitTest -PtasteLive -PtasteLiveWrite # 취향 추천 실측(실제 카카오, 11명 × 13동네, 사람 정답표·블라인드 판정) → docs/recommend/taste-live.md
 ./gradlew :app:testDebugUnitTest -PtasteKinds -PtasteKindsWrite # 분류 이름 유사도 표(단어 벡터) → app/src/main/resources/taste-kinds.tsv
-./gradlew :app:testDebugUnitTest -PtasteFigures                # README 취향 추천 그림 → docs/taste/
+./gradlew :app:testDebugUnitTest -PtasteFigures                # README 취향 추천 그림 → docs/recommend/taste/
 ```
 
 GitHub Actions가 push와 PR마다 단위 테스트와 디버그 빌드를 돌려요(`.github/workflows/android.yml`).

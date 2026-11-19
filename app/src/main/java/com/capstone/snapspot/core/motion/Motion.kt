@@ -2,7 +2,7 @@
  * Telling walking from a vehicle: what the phone reports ([MotionReading]) and what the app does with it
  * ([MotionPolicy]). A "variant" is one source of readings plus one policy, picked by id; the debug build can
  * switch variants to compare them on a real phone. Plain Kotlin: every rule is tested on the JVM.
- * How to switch variants and how to remove one: docs/활동-인식-버전-관리.md.
+ * How to switch variants and how to remove one: docs/motion/활동-인식-버전-관리.md.
  */
 package com.capstone.snapspot.core.motion
 

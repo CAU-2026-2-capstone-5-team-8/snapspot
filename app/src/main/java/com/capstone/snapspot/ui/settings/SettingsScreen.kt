@@ -62,7 +62,7 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onDebug: (() -> Un
                     }
                 }
             }
-            // Only passed by a debug build: choosing how walking is told from a vehicle (docs/활동-인식-버전-관리.md).
+            // Only passed by a debug build: choosing how walking is told from a vehicle (docs/motion/활동-인식-버전-관리.md).
             if (onDebug != null) QuietButton("개발자 설정", onDebug)
         }
     }

@@ -24,7 +24,7 @@ import kotlin.math.sqrt
  * The refresh-radius question under control: one brand, 50 branches spread evenly over a disk (coordinates only,
  * no coupons or Kakao), people walking inside it, and the app's own planRegions choosing what to register.
  *
- * ./gradlew :app:testDebugUnitTest -Psim [-PsimWrite]  → docs/refresh-radius.md and its charts in docs/sim
+ * ./gradlew :app:testDebugUnitTest -Psim [-PsimWrite]  → docs/alerts/refresh-radius.md and its charts in docs/alerts/sim
  * (this experiment, then the real-Seoul check from SimulateWindow.kt)
  */
 class UniformBranches {

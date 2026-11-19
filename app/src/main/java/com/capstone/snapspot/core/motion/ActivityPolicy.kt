@@ -10,7 +10,7 @@ import com.capstone.snapspot.core.isVehicleSpeed
 
 /**
  * `activity` and `activity-poll`: the OS says walking, vehicle or still, so the decision is made the moment a
- * geofence is entered (the table in docs/수정사항.pdf page 3). They differ only in how the source gets the state.
+ * geofence is entered (the table in docs/feedback/수정사항.pdf page 3). They differ only in how the source gets the state.
  *
  * - On foot → alert now (a runner at over 10 km/h is on foot).
  * - In a vehicle → hold.

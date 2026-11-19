@@ -60,7 +60,7 @@
   - 실행 시간(중앙값, JVM 예열 후): 완전 탐색(n ≤ 9), Held-Karp(n ≤ 16), 근사(모든 n)
   - 근사의 최적 대비 오차: n ≤ 12는 Held-Karp 정답과 비교, 그보다 크면 MST 하한과 비교한 오차 상한
   - 근사 단계별 효과: 가까운 곳부터 잇기만 / + 2-opt / + Or-opt
-- 결과: `docs/route.md`(알고리즘 설명, 복잡도 표, 결과 표, 쿠폰 지점 선택 비교 표)와 그래프 2개(`docs/route/time.svg` n별 실행 시간 로그 축, `docs/route/gap.svg` n별 오차). 그래프는 시뮬레이션과 같은 `SvgChart`로 그려요(로그 축 추가).
+- 결과: `docs/neighborhood/route.md`(알고리즘 설명, 복잡도 표, 결과 표, 쿠폰 지점 선택 비교 표)와 그래프 2개(`docs/neighborhood/route/time.svg` n별 실행 시간 로그 축, `docs/neighborhood/route/gap.svg` n별 오차). 그래프는 시뮬레이션과 같은 `SvgChart`로 그려요(로그 축 추가).
 - `EXACT_MAX`는 이 결과로 정하고, 문서에 근거를 적어요.
 
 ### 동네 이름
