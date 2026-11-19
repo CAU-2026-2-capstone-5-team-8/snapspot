@@ -9,11 +9,17 @@ import androidx.work.WorkerParameters
 import com.capstone.snapspot.AppContainer
 import com.capstone.snapspot.R
 import com.capstone.snapspot.SnapSpotApp
+import com.capstone.snapspot.core.Coords
+import com.capstone.snapspot.core.EntryAction
 import com.capstone.snapspot.core.PendingAlert
+import com.capstone.snapspot.core.RECHECK_DELAY_MS
 import com.capstone.snapspot.core.REFRESH_ID
+import com.capstone.snapspot.core.STEP_CHECK_DELAY_MS
+import com.capstone.snapspot.core.TimedPos
+import com.capstone.snapspot.core.averageSpeed
 import com.capstone.snapspot.core.brandKeyOfRegion
+import com.capstone.snapspot.core.entryAction
 import com.capstone.snapspot.core.isBranchRegion
-import com.capstone.snapspot.core.isVehicleSpeed
 import com.capstone.snapspot.diagnostics.Trace
 import com.capstone.snapspot.location.currentFix
 import com.capstone.snapspot.location.evidence
@@ -37,7 +43,11 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             c.repo.reload()
             val ids = inputData.getStringArray(IDS).orEmpty()
             val transition = inputData.getInt(TRANSITION, -1)
-            val speed = inputData.getFloat(SPEED, -1f).takeIf { it >= 0f }
+            // Wi-Fi and cell fixes carry no speed: use the average since the previous event instead.
+            val trailSpeed = speedFromTrail(c, trace)
+            val speed = inputData.getFloat(SPEED, -1f).takeIf { it >= 0f } ?: trailSpeed
+            // Steps since boot, read once per event; null when the sensor or its permission is missing.
+            val steps = if (transition == Geofence.GEOFENCE_TRANSITION_ENTER) c.steps.counter() else null
             var outcome = WorkOutcome.SUCCESS
             var failureReason: String? = null
             for (regionId in ids) {
@@ -57,9 +67,7 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                         }
                     }
                     transition != Geofence.GEOFENCE_TRANSITION_ENTER -> Unit
-                    isVehicleSpeed(speed) && hold(c, regionId, t) -> Unit
-                    isBranchRegion(regionId) -> c.alerts.onBranchEnter(regionId, trace = t)
-                    else -> c.alerts.onPlaceEnter(regionId, trace = t)
+                    else -> enter(c, regionId, t, speed, steps)
                 }
             }
             return workResult(c.history, trace, outcome, failureReason)
@@ -71,21 +79,49 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         }
     }
 
-    /** Passing by in a vehicle: keep the alert for when the user gets off nearby. False if the target is unknown. */
-    private suspend fun hold(c: AppContainer, id: String, trace: Trace): Boolean {
+    /** Fast → hold; slow with a step reading → hold and check steps in a minute; otherwise alert now. */
+    private suspend fun enter(c: AppContainer, id: String, trace: Trace, speed: Float?, steps: Long?) {
+        val action = entryAction(speed, stepsReadable = steps != null)
+        if (action != EntryAction.ALERT_NOW) {
+            val stepCheck = action == EntryAction.HOLD_AND_CHECK_STEPS
+            val delay = if (stepCheck) STEP_CHECK_DELAY_MS else RECHECK_DELAY_MS
+            if (hold(c, id, trace, steps, delay, if (stepCheck) "step_check" else "speed_above_threshold")) return
+        }
+        if (isBranchRegion(id)) c.alerts.onBranchEnter(id, trace = trace) else c.alerts.onPlaceEnter(id, trace = trace)
+    }
+
+    /**
+     * Remembers this event's position and returns the average speed since the previous one, if it says anything.
+     * The position and time come from the event's own location evidence, so the receiver passes nothing new.
+     */
+    private suspend fun speedFromTrail(c: AppContainer, trace: Trace): Float? {
+        val loc = trace.location ?: return null
+        val at = loc.timeMs ?: return null
+        val here = TimedPos(Coords(loc.latitude, loc.longitude), at)
+        val before = runCatching { c.lastFix.swap(here) }.getOrNull() ?: return null
+        return averageSpeed(before, here)
+    }
+
+    /**
+     * Passing by in a vehicle (or arriving slowly, to check steps): keep the alert for when the user gets off
+     * nearby. `steps` starts the step window the recheck compares against. False if the target is unknown.
+     */
+    private suspend fun hold(c: AppContainer, id: String, trace: Trace, steps: Long?, delayMs: Long, reason: String): Boolean {
         val now = System.currentTimeMillis()
+        val stepAt = if (steps != null) now else null
         val p = if (isBranchRegion(id)) {
             val b = listOfNotNull(c.registration.state.value.latest, c.registration.state.value.previous)
                 .firstOrNull { it.id == trace.attemptId }?.window?.branches?.get(id)
                 ?: c.repo.window.value?.branches?.get(id) ?: return false
-            PendingAlert(id, brandKeyOfRegion(id), b.latitude, b.longitude, now)
+            PendingAlert(id, brandKeyOfRegion(id), b.latitude, b.longitude, now, stepBase = steps, stepAt = stepAt)
         } else {
             val place = c.repo.places.value.firstOrNull { it.id == id } ?: return false
-            PendingAlert(id, id, place.latitude, place.longitude, now)
+            PendingAlert(id, id, place.latitude, place.longitude, now, stepBase = steps, stepAt = stepAt)
         }
         c.pending.add(p.copy(trace = trace.copy(location = null)))
-        c.history.record("vehicle_hold", trace, "speed_above_threshold")
-        RecheckWorker.schedule(applicationContext, ExistingWorkPolicy.KEEP)
+        c.history.record("vehicle_hold", trace, reason)
+        // KEEP: a check that is already scheduled stays, so a second hold may be looked at a little later than `delayMs`.
+        RecheckWorker.schedule(applicationContext, ExistingWorkPolicy.KEEP, delayMs)
         return true
     }
 

@@ -12,6 +12,7 @@ import com.capstone.snapspot.core.fallbackBundleName
 import com.capstone.snapspot.core.regionLimitMs
 import com.capstone.snapspot.data.AlertLogStore
 import com.capstone.snapspot.data.FileBranchCache
+import com.capstone.snapspot.data.LastFixStore
 import com.capstone.snapspot.data.PendingStore
 import com.capstone.snapspot.data.RegionNames
 import com.capstone.snapspot.data.SettingsStore
@@ -21,7 +22,9 @@ import com.capstone.snapspot.data.TasteDislikes
 import com.capstone.snapspot.data.Repository
 import com.capstone.snapspot.geofence.GeofenceSync
 import com.capstone.snapspot.image.ShotReader
+import com.capstone.snapspot.location.AndroidStepSource
 import com.capstone.snapspot.location.LocationTracker
+import com.capstone.snapspot.location.StepSource
 import com.capstone.snapspot.net.GeminiClient
 import com.capstone.snapspot.net.KakaoHttp
 import com.capstone.snapspot.net.TmapWalk
@@ -61,6 +64,10 @@ class AppContainer(ctx: Context) {
     val reader = ShotReader(gemini)
     val branchCache = FileBranchCache(dir)
     val pending = PendingStore(dir)
+    /** Where the last geofence event was, so an event without a speed gets an average speed from the one before. */
+    val lastFix = LastFixStore(dir)
+    /** Step counter for telling a bus jam from a walk; test doubles replace it. */
+    val steps: StepSource = AndroidStepSource(ctx)
     /** When and where alerts were posted: the daily cap, minimum gap and region limit read it. */
     val alertLog = AlertLogStore(dir)
     /** What the user chose (the first-run explanation, how long a region stays quiet); read by [AlertService] and the screens. */
