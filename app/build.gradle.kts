@@ -103,7 +103,7 @@ android {
                 it.testLogging.showStandardStreams = true
                 it.outputs.upToDateWhen { false }
             }
-            // ./gradlew :app:testDebugUnitTest -PtasteLive [-PtasteLiveWrite | -PtasteLiveOffline]: taste suggestions against real Kakao and Gemini (docs/recommend/taste-live.md).
+            // ./gradlew :app:testDebugUnitTest -PtasteLive [-PtasteLiveWrite | -PtasteLiveOffline] [-PtasteJudge=nvidia]: taste suggestions against real Kakao and Gemini (docs/recommend/taste-live.md).
             if (project.hasProperty("tasteLive")) {
                 it.filter.includeTestsMatching("*TasteLive*")
                 it.systemProperty("taste.live.run", "true")
@@ -113,8 +113,28 @@ android {
                 it.systemProperty("taste.key", localProps.getProperty("GEMINI_API_KEY") ?: System.getenv("GEMINI_API_KEY") ?: "")
                 it.systemProperty("taste.kakao", localProps.getProperty("KAKAO_REST_KEY") ?: System.getenv("KAKAO_REST_KEY") ?: "")
                 it.systemProperty("taste.judge.model", localProps.getProperty("GEMINI_JUDGE_MODEL") ?: "")
+                // -PtasteJudge=nvidia: an open model on NVIDIA's free API judges (NVIDIA_API_KEY, NVIDIA_JUDGE_MODEL); writes docs/recommend/taste-live-nvidia.md.
+                it.systemProperty("taste.judge", project.findProperty("tasteJudge")?.toString() ?: "gemini")
+                it.systemProperty("taste.nvidia.key", localProps.getProperty("NVIDIA_API_KEY") ?: System.getenv("NVIDIA_API_KEY") ?: "")
+                it.systemProperty("taste.nvidia.model", localProps.getProperty("NVIDIA_JUDGE_MODEL") ?: "")
+                it.systemProperty("taste.file.model", project.findProperty("tasteFileModel")?.toString() ?: "")
+                // -PtasteTeamOut=<file>: app and nearest picks as JSON for the teammate test page.
+                it.systemProperty("taste.team.out", project.findProperty("tasteTeamOut")?.toString() ?: "")
                 // -PtasteLiveOffline: no Gemini calls (rule and human sheet only). Gemini answers are cached in build/sim-cache.
                 it.systemProperty("taste.live.gemini", (!project.hasProperty("tasteLiveOffline")).toString())
+                it.systemProperty("sim.cache", layout.buildDirectory.dir("sim-cache").get().asFile.absolutePath)
+                it.testLogging.showStandardStreams = true
+                it.outputs.upToDateWhen { false }
+            }
+            // ./gradlew :app:testDebugUnitTest -PwalkBench [-PwalkWrite]: straight-line vs walked course order on real Seoul places, TMAP pedestrian routes (docs/neighborhood/route-walk.md).
+            if (project.hasProperty("walkBench")) {
+                it.filter.includeTestsMatching("*WalkOrderBench*")
+                it.systemProperty("walk.run", "true")
+                it.systemProperty("walk.write", project.hasProperty("walkWrite").toString())
+                it.systemProperty("walk.out", rootProject.file("docs/neighborhood/route-walk.md").absolutePath)
+                it.systemProperty("walk.tmapKey", localProps.getProperty("TMAP_APP_KEY") ?: System.getenv("TMAP_APP_KEY") ?: "")
+                // TMAP answers are cached in build/sim-cache; -PwalkMaxCalls caps one run's new calls (TMAP gives 1,000 a day free).
+                it.systemProperty("walk.maxCalls", project.findProperty("walkMaxCalls")?.toString() ?: "320")
                 it.systemProperty("sim.cache", layout.buildDirectory.dir("sim-cache").get().asFile.absolutePath)
                 it.testLogging.showStandardStreams = true
                 it.outputs.upToDateWhen { false }
