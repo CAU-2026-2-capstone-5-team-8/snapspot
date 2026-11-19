@@ -64,7 +64,28 @@ data class Suggestion(
     val longitude: Double,
     val placeUrl: String?,
     val meters: Double,
+    /** The saved places it is most like (at most [LIKE_SAVES]), for the card's "저장한 찰스H, 르챔버와 같은 칵테일바예요". */
+    val like: List<String> = emptyList(),
+    /** The deepest Kakao level it shares with the first of [like] ("칵테일바", "한식"), or "" when only the top one. */
+    val shared: String = "",
 )
+
+/** At most this many saved places are named in a suggestion's reason. */
+const val LIKE_SAVES = 2
+
+/** The saves most alike to [d] by category (all that tie for the best, the most recent first), at most [max]. */
+fun likeSaves(d: KakaoDoc, saves: List<TasteSave>, max: Int = LIKE_SAVES): List<TasteSave> {
+    val scored = saves.map { it to categorySimilarity(it.path, d.category_name) }.filter { it.second > 0.0 }
+    val best = scored.maxOfOrNull { it.second } ?: return emptyList()
+    return scored.filter { it.second >= best - 1e-9 }.sortedByDescending { it.first.place.createdAt }.take(max).map { it.first }
+}
+
+/** The deepest level two Kakao paths share from the top, past the top level: "칵테일바", "한식"; "" when they share less. */
+fun sharedLevel(a: String, b: String): String {
+    val x = categoryLevels(a)
+    val n = x.zip(categoryLevels(b)).takeWhile { (p, q) -> p == q }.size
+    return if (n >= 2) x[n - 1] else ""
+}
 
 /** Embeds texts. Only the embedding comparison in sim/ uses it; the app ranks by category on the phone. */
 fun interface Embedder {
@@ -194,6 +215,10 @@ suspend fun pickSuggestions(
             .filter { it.lift >= minLift && it.similarity >= minSimilarity }
             .filter { t.family.isEmpty() || tasteFamily(it.item.category_name) == t.family }
             .filter { parkWeight(it.item) > 0.0 } // playgrounds and corner plazas are not suggested
+            .filter { !notExhibit(it.item) } // nor kids' play rooms and studios filed as 미술관
+            // A science hall or a cultural center is no stand-in for a gallery: with no culture place
+            // of a saved kind near, the slot goes to another taste or stays empty.
+            .filter { !looseCulture(it.item, saves) }
         val stand = reweighed(fit) { dislikeWeight(it, dislikes) * parkWeight(it) }
             // Ties: the more specific Kakao kind first ("디저트카페" before a plain "카페", which is what
             // Kakao calls any coffee shop), then the nearer place.
@@ -205,7 +230,11 @@ suspend fun pickSuggestions(
             .map { it.item }
         if (vary) variedOrder(stand) { categoryLevels(it.category_name).lastOrNull().orEmpty() } else stand
     }
-    return pickByTaste(perTaste, limit, loose = { looseMatch(it, saves) }).map { d ->
+    // With more than one taste a loose match does not get a slot: the other tastes take it. In the
+    // teammate test (docs/taste-team.md) both people passed over the 고깃집 a 곰탕 taste got that way.
+    val maxLoose = if (tastes.size > 1) 0 else MAX_LOOSE
+    return pickByTaste(perTaste, limit, loose = { looseMatch(it, saves) }, maxLoose = maxLoose).map { d ->
+        val like = likeSaves(d, saves)
         Suggestion(
             kakaoId = d.id,
             name = d.place_name,
@@ -216,6 +245,8 @@ suspend fun pickSuggestions(
             longitude = at(d).longitude,
             placeUrl = d.place_url.ifEmpty { null },
             meters = distanceMeters(here, at(d)),
+            like = like.map { it.place.name },
+            shared = like.firstOrNull()?.let { sharedLevel(it.path, d.category_name) }.orEmpty(),
         )
     }
 }

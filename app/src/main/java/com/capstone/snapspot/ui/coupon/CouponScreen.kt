@@ -72,10 +72,15 @@ fun CouponScreen(vm: HomeViewModel, id: String, onClose: () -> Unit) {
     // Settled when the screen opens, so marking one used does not reshuffle the pages under the finger.
     val group = remember(id, current != null) { current?.let { swipeGroup(all, it, System.currentTimeMillis()) }.orEmpty() }
     if (group.size < 2) {
+        FullBrightness(current != null && isActive(current, System.currentTimeMillis()))
         CouponPage(vm, current, onClose)
         return
     }
     val pager = rememberPagerState(initialPage = group.indexOfFirst { it.id == id }.coerceAtLeast(0)) { group.size }
+    // Decided once for the screen, not per page: two pages are on screen mid-swipe, and swiping between usable
+    // coupons should keep the screen bright without a flicker.
+    val shown = group[pager.currentPage].let { g -> all.firstOrNull { it.id == g.id } ?: g }
+    FullBrightness(isActive(shown, System.currentTimeMillis()))
     HorizontalPager(pager, Modifier.fillMaxSize().background(SnapColors.surface), key = { group[it].id }) { page ->
         CouponPage(vm, all.firstOrNull { it.id == group[page].id } ?: group[page], onClose, page to group.size)
     }

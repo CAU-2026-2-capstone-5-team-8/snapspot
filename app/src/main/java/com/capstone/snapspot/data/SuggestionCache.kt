@@ -17,11 +17,13 @@ internal data class StoredSuggestion(
     val longitude: Double,
     val placeUrl: String? = null,
     val meters: Double,
+    val like: List<String> = emptyList(),
+    val shared: String = "",
 ) {
-    fun toSuggestion() = Suggestion(kakaoId, name, category, path, address, latitude, longitude, placeUrl, meters)
+    fun toSuggestion() = Suggestion(kakaoId, name, category, path, address, latitude, longitude, placeUrl, meters, like, shared)
 }
 
-internal fun Suggestion.stored() = StoredSuggestion(kakaoId, name, category, path, address, latitude, longitude, placeUrl, meters)
+internal fun Suggestion.stored() = StoredSuggestion(kakaoId, name, category, path, address, latitude, longitude, placeUrl, meters, like, shared)
 
 @Serializable
 internal data class SuggestionSnapshot(val list: List<StoredSuggestion>, val at: Coords? = null)

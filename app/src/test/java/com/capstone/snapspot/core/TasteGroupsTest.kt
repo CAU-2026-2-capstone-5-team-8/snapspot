@@ -124,7 +124,8 @@ class TasteGroupsTest {
 
     @Test
     fun `disliking theaters twice lets a museum come before them, but theaters are not banned`() = runTest {
-        val art = listOf(save("a", gallery), save("b", gallery), save("c", gallery))
+        // One theater among the saves, so theaters are a kind of the user's own and can be suggested.
+        val art = listOf(save("a", gallery), save("b", gallery), save("c", gallery), save("d", theater))
         val cands = listOf(
             doc("극장1", theater, 0.001, "t1"), doc("극장2", theater, 0.002, "t2"), doc("극장3", theater, 0.003, "t3"), doc("극장4", theater, 0.0035, "t4"),
             doc("박물관", "문화,예술 > 문화시설 > 박물관", 0.004, "m"),
@@ -158,17 +159,51 @@ class TasteGroupsTest {
     }
 
     @Test
-    fun `a meal place of another menu is shown once at most, its slot goes to other tastes`() = runTest {
+    fun `a meal place of another menu is shown once at most to a one-taste user`() = runTest {
         val gomtang = "음식점 > 한식 > 곰탕"
-        // 한식 has three saves, so it would get two of the three slots; only one goes to a loose match.
+        val saves = listOf(save("하동관", gomtang, 1), save("이문설농탕", "음식점 > 한식 > 설렁탕", 2), save("우래옥", naengmyeon, 3))
+        val cands = listOf(
+            doc("감자탕집", "음식점 > 한식 > 감자탕"), doc("고깃집", "음식점 > 한식 > 육류,고기"), doc("부대찌개", "음식점 > 한식 > 찌개,전골"),
+        ) + others()
+        val out = pickSuggestions(here, saves, cands)
+        assertEquals(1, out.size, out.toString())
+    }
+
+    @Test
+    fun `with more than one taste a loose meal place gets no slot, the other taste takes it`() = runTest {
+        val gomtang = "음식점 > 한식 > 곰탕"
         val saves = listOf(save("하동관", gomtang, 1), save("이문설농탕", "음식점 > 한식 > 설렁탕", 2), save("우래옥", naengmyeon, 3), save("리움", gallery, 4), save("대림", gallery, 5))
         val cands = listOf(
             doc("감자탕집", "음식점 > 한식 > 감자탕"), doc("고깃집", "음식점 > 한식 > 육류,고기"), doc("부대찌개", "음식점 > 한식 > 찌개,전골"),
-            doc("갤러리1", gallery), doc("갤러리2", gallery),
+            doc("갤러리1", gallery), doc("갤러리2", gallery), doc("갤러리3", gallery),
         ) + others()
         val out = pickSuggestions(here, saves, cands)
-        assertEquals(1, out.count { it.category in setOf("감자탕", "육류,고기", "찌개,전골") }, out.toString())
-        assertEquals(listOf("갤러리1", "갤러리2"), out.filter { it.category == "미술관" }.map { it.name }, out.toString())
+        assertEquals(listOf("갤러리1", "갤러리2", "갤러리3"), out.map { it.name }, out.toString())
+        // A real 곰탕 place nearby still gets the 한식 slots.
+        val withGomtang = pickSuggestions(here, saves, cands + doc("곰탕집", gomtang))
+        assertTrue(withGomtang.any { it.name == "곰탕집" }, withGomtang.toString())
+    }
+
+    @Test
+    fun `a suggestion names the saves it is like and the kind they share`() = runTest {
+        val bars = listOf(save("찰스H", cocktail, 1), save("르챔버", cocktail, 2), save("만선호프", "음식점 > 술집 > 호프,요리주점", 3))
+        val out = pickSuggestions(here, bars, listOf(doc("바1", cocktail)) + others())
+        assertEquals(listOf("르챔버", "찰스H"), out.single().like)
+        assertEquals("저장한 르챔버, 찰스H와 같은 칵테일바예요", tasteReason(out.single()))
+        assertEquals("르챔버와 비슷해요", shortTasteReason(out.single()))
+    }
+
+    @Test
+    fun `reasons read right for a parent kind, a top level only, and old suggestions`() {
+        fun s(like: List<String>, shared: String) = Suggestion("1", "x", "x", "", "", 0.0, 0.0, null, 0.0, like, shared)
+        assertEquals("저장한 하동관과 같은 한식이에요", tasteReason(s(listOf("하동관"), "한식")))
+        assertEquals("저장한 태극당과 같은 제과·베이커리예요", tasteReason(s(listOf("태극당"), "제과,베이커리")))
+        assertEquals("저장한 레이어드와 비슷한 곳이에요", tasteReason(s(listOf("레이어드"), "")))
+        assertNull(tasteReason(s(emptyList(), "")))
+        assertEquals("저장한 카페와 비슷해요", shortTasteReason(Suggestion("1", "x", "카페", "", "", 0.0, 0.0, null, 0.0)))
+        assertEquals("칵테일바", sharedLevel(cocktail, cocktail))
+        assertEquals("한식", sharedLevel(gukbap, naengmyeon))
+        assertEquals("", sharedLevel(dessert, bakery))
     }
 
     @Test
@@ -184,14 +219,14 @@ class TasteGroupsTest {
     }
 
     @Test
-    fun `a gallery lover gets museums freely but one theater at most`() = runTest {
+    fun `a gallery lover gets museums freely and no theater`() = runTest {
         val art = listOf(save("a", gallery), save("b", gallery), save("c", gallery))
         val cands = listOf(
             doc("극장1", theater, 0.001), doc("극장2", theater, 0.002), doc("극장3", theater, 0.003),
             doc("박물관", "문화,예술 > 문화시설 > 박물관", 0.004),
         ) + others()
         val out = pickSuggestions(here, art, cands)
-        assertEquals(1, out.count { it.category == "공연장,연극극장" }, out.toString())
+        assertEquals(0, out.count { it.category == "공연장,연극극장" }, out.toString())
         assertTrue(out.any { it.name == "박물관" }, out.toString())
         assertTrue(!looseCulture(doc("전시관", "문화,예술 > 문화시설 > 전시관"), art))
         // Someone who saved a theater gets theaters freely.
@@ -212,7 +247,8 @@ class TasteGroupsTest {
 
     @Test
     fun `a taste never fills its slot with another kind of place`() = runTest {
-        // 한식 saves, but the only 한식 nearby is another menu and a theater already took the one loose slot.
+        // 한식 saves, but the only 한식 nearby is another menu: with three tastes it gets no slot, and the bar
+        // that shares just "음식점" does not fill it either. The two dessert places are all that fit.
         val saves = listOf(
             save("하동관", "음식점 > 한식 > 곰탕", 1), save("우래옥", naengmyeon, 2),
             save("리움", gallery, 3), save("대림", gallery, 4), save("레이어드", dessert, 5), save("태극당", bakery, 6),
@@ -222,7 +258,18 @@ class TasteGroupsTest {
             doc("고깃집", "음식점 > 한식 > 육류,고기", 0.002), doc("호프", "음식점 > 술집 > 호프,요리주점", 0.001),
         ) + others()
         val out = pickSuggestions(here, saves, cands)
-        assertTrue(out.none { it.name == "호프" }, out.toString())
-        assertEquals(3, out.size, out.toString())
+        assertTrue(out.none { it.name == "호프" || it.name == "고깃집" }, out.toString())
+        assertEquals(listOf("디저트1", "디저트2"), out.map { it.name }, out.toString())
+    }
+
+    @Test
+    fun `kids play rooms, studios and art class branches filed as 미술관 are not exhibitions`() {
+        val museum = "문화,예술 > 문화시설 > 미술관"
+        assertTrue(notExhibit(doc("모래야놀자", "문화,예술 > 문화시설 > 전시관")))
+        assertTrue(notExhibit(doc("한스타일 스튜디오", museum)))
+        assertTrue(notExhibit(doc("성수미술관 연남점", museum)))
+        assertTrue(!notExhibit(doc("리움미술관", museum)) && !notExhibit(doc("갤러리신라 이태원", museum)))
+        assertTrue(!notExhibit(doc("롯데갤러리 잠실 에비뉴엘점", museum)))
+        assertTrue(!notExhibit(doc("키즈카페 놀자", "음식점 > 카페")))
     }
 }
