@@ -13,7 +13,7 @@
  * - [lowerBound]: MST over stops where two stops are as far apart as their closest options; no path
  *   through one option per stop can be shorter, so it bounds the heuristic's gap without the optimum.
  *
- * [EXACT_MAX] (picked by RouteBench, see docs/route.md) decides which one the app uses.
+ * [EXACT_MAX] (picked by RouteBench, see docs/neighborhood/route.md) decides which one the app uses.
  */
 package com.capstone.snapspot.core
 

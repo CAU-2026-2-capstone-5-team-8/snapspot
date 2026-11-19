@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
-/** The `limit` evidence lands in events.jsonl under the names docs/알림-한도-측정.md queries with jq. */
+/** The `limit` evidence lands in events.jsonl under the names docs/alerts/알림-한도-측정.md queries with jq. */
 class LimitEvidenceJsonTest {
     @TempDir
     lateinit var dir: File

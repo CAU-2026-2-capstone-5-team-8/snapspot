@@ -1,7 +1,7 @@
 /**
  * How many visits does each geofence strategy catch, and at what cost?
  *
- * The "실제 서울 데이터로 확인" part of docs/refresh-radius.md; UniformBranches runs it and writes the file:
+ * The "실제 서울 데이터로 확인" part of docs/alerts/refresh-radius.md; UniformBranches runs it and writes the file:
  *   ./gradlew :app:testDebugUnitTest -Psim -PsimWrite
  *
  * Drives the real planner (core/Window.kt) over simulated days in Seoul, built on real data

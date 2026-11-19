@@ -52,7 +52,7 @@ ML Kit 바코드 인식으로 바코드에 담긴 번호(기프티콘 번호)를
 
 ```
 ./gradlew :app:testDebugUnitTest -PredactBench                 # 결과 출력
-./gradlew :app:testDebugUnitTest -PredactBench -PredactWrite   # docs/redaction.md도 다시 쓰기
+./gradlew :app:testDebugUnitTest -PredactBench -PredactWrite   # docs/privacy/redaction.md도 다시 쓰기
 ```
 
 ### 측정 계획

@@ -3,7 +3,7 @@
  * and how far the heuristic lands from the optimum, for n = 4…20 places in one neighborhood.
  *
  *   ./gradlew :app:testDebugUnitTest -ProuteBench               # prints the report
- *   ./gradlew :app:testDebugUnitTest -ProuteBench -ProuteWrite  # also writes docs/route.md and its charts
+ *   ./gradlew :app:testDebugUnitTest -ProuteBench -ProuteWrite  # also writes docs/neighborhood/route.md and its charts
  */
 package com.capstone.snapspot.sim
 
