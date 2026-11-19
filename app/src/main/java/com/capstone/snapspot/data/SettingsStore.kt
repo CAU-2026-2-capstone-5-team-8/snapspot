@@ -1,6 +1,10 @@
 package com.capstone.snapspot.data
 
+import com.capstone.snapspot.core.DAILY_ALERT_CAP
+import com.capstone.snapspot.core.GAP_HOURS_DEFAULT
 import com.capstone.snapspot.core.REGION_HOURS_DEFAULT
+import com.capstone.snapspot.core.clampDailyCap
+import com.capstone.snapspot.core.clampGapHours
 import com.capstone.snapspot.core.clampRegionHours
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,6 +26,10 @@ data class Settings(
     val alertsPausedUntil: Long? = null,
     /** The map's "tap again to open the gifticon" hint was shown once. */
     val spreadHintSeen: Boolean = false,
+    /** At most this many alerts per kind in 24 hours (core/AlertLimits.kt). */
+    val dailyCap: Int = DAILY_ALERT_CAP,
+    /** Least hours between two alerts of one kind. */
+    val gapHours: Int = GAP_HOURS_DEFAULT,
 )
 
 /**
@@ -36,7 +44,13 @@ class SettingsStore(dir: File) {
     val state: StateFlow<Settings> = _state.asStateFlow()
 
     /** Out-of-range values are brought back into range, whatever wrote them. */
-    private fun valid(s: Settings?): Settings = (s ?: Settings()).let { it.copy(regionHours = clampRegionHours(it.regionHours)) }
+    private fun valid(s: Settings?): Settings = (s ?: Settings()).let {
+        it.copy(
+            regionHours = clampRegionHours(it.regionHours),
+            dailyCap = clampDailyCap(it.dailyCap),
+            gapHours = clampGapHours(it.gapHours),
+        )
+    }
 
     suspend fun update(change: (Settings) -> Settings) = lock.withLock {
         val next = valid(change(_state.value))
@@ -45,6 +59,10 @@ class SettingsStore(dir: File) {
     }
 
     suspend fun setRegionHours(hours: Int) = update { it.copy(regionHours = hours) }
+
+    suspend fun setDailyCap(cap: Int) = update { it.copy(dailyCap = cap) }
+
+    suspend fun setGapHours(hours: Int) = update { it.copy(gapHours = hours) }
 
     suspend fun markIntroSeen() = update { it.copy(introSeen = true) }
 

@@ -1,8 +1,11 @@
 package com.capstone.snapspot.notify
 
+import com.capstone.snapspot.core.DAILY_ALERT_CAP
+import com.capstone.snapspot.core.MIN_ALERT_GAP_MS
 import com.capstone.snapspot.core.NOW
 import com.capstone.snapspot.core.brandKey
 import com.capstone.snapspot.core.coupon
+import com.capstone.snapspot.core.minGapMs
 import com.capstone.snapspot.core.place
 import com.capstone.snapspot.core.regionLimitMs
 import com.capstone.snapspot.data.AlertLogStore
@@ -281,6 +284,126 @@ class AlertLimitsServiceTest {
         assertFalse(svc.onPlaceEnter("p2"))
         hours = 6 // the user shortens it: the next decision uses the new time
         assertTrue(svc.onPlaceEnter("p2"))
+    }
+
+    /** A service whose daily cap and gap are read from `cap` and `gap` at every decision, like the user's settings. */
+    private fun withLimits(repo: Repository, cap: () -> Int, gap: () -> Long, log: AlertLogStore = AlertLogStore(File(dir, "log"))) =
+        AlertService(repo, AlertServiceTest.FakeNotifier(), log = log, dailyCap = cap, minGapMs = gap) { now }
+
+    @Test
+    fun `a changed daily cap counts from the next decision on`() = runTest {
+        val repo = Repository(dir)
+        var cap = 3
+        val svc = withLimits(repo, { cap }, { MIN_ALERT_GAP_MS })
+        listOf("a" to 0.0, "b" to 8.0, "c" to 16.0).forEach { (id, km) -> repo.upsertPlace(spot(id, km)) }
+        assertTrue(svc.onPlaceEnter("a"))
+        now += 3 * h
+        assertTrue(svc.onPlaceEnter("b"))
+        now += 3 * h
+        cap = 2 // the user lowers it: two alerts are already out, so the next one is held back
+        assertFalse(svc.onPlaceEnter("c"))
+        cap = 3 // and raises it again
+        assertTrue(svc.onPlaceEnter("c"))
+    }
+
+    @Test
+    fun `a changed gap counts from the next decision on`() = runTest {
+        val repo = Repository(dir)
+        var gap = MIN_ALERT_GAP_MS
+        val svc = withLimits(repo, { DAILY_ALERT_CAP }, { gap })
+        repo.upsertPlace(spot("a", 0.0))
+        repo.upsertPlace(spot("b", 8.0))
+        repo.upsertPlace(spot("c", 16.0))
+        assertTrue(svc.onPlaceEnter("a"))
+        now += 90 * 60_000L
+        assertFalse(svc.onPlaceEnter("b")) // 3 hours not over
+        gap = minGapMs(1)
+        assertTrue(svc.onPlaceEnter("b")) // 1 hour is
+        now += 4 * h
+        gap = minGapMs(6)
+        assertFalse(svc.onPlaceEnter("c")) // 4 hours since the last one, 6 wanted
+        now += 2 * h
+        assertTrue(svc.onPlaceEnter("c"))
+    }
+
+    @Test
+    fun `the default cap and gap behave as before`() = runTest {
+        val repo = Repository(dir)
+        val notifier = AlertServiceTest.FakeNotifier()
+        val svc = AlertService(repo, notifier, log = AlertLogStore(File(dir, "log")), dailyCap = { DAILY_ALERT_CAP }, minGapMs = { MIN_ALERT_GAP_MS }) { now }
+        listOf("a" to 0.0, "b" to 8.0, "c" to 16.0, "d" to 24.0).forEach { (id, km) -> repo.upsertPlace(spot(id, km)) }
+        assertTrue(svc.onPlaceEnter("a"))
+        now += MIN_ALERT_GAP_MS - 1
+        assertFalse(svc.onPlaceEnter("b")) // a millisecond short of 3 hours
+        now += 1
+        assertTrue(svc.onPlaceEnter("b"))
+        now += 3 * h
+        assertTrue(svc.onPlaceEnter("c"))
+        now += 3 * h
+        assertFalse(svc.onPlaceEnter("d")) // the fourth within a day
+        assertEquals(3, notifier.shown.size)
+    }
+
+    @Test
+    fun `a lowered daily cap is applied to place alerts and coupon alerts each on their own`() = runTest {
+        val repo = Repository(dir)
+        val notifier = AlertServiceTest.FakeNotifier()
+        val svc = AlertService(repo, notifier, log = AlertLogStore(File(dir, "log")), dailyCap = { 1 }, minGapMs = { MIN_ALERT_GAP_MS }) { now }
+        repo.upsertPlace(spot("a", 0.0))
+        repo.upsertPlace(spot("b", 8.0))
+        repo.upsertCoupon(coupon(id = "k1", brand = "스타벅스", expiresAt = "2026-12-31"))
+        repo.upsertCoupon(coupon(id = "k2", brand = "이디야", expiresAt = "2026-12-31"))
+        window(repo, Triple("b|$sb|1", "스타벅스", 38.2 to 127.3), Triple("b|$ed|2", "이디야", 38.6 to 127.3))
+        assertTrue(svc.onPlaceEnter("a"))
+        assertTrue(svc.onBranchEnter("b|$sb|1")) // the place alert does not use up the coupon side
+        now += 3 * h
+        assertFalse(svc.onPlaceEnter("b")) // one place alert is the cap
+        assertFalse(svc.onBranchEnter("b|$ed|2")) // one coupon alert is the cap
+        assertEquals(2, notifier.shown.size)
+    }
+
+    @Test
+    fun `an urgent alert still goes out on the extra allowance when the cap is lowered to 1`() = runTest {
+        val repo = Repository(dir)
+        val log = AlertLogStore(File(dir, "log"))
+        val notifier = AlertServiceTest.FakeNotifier()
+        val svc = AlertService(repo, notifier, log = log, dailyCap = { 1 }, minGapMs = { MIN_ALERT_GAP_MS }) { now }
+        repo.upsertPlace(spot("a", 0.0))
+        assertTrue(svc.onPlaceEnter("a")) // the one normal alert
+        now += 3 * h // past the gap, so only the cap of 1 holds the normal alerts back from here on
+        listOf("u1" to 8.0, "u2" to 16.0, "u3" to 24.0, "u4" to 32.0).forEach { (id, km) -> repo.upsertPlace(soon(id, km)) }
+        repo.upsertPlace(spot("calm", 40.0))
+        assertFalse(svc.onPlaceEnter("calm")) // not urgent: the cap holds it
+        assertTrue(svc.onPlaceEnter("u1"))
+        assertTrue(svc.onPlaceEnter("u2"))
+        assertTrue(svc.onPlaceEnter("u3"))
+        assertFalse(svc.onPlaceEnter("u4")) // the allowance of 3 is not changed by the cap
+        assertEquals(1, log.all().count { !it.urgent })
+        assertEquals(3, log.all().count { it.urgent })
+    }
+
+    @Test
+    fun `the evidence names the cap and the gap the service applied`() = runTest {
+        val repo = Repository(dir)
+        val events = mutableListOf<HistoryEvent>()
+        val svc = AlertService(
+            repo, AlertServiceTest.FakeNotifier(), history = EventHistory(EventSink { events += it }),
+            log = AlertLogStore(File(dir, "log")), dailyCap = { 2 }, minGapMs = { 2 * h },
+        ) { now }
+        repo.upsertPlace(spot("a", 0.0))
+        repo.upsertPlace(spot("b", 8.0))
+        repo.upsertPlace(spot("c", 16.0))
+        assertTrue(svc.onPlaceEnter("a"))
+        now += 2 * h + h / 2
+        assertTrue(svc.onPlaceEnter("b")) // past the gap of 2 hours, which the default of 3 would still hold
+        val sent = events.last { it.type == "notification_request" }.limit!!
+        assertEquals(2, sent.dailyCap)
+        assertEquals(2, sent.minGapHours)
+        now += 3 * h
+        assertFalse(svc.onPlaceEnter("c")) // two alerts of this kind in 24 hours is the cap
+        val held = events.single { it.type == "notification_suppressed" }
+        assertEquals("daily_cap", held.outcome)
+        assertEquals(2, held.limit!!.dailyCap)
     }
 
     @Test

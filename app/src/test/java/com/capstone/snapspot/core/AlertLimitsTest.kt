@@ -242,4 +242,108 @@ class AlertLimitsTest {
         val log = listOf(rec(25 * h), rec(24 * h), rec(23 * h))
         assertEquals(listOf(NOW - 23 * h), pruneAlertLog(log, NOW).map { it.at })
     }
+
+    // The daily cap and the minimum gap as user settings.
+
+    @Test
+    fun `a daily cap of 2 stops the same kind after the second alert, a cap of 5 lets three pass`() {
+        val two = listOf(rec(20 * h, at = null), rec(10 * h, at = null))
+        assertNull(limitReason(two, here, NOW, false, emptyList())) // the default cap of 3 lets a third go
+        assertEquals("daily_cap", limitReason(two, here, NOW, false, emptyList(), dailyCap = 2))
+        val three = two + rec(4 * h, at = null)
+        assertEquals("daily_cap", limitReason(three, here, NOW, false, emptyList())) // the default cap
+        assertNull(limitReason(three, here, NOW, false, emptyList(), dailyCap = 5))
+        assertEquals("daily_cap", normalLimitReason(three, here, NOW, emptyList(), dailyCap = 3))
+        assertNull(normalLimitReason(three, here, NOW, emptyList(), dailyCap = 4))
+    }
+
+    @Test
+    fun `a gap of 1 hour lets an alert through after 90 minutes, a gap of 6 hours holds it after 5 hours`() {
+        val ninety = listOf(rec(90 * 60_000L, at = null))
+        assertEquals("min_gap", limitReason(ninety, here, NOW, false, emptyList())) // the default 3 hours
+        assertNull(limitReason(ninety, here, NOW, false, emptyList(), minGapMs = minGapMs(1)))
+        val five = listOf(rec(5 * h, at = null))
+        assertNull(limitReason(five, here, NOW, false, emptyList())) // past the default gap
+        assertEquals("min_gap", limitReason(five, here, NOW, false, emptyList(), minGapMs = minGapMs(6)))
+        // exactly at the gap it is over, as with the default
+        assertNull(limitReason(listOf(rec(6 * h, at = null)), here, NOW, false, emptyList(), minGapMs = minGapMs(6)))
+        assertEquals("min_gap", limitReason(listOf(rec(6 * h - 1, at = null)), here, NOW, false, emptyList(), minGapMs = minGapMs(6)))
+    }
+
+    @Test
+    fun `a smaller daily cap is counted per kind, so coupon alerts and place alerts do not block each other`() {
+        val log = listOf(rec(10 * h, at = null), placeRec(10 * h, at = null), placeRec(5 * h, at = null))
+        // 1 coupon alert and 2 place alerts, cap 2: the coupon side has room, the place side is full
+        assertNull(limitReason(log, here, NOW, false, emptyList(), place = false, dailyCap = 2))
+        assertEquals("daily_cap", limitReason(log, here, NOW, false, emptyList(), place = true, dailyCap = 2))
+        // 2 of each: both full, each by its own count
+        val full = log + rec(5 * h, at = null)
+        assertEquals("daily_cap", limitReason(full, here, NOW, false, emptyList(), place = false, dailyCap = 2))
+        assertEquals("daily_cap", limitReason(full, here, NOW, false, emptyList(), place = true, dailyCap = 2))
+        // and with room for 3, neither side is stopped although 4 alerts went out in all
+        assertNull(limitReason(full, here, NOW, false, emptyList(), place = false, dailyCap = 3))
+        assertNull(limitReason(full, here, NOW, false, emptyList(), place = true, dailyCap = 3))
+    }
+
+    @Test
+    fun `urgent alerts keep their 3 extra a day whatever the daily cap`() {
+        val normal = listOf(rec(20 * h, at = null)) // already one normal alert: a cap of 1 is used up
+        assertEquals("daily_cap", limitReason(normal, here, NOW, false, emptyList(), dailyCap = 1))
+        assertTrue(usesUrgentQuota(normal, here, NOW, urgent = true, itemCreatedAt = emptyList(), dailyCap = 1))
+        assertNull(limitReason(normal, here, NOW, true, emptyList(), dailyCap = 1))
+        val twoExtra = normal + listOf(urgentRec(10 * h, at = null), urgentRec(5 * h, at = null))
+        assertNull(limitReason(twoExtra, here, NOW, true, emptyList(), dailyCap = 1)) // the third extra
+        val threeExtra = twoExtra + urgentRec(2 * h, at = null)
+        assertEquals("urgent_cap", limitReason(threeExtra, here, NOW, true, emptyList(), dailyCap = 1)) // the fourth
+        // the extras do not count against the cap, however low it is
+        assertNull(limitReason(listOf(urgentRec(2 * h, at = null)), here, NOW, false, emptyList(), dailyCap = 1))
+    }
+
+    @Test
+    fun `the daily cap, the gap and the region time are independent settings`() {
+        // gap 6 hours, region 3 hours: 4 hours ago is past the region time but inside the gap
+        assertEquals("min_gap", limitReason(listOf(rec(4 * h)), here, NOW, false, emptyList(), regionLimitMs = regionLimitMs(3), minGapMs = minGapMs(6)))
+        // gap 1 hour, region 3 hours: 2 hours ago is past the gap but inside the region time
+        assertEquals("region_limit", limitReason(listOf(rec(2 * h)), here, NOW, false, emptyList(), regionLimitMs = regionLimitMs(3), minGapMs = minGapMs(1)))
+        // the same alert 4 hours ago, past both
+        assertNull(limitReason(listOf(rec(4 * h)), here, NOW, false, emptyList(), regionLimitMs = regionLimitMs(3), minGapMs = minGapMs(1)))
+        // a cap of 1 stops before the gap and the region are asked, a cap of 8 does not touch them
+        assertEquals("daily_cap", limitReason(listOf(rec(20 * h)), here, NOW, false, emptyList(), regionLimitMs = regionLimitMs(3), dailyCap = 1))
+        assertEquals("region_limit", limitReason(listOf(rec(4 * h)), here, NOW, false, emptyList(), regionLimitMs = regionLimitMs(6), dailyCap = 8))
+        assertEquals("min_gap", limitReason(listOf(rec(1 * h)), here, NOW, false, emptyList(), regionLimitMs = regionLimitMs(3), dailyCap = 8))
+    }
+
+    @Test
+    fun `the daily cap is kept between 1 and 8 and the gap between 1 and 6 hours`() {
+        assertEquals(1, clampDailyCap(0))
+        assertEquals(1, clampDailyCap(-4))
+        assertEquals(1, clampDailyCap(1))
+        assertEquals(8, clampDailyCap(9))
+        assertEquals(8, clampDailyCap(8))
+        assertEquals(3, clampDailyCap(DAILY_ALERT_CAP))
+        assertEquals(1, clampGapHours(0))
+        assertEquals(1, clampGapHours(-2))
+        assertEquals(6, clampGapHours(7))
+        assertEquals(6, clampGapHours(6))
+        assertEquals(3, clampGapHours(GAP_HOURS_DEFAULT))
+        assertEquals(1 * h, minGapMs(1))
+        assertEquals(6 * h, minGapMs(6))
+        assertEquals(1 * h, minGapMs(0)) // out of range values are held at the nearest end
+        assertEquals(6 * h, minGapMs(99))
+        assertEquals(MIN_ALERT_GAP_MS, minGapMs(GAP_HOURS_DEFAULT))
+        // the log forgets alerts after a day, so the longest gap must fit in it
+        assertTrue(minGapMs(GAP_HOURS_MAX) <= DAILY_WINDOW_MS)
+    }
+
+    @Test
+    fun `evidence names the daily cap and the gap in hours that were applied`() {
+        val log = listOf(rec(10 * h))
+        val set = limitEvidence(log, here, NOW, place = false, urgent = false, coupons = 1, places = 0, dailyCap = 5, minGapMs = minGapMs(6))
+        assertEquals(5, set.dailyCap)
+        assertEquals(6, set.minGapHours)
+        val default = limitEvidence(log, here, NOW, place = false, urgent = false, coupons = 1, places = 0)
+        assertEquals(3, default.dailyCap)
+        assertEquals(3, default.minGapHours)
+        assertEquals(1, limitEvidence(log, here, NOW, place = false, urgent = false, coupons = 1, places = 0, minGapMs = minGapMs(1)).minGapHours)
+    }
 }
