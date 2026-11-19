@@ -118,4 +118,142 @@ class SettingsStoreTest {
         assertTrue(s.introSeen)
         assertEquals(18, s.regionHours)
     }
+
+    @Test
+    fun `no place is muted on a new install`() {
+        assertTrue(SettingsStore(dir).state.value.mutedPlaceIds.isEmpty())
+    }
+
+    @Test
+    fun `a muted place survives a restart`() = runTest {
+        SettingsStore(dir).setPlaceMuted("p1", true)
+        assertEquals(setOf("p1"), SettingsStore(dir).state.value.mutedPlaceIds)
+    }
+
+    @Test
+    fun `a file written before muting existed loads with nothing muted`() {
+        File(dir, "settings.json").writeText("""{"regionHours":9,"introSeen":true}""")
+        val s = SettingsStore(dir).state.value
+        assertTrue(s.mutedPlaceIds.isEmpty())
+        assertEquals(9, s.regionHours)
+    }
+
+    @Test
+    fun `an unreadable file reads as nothing muted`() {
+        File(dir, "settings.json").writeText("not json {")
+        assertTrue(SettingsStore(dir).state.value.mutedPlaceIds.isEmpty())
+    }
+
+    @Test
+    fun `muting then unmuting a place takes it out again, also after a restart`() = runTest {
+        val store = SettingsStore(dir)
+        store.setPlaceMuted("p1", true)
+        store.setPlaceMuted("p2", true)
+        store.setPlaceMuted("p1", false)
+        assertEquals(setOf("p2"), store.state.value.mutedPlaceIds)
+        assertEquals(setOf("p2"), SettingsStore(dir).state.value.mutedPlaceIds)
+    }
+
+    @Test
+    fun `muting the same place twice, or unmuting one that was never muted, changes nothing`() = runTest {
+        val store = SettingsStore(dir)
+        store.setPlaceMuted("p1", true)
+        store.setPlaceMuted("p1", true)
+        assertEquals(setOf("p1"), store.state.value.mutedPlaceIds)
+        store.setPlaceMuted("ghost", false)
+        assertEquals(setOf("p1"), store.state.value.mutedPlaceIds)
+    }
+
+    @Test
+    fun `muting a place leaves the other settings alone`() = runTest {
+        val store = SettingsStore(dir)
+        store.setRegionHours(6)
+        store.markIntroSeen()
+        store.setPlaceMuted("p1", true)
+        assertEquals(6, store.state.value.regionHours)
+        assertTrue(store.state.value.introSeen)
+    }
+
+    @Test
+    fun `no brand and no branch is muted on a new install`() {
+        val s = SettingsStore(dir).state.value
+        assertTrue(s.mutedBrandKeys.isEmpty())
+        assertTrue(s.mutedBranchIds.isEmpty())
+    }
+
+    @Test
+    fun `muting then unmuting a brand takes it out again, also after a restart`() = runTest {
+        val store = SettingsStore(dir)
+        store.setBrandMuted("k1", true)
+        store.setBrandMuted("k2", true)
+        store.setBrandMuted("k1", false)
+        assertEquals(setOf("k2"), store.state.value.mutedBrandKeys)
+        assertEquals(setOf("k2"), SettingsStore(dir).state.value.mutedBrandKeys)
+    }
+
+    @Test
+    fun `muting then unmuting a branch takes it out again, also after a restart`() = runTest {
+        val store = SettingsStore(dir)
+        store.setBranchMuted("b|k|1", true)
+        store.setBranchMuted("b|k|2", true)
+        store.setBranchMuted("b|k|1", false)
+        assertEquals(setOf("b|k|2"), store.state.value.mutedBranchIds)
+        assertEquals(setOf("b|k|2"), SettingsStore(dir).state.value.mutedBranchIds)
+    }
+
+    @Test
+    fun `muting the same brand or branch twice, or unmuting one never muted, changes nothing`() = runTest {
+        val store = SettingsStore(dir)
+        store.setBrandMuted("k1", true)
+        store.setBrandMuted("k1", true)
+        store.setBrandMuted("ghost", false)
+        store.setBranchMuted("b|k|1", true)
+        store.setBranchMuted("b|k|1", true)
+        store.setBranchMuted("b|ghost|9", false)
+        assertEquals(setOf("k1"), store.state.value.mutedBrandKeys)
+        assertEquals(setOf("b|k|1"), store.state.value.mutedBranchIds)
+    }
+
+    @Test
+    fun `a muted brand and a muted branch survive a restart together`() = runTest {
+        SettingsStore(dir).setBrandMuted("k1", true)
+        SettingsStore(dir).setBranchMuted("b|k2|1", true)
+        val s = SettingsStore(dir).state.value
+        assertEquals(setOf("k1"), s.mutedBrandKeys)
+        assertEquals(setOf("b|k2|1"), s.mutedBranchIds)
+    }
+
+    @Test
+    fun `places, brands and branches are muted independently`() = runTest {
+        val store = SettingsStore(dir)
+        store.setPlaceMuted("x", true)
+        store.setBrandMuted("x", true)
+        store.setBranchMuted("x", true)
+        store.setBrandMuted("x", false)
+        val s = SettingsStore(dir).state.value
+        assertEquals(setOf("x"), s.mutedPlaceIds)
+        assertTrue(s.mutedBrandKeys.isEmpty())
+        assertEquals(setOf("x"), s.mutedBranchIds)
+    }
+
+    @Test
+    fun `a file written before brand and branch muting existed loads with both empty`() {
+        File(dir, "settings.json").writeText("""{"regionHours":9,"mutedPlaceIds":["p1"],"introSeen":true}""")
+        val s = SettingsStore(dir).state.value
+        assertTrue(s.mutedBrandKeys.isEmpty())
+        assertTrue(s.mutedBranchIds.isEmpty())
+        assertEquals(setOf("p1"), s.mutedPlaceIds)
+        assertEquals(9, s.regionHours)
+    }
+
+    @Test
+    fun `muting a brand or branch leaves the other settings alone`() = runTest {
+        val store = SettingsStore(dir)
+        store.setRegionHours(6)
+        store.markIntroSeen()
+        store.setBrandMuted("k1", true)
+        store.setBranchMuted("b|k|1", true)
+        assertEquals(6, store.state.value.regionHours)
+        assertTrue(store.state.value.introSeen)
+    }
 }

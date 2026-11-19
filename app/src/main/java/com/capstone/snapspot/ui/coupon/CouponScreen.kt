@@ -19,6 +19,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -31,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.capstone.snapspot.core.BRANCH_RADIUS_M
@@ -54,7 +57,12 @@ import com.capstone.snapspot.ui.components.LargeShot
 import com.capstone.snapspot.ui.components.NearChip
 import com.capstone.snapspot.ui.components.PrimaryButton
 import com.capstone.snapspot.ui.components.SecondaryButton
+import com.capstone.snapspot.ui.home.COUPON_ALERT_OFF_CHIP
 import com.capstone.snapspot.ui.home.HomeViewModel
+import com.capstone.snapspot.ui.home.branchAlertLabel
+import com.capstone.snapspot.ui.home.branchAlertsOn
+import com.capstone.snapspot.ui.home.couponAlertHint
+import com.capstone.snapspot.ui.home.couponAlertSwitch
 import com.capstone.snapspot.ui.theme.SnapColors
 import com.capstone.snapspot.ui.theme.SnapShapes
 import com.capstone.snapspot.ui.theme.SnapSpace
@@ -102,6 +110,21 @@ private fun SwipeHint(index: Int, count: Int, modifier: Modifier = Modifier) {
     }
 }
 
+/** The on/off switch used for alerts, styled like the one on a place's card. */
+@Composable
+private fun AlertSwitch(checked: Boolean, label: String, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Switch(
+        checked = checked,
+        onCheckedChange = onChange,
+        enabled = enabled,
+        modifier = Modifier.semantics { contentDescription = label },
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = SnapColors.lime, checkedTrackColor = SnapColors.ink, checkedBorderColor = SnapColors.ink,
+            uncheckedThumbColor = SnapColors.surface, uncheckedTrackColor = SnapColors.line, uncheckedBorderColor = SnapColors.line,
+        ),
+    )
+}
+
 /** One coupon, sized for the counter: the screenshot (with its barcode) as large as the screen allows. */
 @Composable
 private fun CouponPage(vm: HomeViewModel, c: Coupon?, onClose: () -> Unit, position: Pair<Int, Int>? = null) {
@@ -111,17 +134,25 @@ private fun CouponPage(vm: HomeViewModel, c: Coupon?, onClose: () -> Unit, posit
     var confirmDelete by remember { mutableStateOf(false) }
     val now = System.currentTimeMillis()
     val active = c != null && isActive(c, now)
-    val branches: List<Pair<String, Double>> = if (c == null) emptyList() else here?.let { at ->
-        win?.branches?.values.orEmpty().filter { it.brandKey == brandKey(c.brand) }
-            .map { it.name to distanceMeters(at, Coords(it.latitude, it.longitude)) }.sortedBy { it.second }.take(3)
+    val mutedBrands by vm.mutedBrandKeys.collectAsState()
+    val mutedBranches by vm.mutedBranchIds.collectAsState()
+    val brandMuted = c != null && brandKey(c.brand) in mutedBrands
+    // (region id, name, distance): the id is what a branch switch mutes.
+    val brandBranches = if (c == null) emptyList() else win?.branches?.entries.orEmpty().filter { it.value.brandKey == brandKey(c.brand) }
+    val nearBranches: List<Triple<String, String, Double>> = here?.let { at ->
+        brandBranches.map { (id, b) -> Triple(id, b.name, distanceMeters(at, Coords(b.latitude, b.longitude))) }.sortedBy { it.third }.take(3)
     }.orEmpty()
-    val nearest = branches.firstOrNull()?.takeIf { active && it.second <= BRANCH_RADIUS_M }
+    val nearest = nearBranches.firstOrNull()?.takeIf { active && it.third <= BRANCH_RADIUS_M }
+    // A branch that was switched off stays in the list wherever the user is, so it can always be switched on again.
+    val branches = nearBranches + brandBranches
+        .filter { (id, _) -> id in mutedBranches && nearBranches.none { it.first == id } }
+        .map { (id, b) -> Triple(id, b.name, Double.MAX_VALUE) }
 
     Column(Modifier.fillMaxSize().background(SnapColors.surface).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconTap(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", onClose)
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                nearest?.let { (name, d) -> NearChip("지금 근처 · $name ${formatDistance(d)}") }
+                nearest?.let { (_, name, d) -> NearChip("지금 근처 · $name ${formatDistance(d)}") }
             }
             if (c != null) Box {
                 IconTap(Icons.Filled.MoreVert, "더 보기", { menu = true })
@@ -163,14 +194,34 @@ private fun CouponPage(vm: HomeViewModel, c: Coupon?, onClose: () -> Unit, posit
             Box(Modifier.fillMaxWidth().clip(SnapShapes.card).background(SnapColors.bg).padding(12.dp)) {
                 LargeShot(c.imageUri)
             }
+            if (active) {
+                val key = brandKey(c.brand)
+                val anyBranchMuted = brandBranches.any { it.key in mutedBranches }
+                Column(Modifier.fillMaxWidth().clip(SnapShapes.card).background(SnapColors.bg).padding(horizontal = SnapSpace.card, vertical = 6.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(couponAlertSwitch(c.brand), style = SnapType.body, modifier = Modifier.weight(1f))
+                        AlertSwitch(!brandMuted, couponAlertSwitch(c.brand)) { vm.setBrandMuted(key, !it) }
+                    }
+                    couponAlertHint(brandMuted, anyBranchMuted)?.let {
+                        Text(it, style = SnapType.meta, modifier = Modifier.padding(bottom = 6.dp))
+                    }
+                }
+            }
             if (active && branches.isNotEmpty()) {
                 Column(Modifier.fillMaxWidth().clip(SnapShapes.card).background(SnapColors.bg).padding(horizontal = SnapSpace.card, vertical = 6.dp)) {
                     Text("가까운 지점", style = SnapType.label, modifier = Modifier.padding(vertical = 6.dp))
-                    branches.forEach { (name, d) ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(name, style = SnapType.body, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    branches.forEach { (regionId, name, d) ->
+                        val on = branchAlertsOn(brandMuted, regionId, mutedBranches)
+                        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                name, style = SnapType.body.copy(color = if (on) SnapColors.ink else SnapColors.muted),
+                                modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
                             Gap(8.dp)
-                            if (d <= BRANCH_RADIUS_M) NearChip() else Text(formatDistance(d), style = SnapType.label)
+                            if (!on) Text(COUPON_ALERT_OFF_CHIP, style = SnapType.label.copy(color = SnapColors.muted))
+                            else if (d <= BRANCH_RADIUS_M) NearChip() else Text(formatDistance(d), style = SnapType.label)
+                            Gap(8.dp)
+                            AlertSwitch(on, branchAlertLabel(name), enabled = !brandMuted) { vm.setBranchMuted(regionId, !it) }
                         }
                     }
                 }

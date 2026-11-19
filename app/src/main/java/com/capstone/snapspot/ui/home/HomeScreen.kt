@@ -191,6 +191,8 @@ fun HomeScreen(
     val perms by vm.perms.collectAsState()
     val watching by vm.watching.collectAsState()
     val registration by vm.registration.collectAsState()
+    val mutedIds by vm.mutedPlaceIds.collectAsState()
+    val mutedBrands by vm.mutedBrandKeys.collectAsState()
     val focus by vm.focus.collectAsState()
     val selected by vm.selected.collectAsState()
     val bundleItems by vm.bundles.collectAsState()
@@ -360,7 +362,7 @@ fun HomeScreen(
                             itemsIndexed(places, key = { _, p -> p.id }) { i, p ->
                                 PlaceRow(
                                     p, here?.let { distanceMeters(it, Coords(p.latitude, p.longitude)) }, near = p.id in near,
-                                    ended = placeEnded(p, now), selected = p.id == selected, shape = groupShape(i, places.size),
+                                    ended = placeEnded(p, now), selected = p.id == selected, shape = groupShape(i, places.size), muted = p.id in mutedIds,
                                     onClick = { vm.focusOn(p.id); showMap() }, onLongClick = { deletingPlace = p },
                                 )
                             }
@@ -375,7 +377,7 @@ fun HomeScreen(
                         } else {
                             if (coupons.isEmpty()) item(key = "empty") { Empty("저장한 기프티콘이 없어요", "기프티콘 스크린샷을 넣으면 그 브랜드 지점 근처에서 알려 드려요.") }
                             itemsIndexed(coupons, key = { _, c -> c.coupon.id }) { i, item ->
-                                TicketRow(item, tones[brandKey(item.coupon.brand)] ?: 0, now, groupShape(i, coupons.size), onClick = { onCoupon(item.coupon.id) }, onLongClick = { deletingCoupon = item.coupon })
+                                TicketRow(item, tones[brandKey(item.coupon.brand)] ?: 0, now, groupShape(i, coupons.size), muted = brandKey(item.coupon.brand) in mutedBrands, onClick = { onCoupon(item.coupon.id) }, onLongClick = { deletingCoupon = item.coupon })
                             }
                         }
                     } else if (open != null) {
@@ -549,6 +551,8 @@ fun HomeScreen(
             val bundle = bundleItems.firstOrNull { b -> b.bundle.places.any { it.id == p.id } }
             PlaceCard(
                 p, now,
+                muted = p.id in mutedIds,
+                onToggleMute = { vm.setPlaceMuted(p, p.id !in mutedIds) },
                 onRoute = bundle?.takeIf { it.bundle.id != openBundle }?.let { b -> { info = null; vm.chooseRoutePlaces(b.bundle.id) } },
                 onClose = { info = null },
             )
@@ -597,7 +601,7 @@ private val CARD_DISMISS = 96.dp
  * visible; tapping outside or dragging the card down closes it.
  */
 @Composable
-private fun PlaceCard(p: Place, now: Long, onRoute: (() -> Unit)?, onClose: () -> Unit) {
+private fun PlaceCard(p: Place, now: Long, muted: Boolean, onToggleMute: () -> Unit, onRoute: (() -> Unit)?, onClose: () -> Unit) {
     val uri = LocalUriHandler.current
     val ended = placeEnded(p, now)
     val dismissPx = with(LocalDensity.current) { CARD_DISMISS.toPx() }
@@ -637,6 +641,20 @@ private fun PlaceCard(p: Place, now: Long, onRoute: (() -> Unit)?, onClose: () -
                         Text(it, style = SnapType.body.copy(fontSize = 14.sp, color = SnapColors.ink2), maxLines = 3, overflow = TextOverflow.Ellipsis)
                     }
                 }
+            }
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(PLACE_ALERT_SWITCH, style = SnapType.body, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = !muted,
+                        onCheckedChange = { onToggleMute() },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = SnapColors.lime, checkedTrackColor = SnapColors.ink, checkedBorderColor = SnapColors.ink,
+                            uncheckedThumbColor = SnapColors.surface, uncheckedTrackColor = SnapColors.line, uncheckedBorderColor = SnapColors.line,
+                        ),
+                    )
+                }
+                placeAlertHint(muted)?.let { Text(it, style = SnapType.meta) }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(SnapSpace.gap)) {
                 p.placeUrl?.let { url -> SecondaryButton("카카오맵에서 보기", { runCatching { uri.openUri(url) } }, Modifier.weight(1f)) }
@@ -752,7 +770,7 @@ private fun Empty(title: String, body: String) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PlaceRow(
-    p: Place, distance: Double?, near: Boolean, ended: Boolean, selected: Boolean, shape: Shape,
+    p: Place, distance: Double?, near: Boolean, ended: Boolean, selected: Boolean, shape: Shape, muted: Boolean,
     onClick: () -> Unit, onLongClick: () -> Unit,
 ) {
     Row(
@@ -768,6 +786,7 @@ private fun PlaceRow(
             Text(placeMeta(p, ended), style = SnapType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         when {
+            muted -> Text(PLACE_ALERT_OFF_CHIP, style = SnapType.label.copy(color = SnapColors.muted))
             near -> NearChip()
             distance != null -> Text(formatDistance(distance), style = SnapType.label)
         }
@@ -777,7 +796,7 @@ private fun PlaceRow(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 /** `tone`: the brand's color on the map, shown as a small square before the name so the gift pins read as a legend. */
-private fun TicketRow(item: CouponItem, tone: Int, now: Long, shape: Shape, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun TicketRow(item: CouponItem, tone: Int, now: Long, shape: Shape, muted: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
     val c = item.coupon
     val near = item.active && item.nearest != null && item.nearest.second <= BRANCH_RADIUS_M
     Row(
@@ -796,6 +815,7 @@ private fun TicketRow(item: CouponItem, tone: Int, now: Long, shape: Shape, onCl
             Text(couponMeta(item), style = SnapType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         when {
+            item.active && muted -> Text(COUPON_ALERT_OFF_CHIP, style = SnapType.label.copy(color = SnapColors.muted))
             near -> NearChip()
             item.active -> dDay(daysLeft(c, now))?.let {
                 Text(it, style = SnapType.label.copy(fontWeight = FontWeight.Bold, color = if (item.urgent) SnapColors.urgent else SnapColors.ink2))
