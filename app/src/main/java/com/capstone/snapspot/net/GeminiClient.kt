@@ -80,7 +80,7 @@ class GeminiHttpException(val code: Int, body: String) : Exception("Gemini ìš”ì²
 /** Bounds each attempt, including waiting for slow response headers. */
 const val GEMINI_TIMEOUT_MS = 30_000L
 
-/** Embedding model for taste (core/Taste.kt); compared in docs/taste.md. */
+/** Embedding model for taste (core/Taste.kt); compared in docs/recommend/taste.md. */
 const val GEMINI_EMBED_MODEL = "gemini-embedding-2"
 
 /** The API takes at most 100 texts per batchEmbedContents call. */
