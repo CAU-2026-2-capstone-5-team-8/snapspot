@@ -8,6 +8,8 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.capstone.snapspot.SnapSpotApp
 import com.capstone.snapspot.core.RECHECK_DELAY_MS
+import com.capstone.snapspot.core.needsPosition
+import com.capstone.snapspot.core.stepRateOf
 import com.capstone.snapspot.diagnostics.Trace
 import com.capstone.snapspot.location.currentFix
 import kotlinx.coroutines.CancellationException
@@ -22,8 +24,14 @@ class RecheckWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         try {
             c.repo.reload()
             val held = c.pending.all()
-            if (held.isNotEmpty()) PendingRecheck(c.pending, c.alerts, c.history, onScreen = { c.onScreen })
-                .check(currentFix(applicationContext, needSpeed = true), trace)
+            if (held.isNotEmpty()) {
+                // Steps first: while they say "still sitting" no position is needed, which spares the GPS.
+                val steps = c.steps.counter()
+                val now = System.currentTimeMillis()
+                val needFix = held.any { needsPosition(stepRateOf(it, steps, now)) }
+                val fix = if (needFix) currentFix(applicationContext, needSpeed = true) else null
+                PendingRecheck(c.pending, c.alerts, c.history, onScreen = { c.onScreen }).check(fix, trace, steps)
+            }
             if (c.pending.all().isNotEmpty()) schedule(applicationContext, ExistingWorkPolicy.APPEND_OR_REPLACE)
             return workResult(c.history, trace, WorkOutcome.SUCCESS)
         } catch (e: CancellationException) {
@@ -37,9 +45,10 @@ class RecheckWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
 
     companion object {
         private const val NAME = "recheck"
-        fun schedule(ctx: Context, policy: ExistingWorkPolicy) {
+        /** KEEP from a new hold (one check is already coming); APPEND_OR_REPLACE from the worker itself. */
+        fun schedule(ctx: Context, policy: ExistingWorkPolicy, delayMs: Long = RECHECK_DELAY_MS) {
             val work = OneTimeWorkRequestBuilder<RecheckWorker>()
-                .setInitialDelay(RECHECK_DELAY_MS, TimeUnit.MILLISECONDS).build()
+                .setInitialDelay(delayMs, TimeUnit.MILLISECONDS).build()
             WorkManager.getInstance(ctx).enqueueUniqueWork(NAME, policy, work)
         }
     }

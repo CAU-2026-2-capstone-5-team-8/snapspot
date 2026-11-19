@@ -7,8 +7,8 @@ package com.capstone.snapspot.core
 import kotlinx.serialization.Serializable
 import com.capstone.snapspot.diagnostics.Trace
 
-/** 15 km/h. Walking is about 1.4 m/s; city buses average 5–8 m/s. */
-const val VEHICLE_SPEED_MPS = 4.2f
+/** 10 km/h (2.8 m/s). Walking is about 1.4 m/s, a jog about 2.8; city buses average 5–8 m/s. */
+const val VEHICLE_SPEED_MPS = 2.8f
 
 const val RECHECK_DELAY_MS = 3 * 60_000L
 
@@ -42,17 +42,71 @@ data class PendingAlert(
     val since: Long,
     /** Correlation only; old pending.json entries decode without it. */
     val trace: Trace? = null,
+    /** The step counter (steps since boot) when the current check window began; null when it could not be read. */
+    val stepBase: Long? = null,
+    /** When [stepBase] was read (ms). */
+    val stepAt: Long? = null,
 )
 
 enum class PendingDecision { ALERT, RECHECK, DROP }
 
+/** Steps per minute that count as walking. A bus shakes the sensor into a few steps, never this many. */
+const val STEP_WALK_PER_MIN = 10f
+
+/**
+ * With this many steps a fast fix is not a vehicle. Ordinary walking is already about 100 steps a minute, so this
+ * does not tell a runner from a walker: it says "clearly stepping", whatever the speed reads.
+ */
+const val STEP_RUN_PER_MIN = 100f
+
+/** A slow arrival waits this long before the first step check. */
+const val STEP_CHECK_DELAY_MS = 60_000L
+
+/** Shorter windows say too little about steps per minute. */
+const val STEP_MIN_WINDOW_MS = 30_000L
+
+/**
+ * Steps per minute between a stored counter reading and a new one, or null when that cannot be told:
+ * no reading, a window under [STEP_MIN_WINDOW_MS], or a counter that went down (the phone restarted).
+ */
+fun stepRate(base: Long?, baseAt: Long?, nowSteps: Long?, now: Long): Float? {
+    if (base == null || baseAt == null || nowSteps == null) return null
+    val ms = now - baseAt
+    if (ms < STEP_MIN_WINDOW_MS || nowSteps < base) return null
+    return (nowSteps - base) * 60_000f / ms
+}
+
+/** Steps per minute of a held alert's current window, given a fresh counter reading. */
+fun stepRateOf(p: PendingAlert, nowSteps: Long?, now: Long): Float? = stepRate(p.stepBase, p.stepAt, nowSteps, now)
+
+/** A position is only worth asking for when steps are unknown or say the user is walking: sitting needs no GPS. */
+fun needsPosition(stepsPerMin: Float?): Boolean = stepsPerMin == null || stepsPerMin >= STEP_WALK_PER_MIN
+
+/** What to do when a geofence is entered. */
+enum class EntryAction { ALERT_NOW, HOLD, HOLD_AND_CHECK_STEPS }
+
+/**
+ * A fast arrival is a vehicle: hold. A slow or unknown one is walking, unless steps can be counted:
+ * then it waits for a step check, because a jam is slow too and only steps tell it from a walk.
+ * Without a step reading the speed alone decides, as before.
+ */
+fun entryAction(speed: Float?, stepsReadable: Boolean): EntryAction = when {
+    isVehicleSpeed(speed) -> EntryAction.HOLD
+    stepsReadable -> EntryAction.HOLD_AND_CHECK_STEPS
+    else -> EntryAction.ALERT_NOW
+}
+
 /**
  * `onScreen`: the app shows no notifications while open, and a held place up to 1km away is outside
  * its "지금 근처예요" radius, so an alert due now waits for the app to close instead of vanishing.
+ * `stepsPerMin`: from [stepRate]; null when steps are unknown, then the position decides alone.
  */
-fun decidePending(p: PendingAlert, fix: Fix?, now: Long, onScreen: Boolean = false): PendingDecision {
+fun decidePending(p: PendingAlert, fix: Fix?, now: Long, onScreen: Boolean = false, stepsPerMin: Float? = null): PendingDecision {
     if (now - p.since > PENDING_MAX_MS) return PendingDecision.DROP
-    if (fix == null || isVehicleSpeed(fix.speed)) return PendingDecision.RECHECK
+    // Still sitting: no need for a position at all.
+    if (stepsPerMin != null && stepsPerMin < STEP_WALK_PER_MIN) return PendingDecision.RECHECK
+    val stepping = stepsPerMin != null && stepsPerMin >= STEP_RUN_PER_MIN
+    if (fix == null || (isVehicleSpeed(fix.speed) && !stepping)) return PendingDecision.RECHECK
     val near = distanceMeters(fix.at, Coords(p.latitude, p.longitude)) <= PENDING_NEAR_M
     return when {
         !near -> PendingDecision.DROP
@@ -68,6 +122,23 @@ fun decidePending(p: PendingAlert, fix: Fix?, now: Long, onScreen: Boolean = fal
  */
 fun mergePending(list: List<PendingAlert>, p: PendingAlert): List<PendingAlert> {
     val old = list.firstOrNull { it.group == p.group } ?: return list + p
-    val since = if (p.since - old.since > PENDING_MAX_MS) p.since else minOf(old.since, p.since)
-    return list.map { if (it.group == p.group) p.copy(since = since) else it }
+    if (p.since - old.since > PENDING_MAX_MS) return list.map { if (it.group == p.group) p else it }
+    // Same hold: the first start, and the step window that is already running.
+    val merged = p.copy(since = minOf(old.since, p.since), stepBase = old.stepBase ?: p.stepBase, stepAt = old.stepAt ?: p.stepAt)
+    return list.map { if (it.group == p.group) merged else it }
+}
+
+/** A position with the time it was seen (ms), for working out a speed when a fix carried none. */
+@Serializable
+data class TimedPos(val at: Coords, val timeMs: Long)
+
+/** Positions closer in time than this say little about speed; further apart than the max say nothing about *now*. */
+const val AVG_SPEED_MIN_MS = 30_000L
+const val AVG_SPEED_MAX_MS = 10 * 60_000L
+
+/** Average speed (m/s) between two positions, or null when they are too close or too far apart in time. */
+fun averageSpeed(from: TimedPos, to: TimedPos): Float? {
+    val dt = to.timeMs - from.timeMs
+    if (dt < AVG_SPEED_MIN_MS || dt > AVG_SPEED_MAX_MS) return null
+    return (distanceMeters(from.at, to.at) / (dt / 1000.0)).toFloat()
 }

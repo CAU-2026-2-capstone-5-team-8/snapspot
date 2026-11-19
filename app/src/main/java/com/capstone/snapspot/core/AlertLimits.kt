@@ -1,5 +1,5 @@
 /**
- * How often alerts may reach the user (docs/수정사항.pdf, 알림 피로도). Pure, so tests cover every rule.
+ * How often alerts may reach the user (docs/feedback/수정사항.pdf, 알림 피로도). Pure, so tests cover every rule.
  * Walking through a neighborhood should cost one alert, not one per brand, and a busy day a few, not dozens.
  */
 package com.capstone.snapspot.core
@@ -15,8 +15,9 @@ const val REGION_LIMIT_MS = 18 * 60 * 60 * 1000L
 const val REGION_HOURS_DEFAULT = 18
 
 /**
- * Shortest region time worth offering: two alerts of one kind are at least [MIN_ALERT_GAP_MS] (3 hours) apart
- * anyway. Longest: the alert log only keeps [DAILY_WINDOW_MS] (24 hours), so a longer time could not be honored.
+ * Shortest region time worth offering: with the default gap, two alerts of one kind are at least
+ * [MIN_ALERT_GAP_MS] (3 hours) apart anyway. A user who picks a longer gap hides the region limit behind the gap,
+ * which does no harm. Longest: the alert log only keeps [DAILY_WINDOW_MS] (24 hours), so a longer time could not be honored.
  */
 const val REGION_HOURS_MIN = 3
 const val REGION_HOURS_MAX = 24
@@ -26,12 +27,33 @@ fun clampRegionHours(hours: Int): Int = hours.coerceIn(REGION_HOURS_MIN, REGION_
 
 fun regionLimitMs(hours: Int): Long = clampRegionHours(hours) * 60 * 60 * 1000L
 
-/** At most this many alerts in any [DAILY_WINDOW_MS]. */
+/**
+ * The default for at most this many alerts in any [DAILY_WINDOW_MS], counted per kind (coupon alerts and place
+ * alerts each get this many). The user can pick another one: [DAILY_CAP_MIN]..[DAILY_CAP_MAX]. With the gap
+ * below, a kind sends at most min(cap, ceil(24 h / gap)) alerts a day: the cap is what stops a busy day only with
+ * a short gap, and with a long gap ([GAP_HOURS_MAX]) the gap does.
+ */
 const val DAILY_ALERT_CAP = 3
+const val DAILY_CAP_MIN = 1
+const val DAILY_CAP_MAX = 8
 const val DAILY_WINDOW_MS = 24 * 60 * 60 * 1000L
 
-/** Between two alerts, wherever they are. */
+/** The user's daily cap, kept inside [DAILY_CAP_MIN]..[DAILY_CAP_MAX]. */
+fun clampDailyCap(cap: Int): Int = cap.coerceIn(DAILY_CAP_MIN, DAILY_CAP_MAX)
+
+/**
+ * The default gap between two alerts of one kind, wherever they are (3 hours). The user can pick another one:
+ * [GAP_HOURS_MIN]..[GAP_HOURS_MAX]. The longest is well inside [DAILY_WINDOW_MS], which is all the alert log keeps.
+ */
 const val MIN_ALERT_GAP_MS = 3 * 60 * 60 * 1000L
+const val GAP_HOURS_DEFAULT = 3
+const val GAP_HOURS_MIN = 1
+const val GAP_HOURS_MAX = 6
+
+/** The user's gap in hours, kept inside [GAP_HOURS_MIN]..[GAP_HOURS_MAX]. */
+fun clampGapHours(hours: Int): Int = hours.coerceIn(GAP_HOURS_MIN, GAP_HOURS_MAX)
+
+fun minGapMs(hours: Int): Long = clampGapHours(hours) * 60 * 60 * 1000L
 
 /**
  * Alerts that hold an item ending within [URGENT_DAYS] days may go out this many more times per
@@ -73,16 +95,17 @@ fun lastRegionAlert(log: List<AlertRecord>, here: Coords?, now: Long, regionLimi
  * Only alerts of the same kind count (`place` = a place alert, else a coupon alert), and alerts that used
  * the urgent allowance are not counted. An item saved after the region's last alert (`itemCreatedAt`)
  * passes the region rule only, since the user has not heard of it yet. `regionLimitMs` is how long a region
- * stays quiet (the user's setting, [REGION_LIMIT_MS] by default).
+ * stays quiet (the user's setting, [REGION_LIMIT_MS] by default). `dailyCap` and `minGapMs` are the user's
+ * daily cap and gap ([DAILY_ALERT_CAP] and [MIN_ALERT_GAP_MS] by default); both apply to each kind on its own.
  */
 fun normalLimitReason(
     log: List<AlertRecord>, here: Coords?, now: Long, itemCreatedAt: List<Long>, place: Boolean = false,
-    regionLimitMs: Long = REGION_LIMIT_MS,
+    regionLimitMs: Long = REGION_LIMIT_MS, dailyCap: Int = DAILY_ALERT_CAP, minGapMs: Long = MIN_ALERT_GAP_MS,
 ): String? {
     val normal = log.filter { !it.urgent && it.place == place }
-    if (normal.count { now - it.at < DAILY_WINDOW_MS } >= DAILY_ALERT_CAP) return "daily_cap"
+    if (normal.count { now - it.at < DAILY_WINDOW_MS } >= dailyCap) return "daily_cap"
     val last = normal.maxOfOrNull { it.at }
-    if (last != null && now - last < MIN_ALERT_GAP_MS) return "min_gap"
+    if (last != null && now - last < minGapMs) return "min_gap"
     val regionLast = lastRegionAlert(normal, here, now, regionLimitMs) ?: return null
     if (itemCreatedAt.any { it > regionLast }) return null
     return "region_limit"
@@ -99,20 +122,20 @@ fun urgentAlertsInLastDay(log: List<AlertRecord>, now: Long): Int = log.count { 
  */
 fun limitReason(
     log: List<AlertRecord>, here: Coords?, now: Long, urgent: Boolean, itemCreatedAt: List<Long>, place: Boolean = false,
-    regionLimitMs: Long = REGION_LIMIT_MS,
+    regionLimitMs: Long = REGION_LIMIT_MS, dailyCap: Int = DAILY_ALERT_CAP, minGapMs: Long = MIN_ALERT_GAP_MS,
 ): String? {
-    val normal = normalLimitReason(log, here, now, itemCreatedAt, place, regionLimitMs) ?: return null
+    val normal = normalLimitReason(log, here, now, itemCreatedAt, place, regionLimitMs, dailyCap, minGapMs) ?: return null
     if (!urgent) return normal
     return if (urgentAlertsInLastDay(log, now) < URGENT_EXTRA_PER_DAY) null else "urgent_cap"
 }
 
 /**
- * What the limits saw, for the developer diagnostics (docs/알림-한도-측정.md). Counts the same records the
+ * What the limits saw, for the developer diagnostics (docs/alerts/알림-한도-측정.md). Counts the same records the
  * normal limits count: alerts of this `place` kind that did not use the urgent allowance.
  */
 fun limitEvidence(
     log: List<AlertRecord>, here: Coords?, now: Long, place: Boolean, urgent: Boolean, coupons: Int, places: Int,
-    regionLimitMs: Long = REGION_LIMIT_MS,
+    regionLimitMs: Long = REGION_LIMIT_MS, dailyCap: Int = DAILY_ALERT_CAP, minGapMs: Long = MIN_ALERT_GAP_MS,
 ): LimitEvidence {
     val normal = log.filter { !it.urgent && it.place == place }
     val last = normal.maxOfOrNull { it.at }
@@ -130,11 +153,13 @@ fun limitEvidence(
         coupons = coupons,
         places = places,
         regionLimitHours = (regionLimitMs / (60 * 60 * 1000L)).toInt(),
+        dailyCap = dailyCap,
+        minGapHours = (minGapMs / (60 * 60 * 1000L)).toInt(),
     )
 }
 
 /** True when this alert goes out only because of the urgent allowance, so its record must say `urgent`. */
 fun usesUrgentQuota(
     log: List<AlertRecord>, here: Coords?, now: Long, urgent: Boolean, itemCreatedAt: List<Long>, place: Boolean = false,
-    regionLimitMs: Long = REGION_LIMIT_MS,
-): Boolean = urgent && normalLimitReason(log, here, now, itemCreatedAt, place, regionLimitMs) != null
+    regionLimitMs: Long = REGION_LIMIT_MS, dailyCap: Int = DAILY_ALERT_CAP, minGapMs: Long = MIN_ALERT_GAP_MS,
+): Boolean = urgent && normalLimitReason(log, here, now, itemCreatedAt, place, regionLimitMs, dailyCap, minGapMs) != null

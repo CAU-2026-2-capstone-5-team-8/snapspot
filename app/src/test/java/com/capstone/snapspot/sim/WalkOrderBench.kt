@@ -14,7 +14,7 @@
  * straight lines (the app's [DETOUR_FACTOR]), TMAP's walking pace (the app's [WALK_M_PER_MIN]), and whether a pair
  * walks the same both ways. The report is written only when every pair and reverse check was walked.
  *
- * ./gradlew :app:testDebugUnitTest -PwalkBench [-PwalkWrite] [-PwalkMaxCalls=N] → docs/route-walk.md
+ * ./gradlew :app:testDebugUnitTest -PwalkBench [-PwalkWrite] [-PwalkMaxCalls=N] → docs/neighborhood/route-walk.md
  */
 package com.capstone.snapspot.sim
 

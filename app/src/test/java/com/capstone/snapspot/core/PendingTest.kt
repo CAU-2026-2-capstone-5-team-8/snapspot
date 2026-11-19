@@ -13,10 +13,32 @@ class PendingTest {
     private fun north(meters: Double) = Coords(target.latitude + meters / 111_320.0, target.longitude)
 
     @Test
-    fun `15 kmh and up is a vehicle`() {
-        assertFalse(isVehicleSpeed(4.1f))
-        assertTrue(isVehicleSpeed(4.2f))
+    fun `10 kmh and up is a vehicle`() {
+        assertFalse(isVehicleSpeed(2.7f))
+        assertTrue(isVehicleSpeed(2.8f))
         assertFalse(isVehicleSpeed(1.4f))
+    }
+
+    @Test
+    fun `average speed is the distance over the time between two events`() {
+        val a = TimedPos(target, NOW)
+        val b = TimedPos(north(1200.0), NOW + 120_000)
+        assertEquals(10f, averageSpeed(a, b)!!, 0.05f)
+    }
+
+    @Test
+    fun `average speed says nothing when the events are too close or too far apart`() {
+        val a = TimedPos(target, NOW)
+        assertEquals(null, averageSpeed(a, TimedPos(north(500.0), NOW + AVG_SPEED_MIN_MS - 1)))
+        assertEquals(null, averageSpeed(a, TimedPos(north(500.0), NOW + AVG_SPEED_MAX_MS + 1)))
+        assertEquals(null, averageSpeed(a, TimedPos(north(500.0), NOW - 60_000)))
+    }
+
+    @Test
+    fun `a slow average is walking and a fast one is a vehicle`() {
+        val a = TimedPos(target, NOW)
+        assertFalse(isVehicleSpeed(averageSpeed(a, TimedPos(north(168.0), NOW + 120_000))))
+        assertTrue(isVehicleSpeed(averageSpeed(a, TimedPos(north(400.0), NOW + 120_000))))
     }
 
     @Test

@@ -40,7 +40,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-// The wheel is a vertical list of whole hours. Row i shows `min + i`; the row in the middle is the picked one.
+// The wheel is a vertical list of whole numbers (hours, or a count of alerts). Row i shows `min + i`; the row in the
+// middle is the picked one.
 
 /** Rows shown above and below the picked one. */
 const val WHEEL_SIDE_ROWS = 2
@@ -64,7 +65,8 @@ fun wheelEmphasis(distanceRows: Float): Float = (1f - abs(distanceRows) / 3f).co
 private val ROW_HEIGHT = 44.dp
 
 /**
- * An iPhone-style wheel for picking whole hours between `min` and `max`: scroll it and it settles on a row, with
+ * An iPhone-style wheel for picking a whole number (hours by default; `unit` and `label` change the words, as for
+ * a count of alerts) between `min` and `max`: scroll it and it settles on a row, with
  * the picked row large in the middle and the others fading away. The value is reported once the wheel stops, not
  * on every row it passes. Tapping a row rolls to it; screen readers can read the value and raise or lower it.
  */
@@ -75,6 +77,8 @@ fun HoursWheel(
     modifier: Modifier = Modifier,
     min: Int = REGION_HOURS_MIN,
     max: Int = REGION_HOURS_MAX,
+    label: String = "같은 지역 알림 간격",
+    unit: String = "시간",
 ) {
     val count = max - min + 1
     val value = hours.coerceIn(min, max)
@@ -110,8 +114,8 @@ fun HoursWheel(
             .width(180.dp)
             .height(ROW_HEIGHT * (2 * WHEEL_SIDE_ROWS + 1))
             .semantics {
-                contentDescription = "같은 지역 알림 간격"
-                stateDescription = "${value}시간"
+                contentDescription = label
+                stateDescription = "$value$unit"
                 progressBarRangeInfo = ProgressBarRangeInfo(value.toFloat(), min.toFloat()..max.toFloat(), steps = max - min - 1)
                 setProgress { target ->
                     change(target.roundToInt().coerceIn(min, max))
@@ -130,7 +134,7 @@ fun HoursWheel(
             items(count) { i ->
                 val e = wheelEmphasis(i - scrollPx() / itemPx)
                 Box(
-                    Modifier.fillMaxWidth().height(ROW_HEIGHT).clickable(onClickLabel = "${wheelHours(i, min, max)}시간 고르기") {
+                    Modifier.fillMaxWidth().height(ROW_HEIGHT).clickable(onClickLabel = "${wheelHours(i, min, max)}$unit 고르기") {
                         change(wheelHours(i, min, max))
                     },
                     contentAlignment = Alignment.Center,
@@ -148,6 +152,6 @@ fun HoursWheel(
             }
         }
         // The unit stays beside the picked row, like "hours" in the iPhone timer.
-        Text("시간", style = SnapType.label, modifier = Modifier.align(Alignment.Center).padding(start = 64.dp))
+        Text(unit, style = SnapType.label, modifier = Modifier.align(Alignment.Center).padding(start = 64.dp))
     }
 }

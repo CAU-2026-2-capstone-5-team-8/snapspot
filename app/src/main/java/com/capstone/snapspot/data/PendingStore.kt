@@ -19,6 +19,11 @@ class PendingStore(dir: File) {
 
     suspend fun add(p: PendingAlert) = lock.withLock { file.write(mergePending(file.read().orEmpty(), p)) }
 
+    /** Swaps one held alert for an updated copy (a new step window); gone entries are left alone. */
+    suspend fun replace(old: PendingAlert, new: PendingAlert) = lock.withLock {
+        file.write(file.read().orEmpty().map { if (it == old) new else it })
+    }
+
     /**
      * Removes exactly these settled entries. A hold merged in after they were read has a different
      * target or start, so it stays.

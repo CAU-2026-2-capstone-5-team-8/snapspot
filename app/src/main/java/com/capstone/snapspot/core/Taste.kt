@@ -4,7 +4,7 @@ import kotlin.math.sqrt
 
 /**
  * Taste: what the user's saved places have in common, as one embedding vector, and how close
- * a nearby candidate is to it. Measured in docs/taste.md (sim/TasteBench.kt).
+ * a nearby candidate is to it. Measured in docs/recommend/taste.md (sim/TasteBench.kt).
  */
 
 /**
@@ -81,7 +81,7 @@ internal fun <T, V> ranked(candidates: List<Pair<T, V>>, score: (V) -> Double): 
 }
 
 /**
- * Closest saves averaged per candidate. Best overall in docs/taste.md: close to the mean taste
+ * Closest saves averaged per candidate. Best overall in docs/recommend/taste.md: close to the mean taste
  * for one-theme users, far better for mixed tastes, and one odd save does not take over.
  */
 const val TASTE_NEAREST_K = 3

@@ -1,5 +1,7 @@
 package com.capstone.snapspot.data
 
+import com.capstone.snapspot.core.DAILY_ALERT_CAP
+import com.capstone.snapspot.core.GAP_HOURS_DEFAULT
 import com.capstone.snapspot.core.REGION_HOURS_DEFAULT
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -48,6 +50,57 @@ class SettingsStoreTest {
         assertEquals(24, store.state.value.regionHours)
         File(dir, "settings.json").writeText("""{"regionHours":500,"introSeen":true}""")
         assertEquals(24, SettingsStore(dir).state.value.regionHours)
+    }
+
+    @Test
+    fun `a new install starts with a cap of 3 alerts and a gap of 3 hours`() {
+        val s = SettingsStore(dir).state.value
+        assertEquals(3, DAILY_ALERT_CAP)
+        assertEquals(3, GAP_HOURS_DEFAULT)
+        assertEquals(3, s.dailyCap)
+        assertEquals(3, s.gapHours)
+    }
+
+    @Test
+    fun `a chosen cap and gap survive a restart and do not touch the other settings`() = runTest {
+        val store = SettingsStore(dir)
+        store.setRegionHours(9)
+        store.setDailyCap(5)
+        store.setGapHours(2)
+        assertEquals(5, store.state.value.dailyCap) // published at once
+        assertEquals(2, store.state.value.gapHours)
+        val reopened = SettingsStore(dir).state.value
+        assertEquals(5, reopened.dailyCap)
+        assertEquals(2, reopened.gapHours)
+        assertEquals(9, reopened.regionHours)
+    }
+
+    @Test
+    fun `a cap outside 1 to 8 and a gap outside 1 to 6 hours are brought back into range, when saved and when read`() = runTest {
+        val store = SettingsStore(dir)
+        store.setDailyCap(0)
+        assertEquals(1, store.state.value.dailyCap)
+        store.setDailyCap(99)
+        assertEquals(8, store.state.value.dailyCap)
+        store.setGapHours(0)
+        assertEquals(1, store.state.value.gapHours)
+        store.setGapHours(99)
+        assertEquals(6, store.state.value.gapHours)
+        File(dir, "settings.json").writeText("""{"dailyCap":500,"gapHours":-3,"introSeen":true}""")
+        val s = SettingsStore(dir).state.value
+        assertEquals(8, s.dailyCap)
+        assertEquals(1, s.gapHours)
+        assertTrue(s.introSeen)
+    }
+
+    @Test
+    fun `a file written before the cap and the gap existed loads with their defaults`() {
+        File(dir, "settings.json").writeText("""{"regionHours":12,"introSeen":true,"spreadHintSeen":true}""")
+        val s = SettingsStore(dir).state.value
+        assertEquals(12, s.regionHours)
+        assertTrue(s.introSeen)
+        assertEquals(3, s.dailyCap)
+        assertEquals(3, s.gapHours)
     }
 
     @Test

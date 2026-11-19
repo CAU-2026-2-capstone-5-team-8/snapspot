@@ -196,7 +196,7 @@ Expected: `Unresolved reference 'Stop'` / `'exactRoute'`.
  * - [lowerBound]: MST over stops where two stops are as far apart as their closest options; no path
  *   through one option per stop can be shorter, so it bounds the heuristic's gap without the optimum.
  *
- * [EXACT_MAX] (picked by RouteBench, see docs/route.md) decides which one the app uses.
+ * [EXACT_MAX] (picked by RouteBench, see docs/neighborhood/route.md) decides which one the app uses.
  */
 package com.capstone.snapspot.core
 
@@ -637,14 +637,14 @@ git commit -m "feat(core): neighborhood bundles, region display names and bundle
 
 ---
 
-### Task 3: Route benchmark and docs/route.md
+### Task 3: Route benchmark and docs/neighborhood/route.md
 
 **Files:**
 - Modify: `app/src/test/java/com/capstone/snapspot/sim/SvgChart.kt` (log y axis, categorical palette)
 - Create: `app/src/test/java/com/capstone/snapspot/sim/RouteBench.kt`
 - Modify: `app/build.gradle.kts` (`-ProuteBench`, `-ProuteWrite`)
 - Modify: `app/src/main/java/com/capstone/snapspot/core/Route.kt` (`EXACT_MAX` value from the results)
-- Create (generated): `docs/route.md`, `docs/route/time.svg`, `docs/route/gap.svg`
+- Create (generated): `docs/neighborhood/route.md`, `docs/neighborhood/route/time.svg`, `docs/neighborhood/route/gap.svg`
 
 **Interfaces:**
 - Consumes: Task 1 functions (`Stop`, `stopsOf`, `exactRoute`, `heuristicRoute`, `bruteForceRoute`, `lowerBound`); `SimData`, `SIM_BRANDS` from `sim/FetchSimData.kt`; `sim/seoul.json` (`places` with `hood`, `lat`, `lng`; `branches` per brand key).
@@ -691,7 +691,7 @@ Labels: the end label uses `num(v, percent)`; for non-percent values ≥ 10 prin
  * and how far the heuristic lands from the optimum, for n = 4…20 places in one neighborhood.
  *
  *   ./gradlew :app:testDebugUnitTest -ProuteBench               # prints the report
- *   ./gradlew :app:testDebugUnitTest -ProuteBench -ProuteWrite  # also writes docs/route.md and its charts
+ *   ./gradlew :app:testDebugUnitTest -ProuteBench -ProuteWrite  # also writes docs/neighborhood/route.md and its charts
  */
 package com.capstone.snapspot.sim
 
@@ -888,12 +888,12 @@ $coupons
 - [ ] **Step 3: Gradle switch** — in `app/build.gradle.kts`, inside `unitTests.all { ... }` after the `simFetch` block, add:
 
 ```kotlin
-            // ./gradlew :app:testDebugUnitTest -ProuteBench [-ProuteWrite]: route algorithm benchmark (docs/route.md).
+            // ./gradlew :app:testDebugUnitTest -ProuteBench [-ProuteWrite]: route algorithm benchmark (docs/neighborhood/route.md).
             if (project.hasProperty("routeBench")) {
                 it.filter.includeTestsMatching("*RouteBench*")
                 it.systemProperty("route.run", "true")
                 it.systemProperty("route.write", project.hasProperty("routeWrite").toString())
-                it.systemProperty("route.out", rootProject.file("docs/route.md").absolutePath)
+                it.systemProperty("route.out", rootProject.file("docs/neighborhood/route.md").absolutePath)
                 it.testLogging.showStandardStreams = true
                 it.outputs.upToDateWhen { false }
             }
@@ -902,14 +902,14 @@ $coupons
 - [ ] **Step 4: Run the benchmark**
 
 Run: `./gradlew :app:testDebugUnitTest -ProuteBench -ProuteWrite --console=plain > <workspace>/bench.log 2>&1; grep -E "cutoff|^e:|FAILED" <workspace>/bench.log`
-Expected: a line `cutoff (Held-Karp ≤ 50.0ms): n = N; app uses EXACT_MAX = 10`, and `docs/route.md`, `docs/route/time.svg`, `docs/route/gap.svg` written. If the heuristic median at n = 20 exceeds 50ms, apply the delta-formula optimization noted in Task 1 and rerun Task 1's tests.
+Expected: a line `cutoff (Held-Karp ≤ 50.0ms): n = N; app uses EXACT_MAX = 10`, and `docs/neighborhood/route.md`, `docs/neighborhood/route/time.svg`, `docs/neighborhood/route/gap.svg` written. If the heuristic median at n = 20 exceeds 50ms, apply the delta-formula optimization noted in Task 1 and rerun Task 1's tests.
 
 - [ ] **Step 5: Set `EXACT_MAX`** to the printed cutoff `N` (a whole number, capped at 16) in `core/Route.kt`, rerun the benchmark with `-ProuteWrite` so the doc states the final value, run `./gradlew :app:testDebugUnitTest --console=plain -q` (RouteTest uses `EXACT_MAX` symbolically), render both SVGs with headless Chrome (light and dark, as done for `docs/sim`) and look at them.
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add app/src/test/java/com/capstone/snapspot/sim/SvgChart.kt app/src/test/java/com/capstone/snapspot/sim/RouteBench.kt app/build.gradle.kts app/src/main/java/com/capstone/snapspot/core/Route.kt docs/route.md docs/route
+git add app/src/test/java/com/capstone/snapspot/sim/SvgChart.kt app/src/test/java/com/capstone/snapspot/sim/RouteBench.kt app/build.gradle.kts app/src/main/java/com/capstone/snapspot/core/Route.kt docs/neighborhood/route.md docs/route
 git commit -m "docs: route algorithm benchmark on real Seoul places; EXACT_MAX from it"
 ```
 
@@ -1404,7 +1404,7 @@ git commit -m "feat(ui): neighborhood bundle cards with the shortest walking rou
 
 - [ ] **Step 3: Alert.** Clear cooldowns, set the position 1km away, HOME + `am kill`, walk into 어니언 성수 at walking speed. Expected: one notification "📍 성수동에 가 볼 곳 4곳이 있어요 / 어니언 성수, 로우키 외 2곳" and no further alert while walking to 로우키. Tap it: home opens with the 성수동 card expanded.
 
-- [ ] **Step 4: README.** Under "## 화면", add a bullet: `**동네 묶음**: 서로 700m 안에 저장한 장소가 3곳 이상이면 "성수동 · 가 볼 곳 4곳" 카드로 묶어요. 카드를 누르면 모두 들르는 최단 걷기 동선을 지도에 번호로 그려요. 그 동네에 들어가면 장소마다 울리는 대신 "성수동에 가 볼 곳 4곳이 있어요" 알림이 한 번 와요.` Add a short "### 최단 경로" subsection after "### 시뮬레이션 결과" that links `docs/route.md`, embeds `docs/route/time.svg`, and states the chosen `EXACT_MAX` and the measured heuristic gap at the largest exact n. Add the two screenshots to `docs/screenshots/` (`bundle-card.png`, `bundle-route.png`) and the README image row.
+- [ ] **Step 4: README.** Under "## 화면", add a bullet: `**동네 묶음**: 서로 700m 안에 저장한 장소가 3곳 이상이면 "성수동 · 가 볼 곳 4곳" 카드로 묶어요. 카드를 누르면 모두 들르는 최단 걷기 동선을 지도에 번호로 그려요. 그 동네에 들어가면 장소마다 울리는 대신 "성수동에 가 볼 곳 4곳이 있어요" 알림이 한 번 와요.` Add a short "### 최단 경로" subsection after "### 시뮬레이션 결과" that links `docs/neighborhood/route.md`, embeds `docs/neighborhood/route/time.svg`, and states the chosen `EXACT_MAX` and the measured heuristic gap at the largest exact n. Add the two screenshots to `docs/screenshots/` (`bundle-card.png`, `bundle-route.png`) and the README image row.
 
 - [ ] **Step 5: Full check and commit**
 

@@ -4,7 +4,7 @@
  * Kakao files every place under a path such as "음식점 > 카페 > 테마카페 > 디저트카페". Two places
  * are as alike as the levels they share from the top: a dessert café and another dessert café share
  * everything, a dessert café and a plain café share "음식점 > 카페", a dessert café and a bar only
- * "음식점". Compared in docs/taste.md and docs/taste-live.md against Gemini embeddings.
+ * "음식점". Compared in docs/recommend/taste.md and docs/recommend/taste-live.md against Gemini embeddings.
  */
 package com.capstone.snapspot.core
 

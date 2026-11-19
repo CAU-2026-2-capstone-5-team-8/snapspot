@@ -79,4 +79,73 @@ class PendingRecheckTest {
         assertTrue(pending.all().isEmpty())
         assertTrue(notifier.shown.isEmpty())
     }
+
+    // Steps: the hold started its step window 2 minutes ago at counter 1000.
+    private fun heldWithSteps() = held().copy(stepBase = 1000, stepAt = NOW - 120_000)
+
+    private suspend fun stepSetup(): Triple<PendingStore, FakeNotifier, PendingRecheck> {
+        val repo = Repository(dir)
+        repo.upsertCoupon(coupon(id = "c", expiresAt = "2026-12-31"))
+        val pending = PendingStore(dir)
+        pending.add(heldWithSteps())
+        val notifier = FakeNotifier()
+        val alerts = AlertService(repo, notifier) { NOW }
+        return Triple(pending, notifier, PendingRecheck(pending, alerts) { NOW })
+    }
+
+    @Test fun `a hold whose steps say still sitting waits without a position and starts a new step window`() = runTest {
+        val (pending, notifier, recheck) = stepSetup()
+        recheck.check(null, Trace(), steps = 1005) // 5 steps in 2 minutes = 2.5 a minute
+        assertTrue(notifier.shown.isEmpty())
+        val still = pending.all().single()
+        assertEquals(1005L, still.stepBase)
+        assertEquals(NOW, still.stepAt)
+        assertEquals(heldWithSteps().since, still.since)
+    }
+
+    @Test fun `walking steps and a slow fix near the place alert and settle the hold`() = runTest {
+        val (pending, notifier, recheck) = stepSetup()
+        recheck.check(fix, Trace(), steps = 1060) // 30 a minute
+        assertEquals(1, notifier.shown.size)
+        assertTrue(pending.all().isEmpty())
+    }
+
+    @Test fun `walking steps with a fix more than 1km away drop the hold without posting`() = runTest {
+        val (pending, notifier, recheck) = stepSetup()
+        recheck.check(Fix(Coords(37.52, 127.0), 1f), Trace(), steps = 1060)
+        assertTrue(notifier.shown.isEmpty())
+        assertTrue(pending.all().isEmpty())
+    }
+
+    @Test fun `walking steps on a fast fix wait, but clearly stepping steps are not a vehicle`() = runTest {
+        val (pending, notifier, recheck) = stepSetup()
+        val fast = Fix(Coords(37.5, 127.0), 6f)
+        recheck.check(fast, Trace(), steps = 1060) // 30 a minute on a fast fix: still a shaking vehicle
+        assertTrue(notifier.shown.isEmpty())
+        assertEquals(1, pending.all().size)
+        pending.replace(pending.all().single(), heldWithSteps())
+        recheck.check(fast, Trace(), steps = 1000 + 2 * 120) // 120 a minute
+        assertEquals(1, notifier.shown.size)
+        assertTrue(pending.all().isEmpty())
+    }
+
+    @Test fun `without a step reading the position decides alone, as before`() = runTest {
+        val (pending, notifier, recheck) = stepSetup()
+        recheck.check(fix, Trace()) // no steps: the stored window is ignored
+        assertEquals(1, notifier.shown.size)
+        assertTrue(pending.all().isEmpty())
+    }
+
+    @Test fun `a hold that never had a step window gets one when steps become readable`() = runTest {
+        val repo = Repository(dir)
+        repo.upsertCoupon(coupon(id = "c", expiresAt = "2026-12-31"))
+        val pending = PendingStore(dir)
+        pending.add(held())
+        val alerts = AlertService(repo, FakeNotifier()) { NOW }
+        val recheck = PendingRecheck(pending, alerts) { NOW }
+        recheck.check(Fix(Coords(37.5, 127.0), 6f), Trace(), steps = 500) // fast fix, no window yet: stays held
+        val still = pending.all().single()
+        assertEquals(500L, still.stepBase)
+        assertEquals(NOW, still.stepAt)
+    }
 }

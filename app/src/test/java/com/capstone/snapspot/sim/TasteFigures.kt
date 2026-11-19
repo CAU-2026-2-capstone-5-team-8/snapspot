@@ -1,6 +1,6 @@
 /**
  * Figures for the README taste section (SVG files in docs/taste), in the same light/dark SVG style as
- * SvgChart. The numbers come from docs/taste-live.md (2026-11-08/09 runs, cited per figure) and the
+ * SvgChart. The numbers come from docs/recommend/taste-live.md (2026-11-08/09 runs, cited per figure) and the
  * kind table app/src/main/resources/taste-kinds.tsv (read here, so that figure follows the table).
  *
  *   ./gradlew :app:testDebugUnitTest -PtasteFigures
@@ -331,7 +331,7 @@ class TasteFigures {
         assumeTrue(System.getProperty("taste.figures.run") == "true", "-PtasteFigures 로 실행해요.")
         val out = File(System.getProperty("taste.figures.out")).also { it.mkdirs() }
 
-        // docs/taste-live.md, 2026-11-09 run: 분류 규칙 행 (앱 96%, 임베딩 91%, 가까운 순 14%, 무작위 30%).
+        // docs/recommend/taste-live.md, 2026-11-09 run: 분류 규칙 행 (앱 96%, 임베딩 91%, 가까운 순 14%, 무작위 30%).
         File(out, "baseline.svg").writeText(
             barChart(
                 "같은 후보에서 3곳을 고르면, 취향에 맞는 비율",
@@ -342,11 +342,11 @@ class TasteFigures {
                     Triple("무작위 3곳", 30.0, false),
                     Triple("가까운 순 3곳", 14.0, false),
                 ),
-                "앱은 추천 한 번에 AI 호출 0번, 점수 계산 1ms. 실행 중 임베딩은 1번, 약 2초. 자료: docs/taste-live.md",
+                "앱은 추천 한 번에 AI 호출 0번, 점수 계산 1ms. 실행 중 임베딩은 1번, 약 2초. 자료: docs/recommend/taste-live.md",
             ),
         )
 
-        // Before → after, each from docs/taste-live.md runs on 2026-11-08/09 and the human answer sheet.
+        // Before → after, each from docs/recommend/taste-live.md runs on 2026-11-08/09 and the human answer sheet.
         File(out, "before-after.svg").writeText(
             beforeAfter(
                 "개선 전후 (같은 143번 추천으로 비교)",
@@ -356,7 +356,7 @@ class TasteFigures {
                     Triple("국밥 취향 → 국밥·곰탕·설렁탕 추천", 100.0 * 1 / 39, 100.0 * 35 / 39),
                     Triple("사람 정답표에서 괜찮아요", 100.0 * 148 / 166, 100.0 * 137 / 145),
                 ),
-                "2/26 → 26/26번, 1/39 → 35/39곳 (전엔 냉면만), 148/166 → 137/145곳. 자료: docs/taste-live.md, docs/taste-human.tsv",
+                "2/26 → 26/26번, 1/39 → 35/39곳 (전엔 냉면만), 148/166 → 137/145곳. 자료: docs/recommend/taste-live.md, docs/recommend/taste-human.tsv",
             ),
         )
 

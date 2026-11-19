@@ -15,12 +15,12 @@ const val TASTE_RADIUS_M = 1000
 /** Kakao category groups worth visiting: café, restaurant, culture (exhibitions, theaters), sights. */
 val TASTE_CATEGORIES = listOf("CE7", "FD6", "CT1", "AT4")
 
-/** One Kakao page per category (15 places), about the candidate count measured in docs/taste.md. */
+/** One Kakao page per category (15 places), about the candidate count measured in docs/recommend/taste.md. */
 private const val TASTE_PAGE_SIZE = 15
 
 /**
  * At most this many suggestions of one kind (Kakao's last level) when variety is asked for. Off in
- * the app: in docs/taste-live.md it lowered the blind-judged fit (a third kind is usually a worse fit).
+ * the app: in docs/recommend/taste-live.md it lowered the blind-judged fit (a third kind is usually a worse fit).
  */
 const val TASTE_SAME_KIND = 2
 
@@ -92,7 +92,7 @@ fun interface Embedder {
     suspend fun embed(texts: List<String>): List<FloatArray>
 }
 
-/** The text embedded for a saved place: name and short category, no memo (it did not help in docs/taste.md). */
+/** The text embedded for a saved place: name and short category, no memo (it did not help in docs/recommend/taste.md). */
 fun savedTasteText(p: Place): String = tasteText(p.name, p.category)
 
 /**
@@ -111,7 +111,7 @@ val CategoryScorer = TasteScorer { saves, candidates ->
     rankByCategory(saves.map { it.path }, candidates.map { it to it.category_name })
 }
 
-/** Gemini embeddings of "name | category", closest 3 saves. Kept to compare against (docs/taste-live.md). */
+/** Gemini embeddings of "name | category", closest 3 saves. Kept to compare against (docs/recommend/taste-live.md). */
 class EmbeddingScorer(private val embedder: Embedder) : TasteScorer {
     override suspend fun rank(saves: List<TasteSave>, candidates: List<KakaoDoc>): List<Scored<KakaoDoc>> {
         val savedTexts = saves.map { savedTasteText(it.place) }
@@ -231,7 +231,7 @@ suspend fun pickSuggestions(
         if (vary) variedOrder(stand) { categoryLevels(it.category_name).lastOrNull().orEmpty() } else stand
     }
     // With more than one taste a loose match does not get a slot: the other tastes take it. In the
-    // teammate test (docs/taste-team.md) both people passed over the 고깃집 a 곰탕 taste got that way.
+    // teammate test (docs/recommend/taste-team.md) both people passed over the 고깃집 a 곰탕 taste got that way.
     val maxLoose = if (tastes.size > 1) 0 else MAX_LOOSE
     return pickByTaste(perTaste, limit, loose = { looseMatch(it, saves) }, maxLoose = maxLoose).map { d ->
         val like = likeSaves(d, saves)

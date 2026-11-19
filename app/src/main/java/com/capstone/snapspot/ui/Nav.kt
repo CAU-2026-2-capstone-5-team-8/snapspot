@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -28,6 +29,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -118,6 +120,21 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
         }
     }
     if (!prefs.introSeen) IntroDialog(onDone = settingsVm::finishIntro)
+
+    // Step counting only sharpens the bus check, so it is asked once, after the location steps are done.
+    val perms by home.perms.collectAsState()
+    val activityRecognition = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    var explainSteps by remember { mutableStateOf(false) }
+    LaunchedEffect(perms.fg, perms.bg) {
+        val prefs = ctx.getSharedPreferences("snapspot", android.content.Context.MODE_PRIVATE)
+        val asked = runCatching { prefs.getBoolean("askedSteps", false) }.getOrDefault(true)
+        val missing = Build.VERSION.SDK_INT >= 29 &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED
+        if (perms.fg && perms.bg && missing && !asked) {
+            runCatching { prefs.edit().putBoolean("askedSteps", true).apply() }
+            explainSteps = true
+        }
+    }
 
     fun addScreenshots(uris: List<Uri>) {
         if (uris.isEmpty()) return
@@ -273,6 +290,23 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
         composable("coupon/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
             CouponScreen(vm = home, id = entry.arguments?.getString("id").orEmpty(), onClose = { nav.popBackStack() })
         }
+    }
+
+    if (explainSteps) {
+        AlertDialog(
+            onDismissRequest = { explainSteps = false },
+            title = { Text("걸음 수 확인", style = SnapType.title) },
+            text = { Text("버스나 차에 타고 있을 때 잘못 울리는 알림을 줄이려고 걸음 수를 확인해요. 걸음 수는 기기 안에서만 쓰고 어디로도 보내지 않아요. 허용하지 않아도 앱은 그대로 동작해요.", style = SnapType.body) },
+            confirmButton = {
+                TextButton(onClick = {
+                    explainSteps = false
+                    if (Build.VERSION.SDK_INT >= 29) activityRecognition.launch(Manifest.permission.ACTIVITY_RECOGNITION)
+                }) { Text("허용하기", color = SnapColors.ink, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { explainSteps = false }) { Text("나중에", color = SnapColors.muted) } },
+            containerColor = SnapColors.surface,
+            shape = SnapShapes.card,
+        )
     }
 
     if (explainBackground) {
