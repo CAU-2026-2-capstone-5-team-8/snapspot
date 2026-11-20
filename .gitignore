@@ -25,3 +25,9 @@ node_modules/
 # macOS
 .DS_Store
 .superpowers/
+
+# Field data pulled from a phone for the motion-variant comparison (contains coordinates): never commit
+/field-run/
+
+# Python bytecode (docs/motion/analysis, docs/samples)
+__pycache__/
