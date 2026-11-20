@@ -52,7 +52,7 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             val variant = c.motion.current()
             val entering = transition == Geofence.GEOFENCE_TRANSITION_ENTER
             val motion = if (entering) variant.source.read() else MotionReading()
-            if (entering) trace = trace.copy(variant = variant.id, motion = motion.describe())
+            if (entering) trace = trace.copy(variant = variant.id, motion = motion.describe(System.currentTimeMillis()))
             var outcome = WorkOutcome.SUCCESS
             var failureReason: String? = null
             for (regionId in ids) {

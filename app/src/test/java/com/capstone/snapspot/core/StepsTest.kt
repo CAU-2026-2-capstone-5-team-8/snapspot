@@ -14,16 +14,49 @@ class StepsTest {
 
     @Test
     fun `step rate is steps per minute over the window`() {
-        assertEquals(30f, stepRate(1000, NOW, 1090, NOW + 3 * min)!!, 0.01f)
-        assertEquals(0f, stepRate(1000, NOW, 1000, NOW + min)!!, 0.01f)
+        assertEquals(30f, stepRate(1000, NOW, 1060, NOW + 2 * min, NOW)!!, 0.01f)
+        assertEquals(0f, stepRate(1000, NOW, 1000, NOW + min, NOW)!!, 0.01f)
     }
 
     @Test
     fun `step rate is unknown without a reading, in a too short window or after a restart`() {
-        assertNull(stepRate(null, null, 1100, NOW + min))
-        assertNull(stepRate(1000, NOW, null, NOW + min))
-        assertNull(stepRate(1000, NOW, 1100, NOW + STEP_MIN_WINDOW_MS - 1))
-        assertNull(stepRate(1000, NOW, 12, NOW + min)) // counter went down: the phone restarted
+        assertNull(stepRate(null, null, 1100, NOW + min, NOW))
+        assertNull(stepRate(1000, NOW, null, NOW + min, NOW))
+        assertNull(stepRate(1000, NOW, 1100, NOW + STEP_MIN_WINDOW_MS - 1, NOW))
+        assertNull(stepRate(1000, NOW, 12, NOW + min, NOW)) // counter went down: the phone restarted
+    }
+
+    @Test
+    fun `few steps are unknown when the counter was not kept on for the whole window`() {
+        assertNull(stepRate(1000, NOW, 1000, NOW + min, null))    // nobody kept it on: "no steps" says nothing
+        assertNull(stepRate(1000, NOW, 1000, NOW + min, NOW + 1)) // switched on only after the window began
+        assertNull(stepRate(1000, NOW, 1009, NOW + min, null))    // 9 a minute: still under the walking line
+        assertEquals(0f, stepRate(1000, NOW, 1000, NOW + min, NOW - 5_000)!!, 0.01f) // on since before: really no steps
+    }
+
+    @Test
+    fun `few steps are unknown over a window longer than two minutes`() {
+        assertNull(stepRate(1000, NOW, 1005, NOW + 3 * min, NOW)) // the three-minute recheck
+        assertNull(stepRate(1000, NOW, 1005, NOW + STEP_MAX_WINDOW_MS + 1, NOW))
+        assertEquals(2.5f, stepRate(1000, NOW, 1005, NOW + STEP_MAX_WINDOW_MS, NOW)!!, 0.01f)
+    }
+
+    @Test
+    fun `walking steps are real however they were counted, since the counter never invents steps`() {
+        assertEquals(60f, stepRate(1000, NOW, 1060, NOW + min, null)!!, 0.01f)        // nobody kept it on, yet it counted
+        assertEquals(60f, stepRate(1000, NOW, 1060, NOW + min, NOW + 1)!!, 0.01f)
+        assertEquals(30f, stepRate(1000, NOW, 1090, NOW + 3 * min, NOW)!!, 0.01f)     // a long window
+        assertEquals(STEP_WALK_PER_MIN, stepRate(1000, NOW, 1010, NOW + min, null)!!, 0.01f) // exactly the walking line
+    }
+
+    @Test
+    fun `the step sensor test tells counted steps from an unreadable or interrupted counter`() {
+        assertEquals(StepProbe("counted", 42, 30_000, 31_000), stepProbe(100, NOW, 142, NOW - 1_000, NOW + 30_000))
+        assertEquals(StepProbe("counted", 0, 30_000, 30_000), stepProbe(0, NOW, 0, NOW, NOW + 30_000))
+        assertEquals("unreadable", stepProbe(null, NOW, null, null, NOW).outcome)
+        assertEquals("unreadable", stepProbe(100, NOW, null, null, NOW + 30_000).outcome)
+        assertEquals("interrupted", stepProbe(100, NOW, 100, NOW + 5_000, NOW + 30_000).outcome)
+        assertEquals("interrupted", stepProbe(100, NOW, 3, NOW, NOW + 30_000).outcome)
     }
 
     @Test

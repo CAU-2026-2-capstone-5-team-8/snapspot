@@ -24,11 +24,12 @@ object StepsPolicy : MotionPolicy {
         return EntryDecision(action, reason)
     }
 
+    // "Few steps" from a counter that was not kept on, or over a long window, reads as unknown: the position decides.
     override fun recheck(p: PendingAlert, fix: Fix?, now: Long, onScreen: Boolean, m: MotionReading): PendingDecision =
-        decidePending(p, fix, now, onScreen, stepsPerMin = stepRateOf(p, m.steps, now))
+        decidePending(p, fix, now, onScreen, stepsPerMin = stepRateOf(p, m.steps, now, m.stepsSinceMs))
 
     override fun needsPosition(p: PendingAlert, now: Long, m: MotionReading): Boolean =
-        stepsNeedPosition(stepRateOf(p, m.steps, now))
+        stepsNeedPosition(stepRateOf(p, m.steps, now, m.stepsSinceMs))
 
     /** Still held: the next step check starts from this reading. */
     override fun afterRecheck(p: PendingAlert, now: Long, m: MotionReading): PendingAlert =

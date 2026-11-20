@@ -123,7 +123,43 @@ class MotionPoliciesTest {
         assertEquals(held, ActivityPolicy.afterRecheck(held, now, act(MotionState.WALKING)))
     }
 
+    @Test fun `steps policy takes no steps for sitting only when the counter was kept on for a short window`() {
+        val h = held.copy(stepBase = 1000, stepAt = now - 60_000)
+        val sitting = MotionReading(steps = 1002, stepsSinceMs = now - 61_000) // 2 steps in a minute, counted all along
+        assertFalse(StepsPolicy.needsPosition(h, now, sitting))
+        assertEquals(PendingDecision.RECHECK, StepsPolicy.recheck(h, nearFix, now, false, sitting))
+        // The same "no steps" from a counter nobody kept on says nothing: the position decides, as before steps existed.
+        val notKept = MotionReading(steps = 1000, stepsSinceMs = now - 2_000)
+        assertTrue(StepsPolicy.needsPosition(h, now, notKept))
+        assertEquals(PendingDecision.ALERT, StepsPolicy.recheck(h, nearFix, now, false, notKept))
+        assertEquals(PendingDecision.ALERT, StepsPolicy.recheck(h, nearFix, now, false, MotionReading(steps = 1000)))
+        // A three-minute window is too long to take "no steps" for sitting in the background.
+        val long = held.copy(stepBase = 1000, stepAt = now - 180_000)
+        assertEquals(PendingDecision.ALERT,
+            StepsPolicy.recheck(long, nearFix, now, false, MotionReading(steps = 1000, stepsSinceMs = now - 200_000)))
+    }
+
+    @Test fun `steps policy takes walking steps as real however they were counted`() {
+        val h = held.copy(stepBase = 1000, stepAt = now - 60_000)
+        val walking = MotionReading(steps = 1080) // nothing says the counter was kept on, yet it counted 80 steps
+        assertTrue(StepsPolicy.needsPosition(h, now, walking))
+        assertEquals(PendingDecision.ALERT, StepsPolicy.recheck(h, nearFix, now, false, walking))
+        // Clearly stepping on a fast fix is a runner, also over a three-minute window.
+        val long = held.copy(stepBase = 1000, stepAt = now - 180_000)
+        assertEquals(PendingDecision.ALERT, StepsPolicy.recheck(long, Fix(place, fast), now, false, MotionReading(steps = 1450)))
+        // Walking steps on a fast fix are still a shaking vehicle.
+        assertEquals(PendingDecision.RECHECK, StepsPolicy.recheck(h, Fix(place, fast), now, false, walking))
+    }
+
     // ---- hybrid ----
+
+    @Test fun `hybrid falls back to the step rule with the same trust in the count`() {
+        val h = held.copy(stepBase = 1000, stepAt = now - 60_000)
+        assertEquals(PendingDecision.RECHECK,
+            HybridPolicy.recheck(h, nearFix, now, false, MotionReading(steps = 1002, stepsSinceMs = now - 61_000)))
+        assertEquals(PendingDecision.ALERT,
+            HybridPolicy.recheck(h, nearFix, now, false, MotionReading(steps = 1002, stepsSinceMs = now - 2_000)))
+    }
 
     @Test fun `hybrid uses the OS state when fresh and steps when not`() {
         // Fresh vehicle state: hold at once (steps would have waited a minute for a slow arrival).
@@ -147,6 +183,16 @@ class MotionPoliciesTest {
         assertEquals("steps=48213", MotionReading(steps = 48213).describe())
         assertEquals("activity=walking;age=5s;prev=vehicle;since=120s",
             act(MotionState.WALKING, prev = MotionState.VEHICLE, sinceS = 120).describe())
+    }
+
+    @Test fun `a step count says for how long the counter had been kept on`() {
+        val kept = MotionReading(steps = 48213, stepsSinceMs = now - 61_000)
+        assertEquals("steps=48213;counting=61s", kept.describe(now))
+        assertEquals("steps=48213", kept.describe()) // without a clock only the count
+        assertEquals("steps=48213", MotionReading(steps = 48213).describe(now))
+        assertEquals("none", MotionReading(stepsSinceMs = now).describe(now)) // no count, nothing to say
+        assertEquals("steps=5;counting=3s;activity=still;age=5s;since=600s",
+            act(MotionState.STILL).copy(steps = 5, stepsSinceMs = now - 3_000).describe(now))
     }
 
     @Test fun `only a known and recent state counts as fresh`() {

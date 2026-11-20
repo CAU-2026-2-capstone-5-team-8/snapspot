@@ -19,11 +19,14 @@ const val ACTIVITY_MAX_AGE_MS = 10 * 60_000L
 
 /**
  * Everything a variant may have read when a geofence is entered or a held alert is rechecked. A field a variant
- * does not read stays null. `steps`: step counter since boot. `activity*`: the last state the OS reported,
- * how long ago it was last confirmed, the state before it, and how long ago it changed.
+ * does not read stays null. `steps`: step counter since boot. `stepsSinceMs`: since when the phone has been counting
+ * steps for the app without a break (the counter stands still while no app keeps it on, so a count only means
+ * something from then on). `activity*`: the last state the OS reported, how long ago it was last confirmed, the
+ * state before it, and how long ago it changed.
  */
 data class MotionReading(
     val steps: Long? = null,
+    val stepsSinceMs: Long? = null,
     val activity: MotionState? = null,
     val activityAgeMs: Long? = null,
     val previousActivity: MotionState? = null,
@@ -37,9 +40,13 @@ data class MotionReading(
     fun recentPrevious(): MotionState? =
         previousActivity?.takeIf { (sinceChangeMs ?: Long.MAX_VALUE) <= ACTIVITY_MAX_AGE_MS }
 
-    /** One line for the diagnostic record: numbers and state names only. */
-    fun describe(): String = buildList {
+    /**
+     * One line for the diagnostic record: numbers and state names only. With `now`, a step count also says for how
+     * long the counter had been kept on (`counting=61s`), which is what makes two counts comparable.
+     */
+    fun describe(now: Long? = null): String = buildList {
         steps?.let { add("steps=$it") }
+        if (steps != null && stepsSinceMs != null && now != null) add("counting=${(now - stepsSinceMs).coerceAtLeast(0) / 1000}s")
         activity?.let { add("activity=${it.name.lowercase()}") }
         activityAgeMs?.let { add("age=${it / 1000}s") }
         previousActivity?.let { add("prev=${it.name.lowercase()}") }

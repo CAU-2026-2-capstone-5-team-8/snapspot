@@ -1,6 +1,7 @@
 package com.capstone.snapspot.geofence
 
 import com.capstone.snapspot.core.*
+import com.capstone.snapspot.core.motion.MotionReading
 import com.capstone.snapspot.data.PendingStore
 import com.capstone.snapspot.data.Repository
 import com.capstone.snapspot.diagnostics.Trace
@@ -127,6 +128,21 @@ class PendingRecheckTest {
         recheck.check(fast, Trace(), steps = 1000 + 2 * 120) // 120 a minute
         assertEquals(1, notifier.shown.size)
         assertTrue(pending.all().isEmpty())
+    }
+
+    @Test fun `no steps on a counter nobody kept on decide by position instead of waiting`() = runTest {
+        val (pending, notifier, recheck) = stepSetup()
+        // The counter still reads 1000, but it was only switched on now: "no steps" says nothing about the last two minutes.
+        recheck.check(fix, Trace(), motion = MotionReading(steps = 1000, stepsSinceMs = NOW))
+        assertEquals(1, notifier.shown.size)
+        assertTrue(pending.all().isEmpty())
+    }
+
+    @Test fun `no steps on a counter kept on all along still mean sitting`() = runTest {
+        val (pending, notifier, recheck) = stepSetup()
+        recheck.check(fix, Trace(), motion = MotionReading(steps = 1000, stepsSinceMs = NOW - 121_000))
+        assertTrue(notifier.shown.isEmpty())
+        assertEquals(1, pending.all().size)
     }
 
     @Test fun `without a step reading the position decides alone, as before`() = runTest {

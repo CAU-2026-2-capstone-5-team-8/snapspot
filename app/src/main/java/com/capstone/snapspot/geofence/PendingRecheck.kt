@@ -28,16 +28,20 @@ class PendingRecheck(
 ) {
     /**
      * `motion`: what the variant read just now. `steps` is the shorthand for a step-counter reading (steps since
-     * boot, or null when it cannot be read). While motion says the user is still sitting or riding, `fix` is not
-     * needed (and may be null); a hold that stays held lets the policy move its window forward.
+     * boot, or null when it cannot be read) from a counter that has been kept on all along. While motion says the
+     * user is still sitting or riding, `fix` is not needed (and may be null); a hold that stays held lets the policy
+     * move its window forward.
      */
-    suspend fun check(fix: Fix?, workerTrace: Trace, steps: Long? = null, motion: MotionReading = MotionReading(steps = steps)) {
+    suspend fun check(
+        fix: Fix?, workerTrace: Trace, steps: Long? = null,
+        motion: MotionReading = MotionReading(steps = steps, stepsSinceMs = steps?.let { 0L }),
+    ) {
         val now = clock()
         val settled = mutableListOf<PendingAlert>()
         for (p in pending.all()) {
             val trace = (p.trace ?: Trace(regionId = p.regionId)).copy(reason = "vehicle_recheck",
                 retry = workerTrace.retry, workerId = workerTrace.workerId,
-                variant = variantId, motion = motion.describe(),
+                variant = variantId, motion = motion.describe(now),
                 location = fix?.let { LocationEvidence(it.at.latitude, it.at.longitude, it.timeMs, it.elapsedMs, it.accuracyM, it.speed) })
             val decision = policy.recheck(p, fix, now, onScreen = onScreen(), m = motion)
             history.record("vehicle_recheck", trace, decision.name.lowercase())

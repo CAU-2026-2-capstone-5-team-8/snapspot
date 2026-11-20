@@ -66,18 +66,47 @@ const val STEP_CHECK_DELAY_MS = 60_000L
 const val STEP_MIN_WINDOW_MS = 30_000L
 
 /**
- * Steps per minute between a stored counter reading and a new one, or null when that cannot be told:
- * no reading, a window under [STEP_MIN_WINDOW_MS], or a counter that went down (the phone restarted).
+ * "Few steps" over a longer window is not trusted. In the background Android stops delivering sensor events about a
+ * minute after the app was last active (Android 9+), and the counter then stops for the app. The first step check
+ * ([STEP_CHECK_DELAY_MS], even when it runs late) fits; the three-minute rechecks do not.
  */
-fun stepRate(base: Long?, baseAt: Long?, nowSteps: Long?, now: Long): Float? {
+const val STEP_MAX_WINDOW_MS = 2 * 60_000L
+
+/**
+ * Steps per minute between a stored counter reading and a new one, or null when that cannot be told: no reading, a
+ * window under [STEP_MIN_WINDOW_MS], or a counter that went down (the phone restarted).
+ *
+ * The counter only counts while an app keeps it on (`location/Steps.kt`), so it can miss steps but never invents
+ * them. A rate of [STEP_WALK_PER_MIN] or more is therefore always real. A lower one ("sitting") is only told when
+ * the counter was kept on for the whole window, which must not be longer than [STEP_MAX_WINDOW_MS]; otherwise it is
+ * null and the position decides. `countingSince`: since when the phone has counted for the app without a break.
+ */
+fun stepRate(base: Long?, baseAt: Long?, nowSteps: Long?, now: Long, countingSince: Long?): Float? {
     if (base == null || baseAt == null || nowSteps == null) return null
     val ms = now - baseAt
     if (ms < STEP_MIN_WINDOW_MS || nowSteps < base) return null
-    return (nowSteps - base) * 60_000f / ms
+    val rate = (nowSteps - base) * 60_000f / ms
+    val keptOn = countingSince != null && countingSince <= baseAt && ms <= STEP_MAX_WINDOW_MS
+    return if (keptOn || rate >= STEP_WALK_PER_MIN) rate else null
 }
 
-/** Steps per minute of a held alert's current window, given a fresh counter reading. */
-fun stepRateOf(p: PendingAlert, nowSteps: Long?, now: Long): Float? = stepRate(p.stepBase, p.stepAt, nowSteps, now)
+/** Steps per minute of a held alert's current window, given a fresh counter reading and since when it has counted. */
+fun stepRateOf(p: PendingAlert, nowSteps: Long?, now: Long, countingSince: Long?): Float? =
+    stepRate(p.stepBase, p.stepAt, nowSteps, now, countingSince)
+
+/** What the debug screen's step sensor test found: the steps between two readings, or why that cannot be told. */
+data class StepProbe(val outcome: String, val steps: Long? = null, val windowMs: Long? = null, val countingMs: Long? = null)
+
+/**
+ * Two counter readings, the first at `firstAt` and the second at `now`. "unreadable": a reading is missing.
+ * "interrupted": the counter was not kept on from the first reading, or went down. "counted": the difference is the
+ * number of steps really taken in between.
+ */
+fun stepProbe(first: Long?, firstAt: Long, second: Long?, countingSince: Long?, now: Long): StepProbe = when {
+    first == null || second == null || countingSince == null -> StepProbe("unreadable")
+    countingSince > firstAt || second < first -> StepProbe("interrupted")
+    else -> StepProbe("counted", second - first, now - firstAt, now - countingSince)
+}
 
 /** A position is only worth asking for when steps are unknown or say the user is walking: sitting needs no GPS. */
 fun needsPosition(stepsPerMin: Float?): Boolean = stepsPerMin == null || stepsPerMin >= STEP_WALK_PER_MIN

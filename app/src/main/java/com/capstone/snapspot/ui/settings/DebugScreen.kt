@@ -32,7 +32,9 @@ import com.capstone.snapspot.SnapSpotApp
 import com.capstone.snapspot.core.motion.MOTION_VARIANTS
 import com.capstone.snapspot.core.motion.MotionState
 import com.capstone.snapspot.core.motion.effectiveVariantId
+import com.capstone.snapspot.core.stepProbe
 import com.capstone.snapspot.data.ActivityState
+import com.capstone.snapspot.diagnostics.Trace
 import com.capstone.snapspot.ui.components.BigTitle
 import com.capstone.snapspot.ui.components.Card
 import com.capstone.snapspot.ui.components.IconTap
@@ -73,7 +75,46 @@ class DebugViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun register() = c.applyMotionMode()
+
+    private val _probe = MutableStateFlow<String?>(null)
+    /** What the step sensor test says: running, its last result, or null before the first one. */
+    val probe: StateFlow<String?> = _probe
+    private var probing = false
+
+    /**
+     * Reads the step counter, waits [STEP_PROBE_MS] and reads again: whether this phone counts steps while the app
+     * keeps the sensor on, without waiting for a geofence. Going to the home screen while it runs shows the
+     * background case. The result also goes into the diagnostic record (`step_probe`).
+     */
+    fun probeSteps() {
+        if (probing) return
+        probing = true
+        viewModelScope.launch {
+            try {
+                val first = c.steps.read()
+                val firstAt = System.currentTimeMillis()
+                if (first != null) {
+                    _probe.value = "재는 중이에요. ${STEP_PROBE_MS / 1000}초 동안 걸어 보세요."
+                    delay(STEP_PROBE_MS)
+                }
+                val second = if (first != null) c.steps.read() else null
+                val r = stepProbe(first?.count, firstAt, second?.count, second?.countingSinceMs, System.currentTimeMillis())
+                val motion = if (r.steps == null) null else "counted=${r.steps};window=${(r.windowMs ?: 0) / 1000}s;counting=${(r.countingMs ?: 0) / 1000}s"
+                c.history.record("step_probe", Trace(reason = "debug", motion = motion), r.outcome)
+                _probe.value = when (r.outcome) {
+                    "counted" -> "${(r.windowMs ?: 0) / 1000}초 동안 ${r.steps}걸음을 셌어요. 센서를 ${(r.countingMs ?: 0) / 1000}초째 켜 두고 있어요."
+                    "interrupted" -> "재는 동안 센서가 꺼졌어요. 다시 눌러 주세요."
+                    else -> "걸음 센서를 읽을 수 없어요. 신체 활동 권한과 센서가 있는지 확인해 주세요."
+                }
+            } finally {
+                probing = false
+            }
+        }
+    }
 }
+
+/** How long the step sensor test waits between its two readings. */
+private const val STEP_PROBE_MS = 30_000L
 
 private fun MotionState.label() = when (this) {
     MotionState.WALKING -> "걷기"
@@ -87,6 +128,7 @@ private fun MotionState.label() = when (this) {
 fun DebugScreen(vm: DebugViewModel, onBack: () -> Unit) {
     val settings by vm.settings.collectAsState()
     val state by vm.state.collectAsState()
+    val probe by vm.probe.collectAsState()
     LaunchedEffect(Unit) {
         while (true) {
             vm.refresh()
@@ -137,6 +179,18 @@ fun DebugScreen(vm: DebugViewModel, onBack: () -> Unit) {
                         }
                     }
                     QuietButton("OS 알림 다시 등록", vm::register)
+                }
+            }
+            Card {
+                Column(Modifier.padding(SnapSpace.card), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("걸음 센서 시험", style = SnapType.title)
+                    Text(
+                        "누른 뒤 걸으면 그동안 센 걸음 수를 보여 줘요. 걸음 수 방식은 이 값이 0보다 커야 동작해요. " +
+                            "누르고 홈 화면으로 나가서 걸으면 앱이 뒤에 있을 때도 세는지 볼 수 있어요.",
+                        style = SnapType.meta,
+                    )
+                    probe?.let { Text(it, style = SnapType.body) }
+                    QuietButton("걸음 수 재기", vm::probeSteps)
                 }
             }
         }
