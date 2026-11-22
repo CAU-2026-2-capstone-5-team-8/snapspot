@@ -43,7 +43,8 @@ STEP_WALK_PER_MIN = 10          # core/Pending.kt
 ACTIVITY_MAX_AGE_S = 600        # core/motion/Motion.kt (ACTIVITY_MAX_AGE_MS)
 AFTER_REGISTER_MS = 5_000       # an OS report this soon after a registration is the state it started from
 
-SCENARIOS = ("걷기", "버스", "서있기")
+SCENARIOS = ("걷기", "버스", "지하철", "서있기")
+VEHICLES = ("버스", "지하철")  # the answers that take an alighting time
 # The label sheet: what the user needs to recognise an entry, then the three columns they fill in. No decision,
 # version or delivery, so a label cannot be bent toward what the app did.
 LABEL_COLUMNS = ["entry_key", "local_time", "kind", "region", "siblings", "since_registration_s", "registration_reason",
@@ -754,10 +755,10 @@ def apply_labels(entries, rows, offset_h=9):
         sc = "".join((r.get("scenario") or "").split())  # "서 있기" is fine
         al = (r.get("alight_at") or "").strip()
         if sc and sc not in SCENARIOS:
-            problems.append(f"labels.csv {i}행({key}): 모르는 정답 값 '{sc}'. 걷기, 버스, 서있기 중 하나여야 해요.")
+            problems.append(f"labels.csv {i}행({key}): 모르는 정답 값 '{sc}'. {', '.join(SCENARIOS)} 중 하나여야 해요.")
             continue
-        if al and sc != "버스":
-            problems.append(f"labels.csv {i}행({key}): 하차 시각은 정답이 버스일 때만 적어요.")
+        if al and sc not in VEHICLES:
+            problems.append(f"labels.csv {i}행({key}): 하차 시각은 정답이 버스나 지하철일 때만 적어요.")
             continue
         entry = by_key.get(key)
         if entry is None:
@@ -820,8 +821,8 @@ def label_window(root, start, end, scenario, alight=None, note=None, overwrite=F
     scenario = "".join(scenario.split())
     if scenario not in SCENARIOS:
         raise ValueError(f"모르는 정답 값 '{scenario}'. {', '.join(SCENARIOS)} 중 하나여야 해요.")
-    if alight and scenario != "버스":
-        raise ValueError("하차 시각은 정답이 버스일 때만 적어요.")
+    if alight and scenario not in VEHICLES:
+        raise ValueError("하차 시각은 정답이 버스나 지하철일 때만 적어요.")
     lo, hi = parse_when(start, offset_h), parse_when(end, offset_h, end=True)
     if hi < lo:
         raise ValueError("끝 시각이 시작 시각보다 앞이에요.")
@@ -1219,8 +1220,8 @@ def main(argv=None):
         if name == "label":
             p.add_argument("--from", dest="start", required=True, help='구간 시작, 예: "2026-11-20 09:35"')
             p.add_argument("--to", dest="end", required=True, help="구간 끝(분까지만 적으면 그 1분을 포함)")
-            p.add_argument("--scenario", required=True, help="걷기, 버스, 서있기 중 하나")
-            p.add_argument("--alight", help="하차 시각(버스만), 예: 09:41")
+            p.add_argument("--scenario", required=True, help="걷기, 버스, 지하철, 서있기 중 하나")
+            p.add_argument("--alight", help="하차 시각(버스·지하철만), 예: 09:41")
             p.add_argument("--note", help="메모")
             p.add_argument("--overwrite", action="store_true", help="이미 적힌 정답도 바꾼다")
     args = ap.parse_args(argv)

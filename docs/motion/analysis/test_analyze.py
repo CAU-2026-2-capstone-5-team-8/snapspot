@@ -545,6 +545,10 @@ class Labels(Case):
         sheet = self.csv_rows("labels.csv")
         self.assertEqual([("서있기", "", "사용자 확인"), ("서있기", "", "")], [(r["scenario"], r["alight_at"], r["note"]) for r in sheet])
         self.assertEqual((0, 0), A.label_window(self.root, day + "18:00", day + "19:00", "걷기"))  # nothing in the range
+        # A subway ride is a vehicle too: it takes an alighting time.
+        self.assertEqual((1, 0), A.label_window(self.root, day + "17:00", day + "17:00", "지하철", alight="17:09", overwrite=True))
+        self.assertEqual(("지하철", "17:09"), [(r["scenario"], r["alight_at"]) for r in self.csv_rows("labels.csv")][0])
+        self.assertEqual((1, 0), A.label_window(self.root, day + "17:00", day + "17:00", "서있기", overwrite=True))
         for bad in (dict(scenario="자전거"), dict(scenario="걷기", alight="17:10"), dict(scenario="버스", alight="soon")):
             with self.assertRaises(ValueError):
                 A.label_window(self.root, day + "17:00", day + "17:01", **bad)
