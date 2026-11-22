@@ -99,7 +99,10 @@ class AppContainer(ctx: Context) {
         regionLimitMs = { regionLimitMs(settings.state.value.regionHours) },
         pausedUntil = { settings.state.value.alertsPausedUntil },
         dailyCap = { clampDailyCap(settings.state.value.dailyCap) },
-        minGapMs = { minGapMs(settings.state.value.gapHours) })
+        minGapMs = { minGapMs(settings.state.value.gapHours) },
+        mutedPlaceIds = { settings.state.value.mutedPlaceIds },
+        mutedBrandKeys = { settings.state.value.mutedBrandKeys },
+        mutedBranchIds = { settings.state.value.mutedBranchIds })
     val geofenceSync = GeofenceSync(ctx, repo, kakao, branchCache, registration, history)
     val location = LocationTracker(ctx)
     /**

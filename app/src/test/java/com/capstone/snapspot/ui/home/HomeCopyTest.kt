@@ -84,4 +84,40 @@ class HomeCopyTest {
         assertEquals(3, listHeader(alertsOn = true, bundles = true))
         assertEquals(4, listHeader(alertsOn = false, bundles = true))
     }
+
+    @Test
+    fun `the place alert switch has its Korean label, chip and hint`() {
+        assertEquals("이 장소 알림 받기", PLACE_ALERT_SWITCH)
+        assertEquals("알림 꺼짐", PLACE_ALERT_OFF_CHIP)
+        assertEquals("이 장소에서는 알림이 오지 않아요", PLACE_ALERT_OFF_HINT)
+    }
+
+    @Test
+    fun `the hint under the switch shows only while alerts are off`() {
+        assertEquals(PLACE_ALERT_OFF_HINT, placeAlertHint(muted = true))
+        assertNull(placeAlertHint(muted = false))
+    }
+
+    @Test
+    fun `the coupon hint says brand off before branch off, and is empty when nothing is muted`() {
+        assertEquals(COUPON_ALERT_BRAND_OFF_HINT, couponAlertHint(brandMuted = true, branchMuted = false))
+        assertEquals(COUPON_ALERT_BRAND_OFF_HINT, couponAlertHint(brandMuted = true, branchMuted = true))
+        assertEquals(COUPON_ALERT_BRANCH_OFF_HINT, couponAlertHint(brandMuted = false, branchMuted = true))
+        assertNull(couponAlertHint(brandMuted = false, branchMuted = false))
+    }
+
+    @Test
+    fun `a branch is off when its brand is off or it was turned off itself`() {
+        val id = "b|k|1"
+        assertEquals(true, branchAlertsOn(brandMuted = false, regionId = id, mutedBranchIds = emptySet()))
+        assertEquals(false, branchAlertsOn(brandMuted = true, regionId = id, mutedBranchIds = emptySet()))
+        assertEquals(false, branchAlertsOn(brandMuted = false, regionId = id, mutedBranchIds = setOf(id)))
+        assertEquals(true, branchAlertsOn(brandMuted = false, regionId = id, mutedBranchIds = setOf("b|k|2")))
+    }
+
+    @Test
+    fun `the brand and branch switch labels carry the name`() {
+        assertEquals("스타벅스 알림 받기", couponAlertSwitch("스타벅스"))
+        assertEquals("강남점 알림 받기", branchAlertLabel("강남점"))
+    }
 }

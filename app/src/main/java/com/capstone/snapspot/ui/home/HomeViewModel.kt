@@ -151,6 +151,13 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     val here: StateFlow<Coords?> = c.location.here
     val window = c.repo.window
     val registration = c.registration.state
+    /** Places the user turned alerts off for. */
+    val mutedPlaceIds: StateFlow<Set<String>> = c.settings.state.map { it.mutedPlaceIds }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, c.settings.state.value.mutedPlaceIds)
+    val mutedBrandKeys: StateFlow<Set<String>> = c.settings.state.map { it.mutedBrandKeys }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, c.settings.state.value.mutedBrandKeys)
+    val mutedBranchIds: StateFlow<Set<String>> = c.settings.state.map { it.mutedBranchIds }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, c.settings.state.value.mutedBranchIds)
 
     private val _perms = MutableStateFlow(Perms())
     val perms: StateFlow<Perms> = _perms.asStateFlow()
@@ -622,8 +629,24 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun deletePlace(p: Place) = viewModelScope.launch { c.repo.removePlace(p.id) }
-    fun deleteCoupon(cp: Coupon) = viewModelScope.launch { c.repo.removeCoupon(cp.id) }
+    fun deletePlace(p: Place) = viewModelScope.launch {
+        c.repo.removePlace(p.id)
+        // Drop the id so a deleted place does not linger in the muted set.
+        if (p.id in c.settings.state.value.mutedPlaceIds) c.settings.setPlaceMuted(p.id, false)
+    }
+    fun setPlaceMuted(p: Place, muted: Boolean) = viewModelScope.launch { c.settings.setPlaceMuted(p.id, muted) }
+    fun deleteCoupon(cp: Coupon) = viewModelScope.launch {
+        c.repo.removeCoupon(cp.id)
+        // Last gifticon of the brand gone: drop its mute entries so they do not linger.
+        val key = brandKey(cp.brand)
+        if (c.repo.coupons.value.none { brandKey(it.brand) == key }) {
+            val s = c.settings.state.value
+            if (key in s.mutedBrandKeys) c.settings.setBrandMuted(key, false)
+            s.mutedBranchIds.filter { it.startsWith("b|$key|") }.forEach { c.settings.setBranchMuted(it, false) }
+        }
+    }
+    fun setBrandMuted(brandKey: String, muted: Boolean) = viewModelScope.launch { c.settings.setBrandMuted(brandKey, muted) }
+    fun setBranchMuted(regionId: String, muted: Boolean) = viewModelScope.launch { c.settings.setBranchMuted(regionId, muted) }
     fun markUsed(cp: Coupon) = viewModelScope.launch { c.repo.updateCoupons(listOf(cp.id)) { it.copy(usedAt = System.currentTimeMillis()) } }
     fun testPlace(p: Place) = viewModelScope.launch { c.alerts.onPlaceEnter(p.id, force = true) }
 

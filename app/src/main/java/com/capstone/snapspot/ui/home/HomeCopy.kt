@@ -62,6 +62,44 @@ fun bundleTitle(name: String): String = if (name.endsWith("근처")) name else "
 /** Rows above the first place in the home list: headline, permission notice, bundle cards, tabs. */
 fun listHeader(alertsOn: Boolean, bundles: Boolean): Int = 2 + (if (alertsOn) 0 else 1) + (if (bundles) 1 else 0)
 
+/** Label of the per-place alert switch on a place's card. */
+const val PLACE_ALERT_SWITCH = "이 장소 알림 받기"
+
+/** Small chip on a place row whose alerts are off. */
+const val PLACE_ALERT_OFF_CHIP = "알림 꺼짐"
+
+/** One line under the switch, only while it is off. */
+const val PLACE_ALERT_OFF_HINT = "이 장소에서는 알림이 오지 않아요"
+
+/** Helper text under the card's switch; null while alerts are on. */
+fun placeAlertHint(muted: Boolean): String? = if (muted) PLACE_ALERT_OFF_HINT else null
+
+/** Label of the brand-level alert switch on a gifticon's screen: "스타벅스 알림 받기". */
+fun couponAlertSwitch(brandName: String): String = "$brandName 알림 받기"
+
+/** Small chip on a gifticon row whose brand's alerts are off. */
+const val COUPON_ALERT_OFF_CHIP = "알림 꺼짐"
+
+/** Under the brand switch while it is off: it covers every gifticon and branch of the brand. */
+const val COUPON_ALERT_BRAND_OFF_HINT = "이 브랜드의 모든 기프티콘과 지점에서 알림이 오지 않아요"
+
+/** Under a branch switch that is off while the brand is still on. */
+const val COUPON_ALERT_BRANCH_OFF_HINT = "꺼 둔 지점 근처에서는 알림이 오지 않아요"
+
+/** Spoken label of a branch's switch: "강남점 알림 받기". */
+fun branchAlertLabel(branchName: String): String = "$branchName 알림 받기"
+
+/** Hint under the brand switch; the brand being off wins over a branch being off. Null when nothing is muted. */
+fun couponAlertHint(brandMuted: Boolean, branchMuted: Boolean): String? = when {
+    brandMuted -> COUPON_ALERT_BRAND_OFF_HINT
+    branchMuted -> COUPON_ALERT_BRANCH_OFF_HINT
+    else -> null
+}
+
+/** A branch's alerts are off when the brand is off or the branch itself was turned off. */
+fun branchAlertsOn(brandMuted: Boolean, regionId: String, mutedBranchIds: Set<String>): Boolean =
+    !brandMuted && regionId !in mutedBranchIds
+
 /** Above the suggestions in the places tab. */
 const val TASTE_TITLE = "저장한 곳과 비슷한 근처 장소"
 
