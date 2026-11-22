@@ -310,6 +310,20 @@
 - 코사인 약 0.8 이상(곰탕 → 국밥·설렁탕)은 메뉴가 달라도 "같은 메뉴"로 봐서 1곳 제한에 안 걸려요.
 - 같이 고친 것: 이름이 분류 이름으로 시작하는 가게("곰탕이야기", 분류 끝 "곰탕")를 프랜차이즈로 보고 빼던 문제. 표에 있는 일반 분류 이름은 브랜드로 보지 않아요.
 
+#### 오픈 임베딩 모델로 만들면
+
+같은 877쌍을 공개 모델 6개로도 계산해 봤어요(2026-11-23, [`docs/recommend/taste-kinds-open.md`](docs/recommend/taste-kinds-open.md)). 1억 파라미터급(MiniLM, e5-small, 한국어 ko-sroberta)과 5억급(e5-large, bge-m3, 한국어 KURE-v1)이고, 작은 두 모델은 "한식 곰탕"처럼 부모 분류를 붙여서도 해 봤어요.
+
+| 가장 가까운 분류 | Gemini (앱) | bge-m3 | KURE-v1 | e5-small | ko-sroberta |
+|---|---|---|---|---|---|
+| 곰탕 | 설렁탕 0.90 | 감자탕 0.66 | 설렁탕 0.69 | 감자탕 0.88 | 설렁탕 0.73 |
+| 국밥 | 해장국 0.85 | 쌈밥 0.72 | 쌈밥 0.77 | 국수 0.90 | 곰탕 0.68 |
+
+- 오픈 모델은 글자가 겹치는 쪽으로 쏠려요: 국밥 ~ 쌈밥·주먹밥("밥"), 곰탕 ~ 감자탕("탕"). 미술관 ~ 전시관·박물관, 칵테일바 ~ 와인바처럼 이름에 뜻이 드러나는 분류는 Gemini와 같아요.
+- 상식 판정 72개(숫자를 보기 전에 만든 "A를 저장했으면 B가 C보다 낫다"): Gemini 86%, ko-sroberta 82~90%, 나머지 61~68%. 5억급이 1억급보다 낫지 않았어요.
+- 앱에 표만 바꿔 넣고 실측(13개 동네 × 11명, Gemini 없이)하면 8가지 모두 표가 없는 것과 같아요. 국밥·노포 사용자의 국물 요리 39곳 중 35 → 1곳(냉면 38곳), 취향마다 하나 이상 19 → 16~17/26번. Gemini는 곰탕~설렁탕을 877쌍 중 2등에 두는데 오픈 모델은 32~304등이라 점수가 거의 안 붙어요.
+- 그래서 Gemini 표를 그대로 쓰고, 폰에 임베딩 모델을 넣거나 튜닝하지 않아요. 입력이 정해진 분류 이름 211개라 폰에서 돌려도 표와 숫자가 같고, 가장 작은 모델도 가중치가 수백 MB예요.
+
 ### 얼마나 맞나
 
 ![같은 후보에서 3곳을 고르면, 취향에 맞는 비율](docs/recommend/taste/baseline.svg)
@@ -371,6 +385,7 @@
 - 같은 종류는 2곳까지만: 냉면집 3곳 같은 쏠림을 막으려 했는데 판정 적중률이 63~64%로 떨어졌어요.
 - 최소 유사도 0.7: 근처에 미술관이 없을 때 공연장이 뜨는 걸 막으려 했어요. 전시 취향은 올랐지만 143번 중 32~45번은 아무것도 안 떴고, 취향이 여럿인 사용자 26번 중 13번은 한 취향이 통째로 빠졌어요. 대신 "느슨한 짝 1곳까지"를 넣었어요.
 - 네이버 리뷰 수: 개발자센터 검색 API가 2026-07-31부터 신규 신청을 받지 않아요.
+- 오픈 임베딩 모델로 단어 벡터 표 만들기: 6개 모델 8가지 모두 앱에서 표가 없는 것과 같았어요(위 "오픈 임베딩 모델로 만들면").
 
 ### 한계
 
@@ -570,6 +585,7 @@ Android Studio로 프로젝트를 열고 실행하거나, 명령줄에서:
 ./gradlew :app:testDebugUnitTest -PtasteLive -PtasteLiveOffline -PtasteJudge=file -PtasteLiveWrite   # 질문을 app/build/sim-judge/pending에 쓰고 answers/의 답을 읽음(에이전트 판정) → docs/recommend/taste-live-claude.md
                                                               # -PtasteFileModel=<이름>을 붙이면 sim-judge-<이름>/, docs/taste-live-<이름>.md에 따로(다른 채팅 모델)
 ./gradlew :app:testDebugUnitTest -PtasteKinds -PtasteKindsWrite # 분류 이름 유사도 표(단어 벡터) → app/src/main/resources/taste-kinds.tsv
+./gradlew :app:testDebugUnitTest -PtasteLive -PtasteLiveOffline -PtasteKindsDir=<폴더> # 다른 taste-kinds.tsv로 취향 추천 실측(오픈 모델 비교: docs/recommend/taste-kinds-open.md)
 ./gradlew :app:testDebugUnitTest -PtasteFigures                # README 취향 추천 그림 → docs/recommend/taste/
 ```
 
