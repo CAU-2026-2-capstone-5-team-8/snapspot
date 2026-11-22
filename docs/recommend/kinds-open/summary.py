@@ -15,7 +15,8 @@ def row(text, label):
 
 def kinds(text, user):
     m = re.search(rf"^- {re.escape(user)}: (.*)$", text, re.M)
-    return dict((k, int(n)) for k, n in re.findall(r"([^,]+?) (\d+)(?:, |$)", m.group(1))) if m else {}
+    # Kind names have commas too ("육류,고기 2, 사철탕,영양탕 1"): an entry ends at its count, not at a comma.
+    return dict((k, int(n)) for k, n in re.findall(r"(.+?) (\d+)(?:, |$)", m.group(1))) if m else {}
 
 
 def main():

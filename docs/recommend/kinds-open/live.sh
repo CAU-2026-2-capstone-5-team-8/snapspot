@@ -13,8 +13,11 @@ mkdir -p "$OUT/live"
 cd "$ROOT"
 
 run() { # label [table dir]
-  if [ -n "$2" ]; then set -- "$1" "-PtasteKindsDir=$2"; fi
-  ./gradlew -q :app:testDebugUnitTest -PtasteLive -PtasteLiveOffline $2 > /dev/null
+  if [ -n "$2" ]; then
+    ./gradlew -q :app:testDebugUnitTest -PtasteLive -PtasteLiveOffline "-PtasteKindsDir=$2" > /dev/null
+  else
+    ./gradlew -q :app:testDebugUnitTest -PtasteLive -PtasteLiveOffline > /dev/null
+  fi
   python3 -I -c "import sys, xml.etree.ElementTree as E; print(E.parse(sys.argv[1]).getroot().find('system-out').text or '')" \
     app/build/test-results/testDebugUnitTest/TEST-com.capstone.snapspot.sim.TasteLive.xml > "$OUT/live/$1.md"
   echo "done: $1" >&2
@@ -23,6 +26,7 @@ run() { # label [table dir]
 run gemini
 run none "$OUT/none"
 for d in "$OUT"/rank/* "$OUT"/anchor/*; do
+  [ -d "$d" ] || continue
   run "$(basename "$(dirname "$d")")-$(basename "$d")" "$d"
 done
 python3 -I "$HERE/summary.py" "$OUT/live"
