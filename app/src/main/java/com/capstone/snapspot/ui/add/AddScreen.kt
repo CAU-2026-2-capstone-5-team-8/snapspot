@@ -134,12 +134,15 @@ fun AddScreen(
                 verticalArrangement = Arrangement.spacedBy(SnapSpace.gap),
             ) {
                 BigTitle(
-                    foundKicker(d.kind, d.isPlace),
+                    foundKicker(d.kind, d.isPlace, d.hasPhoto),
                     (if (isCoupon) d.brand else d.name).ifBlank { "이름을 적어 주세요" },
                     Modifier.padding(start = 4.dp, top = 4.dp, bottom = 8.dp),
                 )
-                WideShot(d.imageUri, if (isCoupon) null else matchLabel(d.matched, d.coords != null), whole = isCoupon)
-                Segmented(listOf("place", "coupon"), d.kind, vm::setKind, { if (it == "place") "가 볼 장소" else "기프티콘" })
+                // Found by name: no photo to show, and nothing a gifticon could be read from.
+                if (d.hasPhoto) {
+                    WideShot(d.imageUri, if (isCoupon) null else matchLabel(d.matched, d.coords != null), whole = isCoupon)
+                    Segmented(listOf("place", "coupon"), d.kind, vm::setKind, { if (it == "place") "가 볼 장소" else "기프티콘" })
+                }
                 if (isCoupon) CouponForm(vm, d) else PlaceForm(vm, d)
                 Spacer(Modifier.height(8.dp))
             }

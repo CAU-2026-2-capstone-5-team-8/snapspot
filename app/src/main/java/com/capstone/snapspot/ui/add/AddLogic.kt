@@ -24,6 +24,7 @@ data class Draft(
     val stage: Stage,
     /** "place" or "coupon". */
     val kind: String,
+    /** Empty when there is no photo (a place found by name). */
     val imageUri: String,
     val brand: String = "",
     val benefit: String = "",
@@ -44,7 +45,9 @@ data class Draft(
     val readError: String? = null,
     /** Coupons only: the gift card number read from the barcode on the phone. */
     val barcode: String? = null,
-)
+) {
+    val hasPhoto: Boolean get() = imageUri.isNotEmpty()
+}
 
 /** At most this many screenshots at once: each one is a Gemini call. */
 const val MAX_BATCH = 10
@@ -82,6 +85,18 @@ fun batchSummary(b: Batch): String {
     )
     return if (parts.isEmpty()) "저장한 것이 없어요" else parts.joinToString(", ") + "을 저장했어요"
 }
+
+/** A place picked from the name search, ready to confirm. There is no photo, so nothing has to be read. */
+fun draftOf(c: Candidate): Draft = Draft(
+    stage = Stage.READY,
+    kind = "place",
+    imageUri = "",
+    name = c.name,
+    address = c.address,
+    category = c.category,
+    coords = Coords(c.latitude, c.longitude),
+    matched = c,
+)
 
 data class Located(val coords: Coords?, val matched: Candidate?, val candidates: List<Candidate>)
 

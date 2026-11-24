@@ -17,10 +17,18 @@ fun matchLabel(matched: Candidate?, hasCoords: Boolean): String = when {
 }
 
 /** The small line above the found name. */
-fun foundKicker(kind: String, isPlace: Boolean): String = when {
+fun foundKicker(kind: String, isPlace: Boolean, hasPhoto: Boolean = true): String = when {
     kind == "coupon" -> "기프티콘에서 찾았어요"
+    !hasPhoto -> "이름으로 찾았어요"
     isPlace -> "사진에서 찾았어요"
     else -> "장소를 찾기 어려웠어요"
+}
+
+/** What to tell the user when the name search failed. */
+fun searchErrorMessage(e: Throwable): String = when (e) {
+    is UnknownHostException, is ConnectException -> "인터넷 연결을 확인해 주세요."
+    is InterruptedIOException -> "응답이 너무 늦어요. 잠시 뒤 다시 찾아 주세요."
+    else -> "장소를 찾지 못했어요. 잠시 뒤 다시 찾아 주세요."
 }
 
 /** What to tell the user when a screenshot could not be read; the raw exception goes to the log only. */

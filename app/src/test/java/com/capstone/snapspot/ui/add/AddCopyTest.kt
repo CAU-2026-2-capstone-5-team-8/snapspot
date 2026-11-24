@@ -37,4 +37,16 @@ class AddCopyTest {
         assertEquals("응답이 너무 늦어요. 잠시 뒤 다시 해 보거나 직접 입력해 주세요.", readErrorMessage(SocketTimeoutException("timeout")))
         assertEquals("잠시 뒤 다시 해 보거나 직접 입력해 주세요.", readErrorMessage(IllegalStateException("Gemini 요청 실패 (500): …")))
     }
+
+    @Test
+    fun `a place found by name says so`() {
+        assertEquals("이름으로 찾았어요", foundKicker("place", isPlace = true, hasPhoto = false))
+    }
+
+    @Test
+    fun `name search errors become plain Korean`() {
+        assertEquals("인터넷 연결을 확인해 주세요.", searchErrorMessage(UnknownHostException("dapi.kakao.com")))
+        assertEquals("응답이 너무 늦어요. 잠시 뒤 다시 찾아 주세요.", searchErrorMessage(SocketTimeoutException("timeout")))
+        assertEquals("장소를 찾지 못했어요. 잠시 뒤 다시 찾아 주세요.", searchErrorMessage(IllegalStateException("카카오 검색 실패 (401): …")))
+    }
 }
