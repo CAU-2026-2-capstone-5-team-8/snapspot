@@ -156,4 +156,74 @@ class MotionVariantsTest {
         clockNow = fixedNow - 2_000
         assertEquals(built.build("hybrid").source.read(), all.readingFor("hybrid"))
     }
+
+    // ---- the one reading with a step counter handed to it (the shadow rechecks, core/motion/ShadowHolds.kt) ----
+    // The shadow rechecks read their own step counter, so that they do not keep the real one switched on.
+
+    /** A counter that remembers how often it was read. */
+    private class CountedSteps(private val reading: StepReading?) : StepSource {
+        var reads = 0
+        override suspend fun read(): StepReading? {
+            reads++
+            return reading
+        }
+    }
+
+    private val otherCounted = StepReading(count = 99, countingSinceMs = fixedNow - 5_000)
+
+    @Test fun `handed a step counter, the one reading reads that one and leaves its own alone`() = runTest {
+        val (transitions, poll) = twoStates()
+        val own = CountedSteps(counted)
+        val other = CountedSteps(otherCounted)
+        val all = variants(own, transitions, poll).readAll(other)
+        assertEquals(0, own.reads)
+        assertEquals(1, other.reads)
+        assertEquals(99L, all.steps)
+        assertEquals(fixedNow - 5_000, all.stepsSinceMs)
+        // Everything else is read as it always is.
+        assertEquals(fixedNow, all.readAtMs)
+        assertEquals(vehicleSeen, all.transitions)
+        assertEquals(walkingSeen, all.poll)
+        assertEquals(MotionReading(steps = 99, stepsSinceMs = fixedNow - 5_000), all.readingFor("steps60"))
+        assertEquals(vehicleSeen.copy(steps = 99, stepsSinceMs = fixedNow - 5_000), all.readingFor("hybrid"))
+    }
+
+    @Test fun `a handed counter that cannot be read gives no steps, and its own is not read in its place`() = runTest {
+        val (transitions, poll) = twoStates()
+        val own = CountedSteps(counted)
+        val other = CountedSteps(null)
+        val all = variants(own, transitions, poll).readAll(other)
+        assertEquals(0, own.reads)
+        assertEquals(1, other.reads)
+        assertNull(all.steps)
+        assertNull(all.stepsSinceMs)
+        assertEquals(vehicleSeen, all.transitions)
+        assertEquals(walkingSeen, all.poll)
+    }
+
+    @Test fun `with no counter handed over the one reading reads its own, as before`() = runTest {
+        val (transitions, poll) = twoStates()
+        val own = CountedSteps(counted)
+        val built = variants(own, transitions, poll)
+        val all = built.readAll()
+        assertEquals(1, own.reads)
+        assertEquals(4321L, all.steps)
+        assertEquals(fixedNow - 61_000, all.stepsSinceMs)
+        // Handing over its own counter is the same thing.
+        assertEquals(all, built.readAll(own))
+        assertEquals(2, own.reads)
+    }
+
+    @Test fun `the clock is read after a handed counter as well`() = runTest {
+        val (transitions, poll) = twoStates()
+        val own = CountedSteps(counted)
+        val built = variants(own, transitions, poll)
+        clockNow = fixedNow - 2_000 // the handed counter takes two seconds to answer
+        val all = built.readAll(slowSteps(doneAt = fixedNow, reading = otherCounted))
+        assertEquals(0, own.reads)
+        assertEquals(fixedNow, all.readAtMs)
+        assertEquals(99L, all.steps)
+        assertEquals(30_000L, all.transitions.activityAgeMs)
+        assertEquals(12_000L, all.poll.activityAgeMs)
+    }
 }

@@ -8,8 +8,10 @@
  * says what the app really did. A minute later one more line (`shadow_step_check`) says how many steps were counted
  * in that minute: the step-counter method decides little at the entry itself and most at its first step check.
  *
- * What cannot be recorded this way: what happens to a hold after that (the rechecks every three minutes). There is one
- * set of held alerts, and it is the real variant's.
+ * What happens to a hold after that (the first step check, the rechecks every three minutes, and the alert or the
+ * drop they end in) is recorded as well, by `ShadowHolds.kt`: there is one real set of held alerts, the running
+ * variant's, so every variant gets a set of shadow holds of its own, rechecked with its own rules. No alert is sent
+ * from either file.
  *
  * Plain Kotlin. **Adding or removing a variant: the two `when`s below follow the list in `Motion.kt`.**
  */

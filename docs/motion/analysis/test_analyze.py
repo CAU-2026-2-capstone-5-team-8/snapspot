@@ -25,6 +25,13 @@ LIMIT = {"kind": "coupon", "urgent": False, "urgentQuota": False, "normalToday":
          "nearestM": 100, "coupons": 1, "places": 0, "regionLimitHours": 16, "dailyCap": 3, "minGapHours": 3}
 
 
+# The shadow holds as the app writes them (core/motion/ShadowHolds.kt): the worker that rechecks them, and what a
+# recheck line says it read (shadowRecheckLine()): one that asked for no position, one that got one.
+SHADOW_WORKER = "6f1c0f2e-0000-4000-8000-00000000beef"
+RECHECKED = "steps=180;counting=61s;rate=78.69;fix=skip"
+POSITIONED = "activity=vehicle;age=12s;prev=still;since=300s;fix_age=3s;acc=8;speed=6.14;dist=420m"
+
+
 def region(brand, n):
     return f"b|{brand}|{n}"
 
@@ -92,6 +99,32 @@ class Log:
 
     def step_check(self, eid, at, outcome, motion=None):
         return self.add("shadow_step_check", at, outcome, eventId=eid, reason="geofence", motion=motion)
+
+    def shadow_hold(self, eid, rid, at, variant="steps60", outcome="step_check", motion="steps=100;counting=0s", attempt="attempt-1"):
+        """A version would have held this region's alert (`outcome`: why), or `no_target`: nothing could be held."""
+        return self.add("shadow_hold", at, outcome, attemptId=attempt, eventId=eid, regionId=rid, reason="geofence",
+                        workerId=f"worker-{attempt}", variant=variant, motion=motion)
+
+    def shadow_recheck(self, eid, rid, at, outcome, variant="steps60", motion=RECHECKED, worker=SHADOW_WORKER, attempt="attempt-1"):
+        return self.add("shadow_recheck", at, outcome, attemptId=attempt, eventId=eid, regionId=rid, reason="shadow_recheck",
+                        workerId=worker, variant=variant, motion=motion)
+
+    def shadow_alert(self, eid, rid, at, variant="steps60", outcome="would_alert", attempt="attempt-1"):
+        return self.add("shadow_alert", at, outcome, attemptId=attempt, eventId=eid, regionId=rid, reason="shadow_recheck",
+                        workerId=SHADOW_WORKER, variant=variant)
+
+    def shadow_drop(self, eid, rid, at, outcome="expired", variant="steps60", attempt="attempt-1"):
+        off = outcome == "switched_off"  # written when the switch is turned off, not by a recheck
+        return self.add("shadow_drop", at, outcome, attemptId=attempt, eventId=eid, regionId=rid,
+                        reason="shadow_switch" if off else "shadow_recheck", workerId=None if off else SHADOW_WORKER, variant=variant)
+
+    def shadow_close(self, eid, rid, at, variant="steps60", drop=None, attempt="attempt-1"):
+        """The recheck that ended a shadow hold and the line that says how: an alert, or a drop for the reason given."""
+        self.shadow_recheck(eid, rid, at, "drop" if drop else "alert", variant, attempt=attempt)
+        return self.shadow_drop(eid, rid, at, drop, variant, attempt) if drop else self.shadow_alert(eid, rid, at, variant, attempt=attempt)
+
+    def shadow_error(self, at, outcome):
+        return self.add("shadow_error", at, outcome, reason="shadow", workerId=SHADOW_WORKER)
 
     def registered(self, at, ids, reason="ui_change", outcome="succeeded"):
         self.add("registration_result", at, outcome, reason=reason)
@@ -811,6 +844,10 @@ STEP_CHECK = "counted=12;window=60s;counting=61s;rate=12.0"  # core/motion/Shado
 SHADOW_CELLS = ["shadow_steps60", "shadow_activity", "shadow_activity_poll", "shadow_hybrid", "judged_speed_mps", "trail_speed_mps",
                 "shadow_step_count", "trans_activity", "trans_age_s", "trans_prev_activity", "trans_since_s", "poll_activity",
                 "poll_age_s", "step60_outcome", "step60_per_min"]
+# What became of the entry under each version (its shadow holds), and how many seconds after the OS event.
+END_CELLS = ["end_steps60", "end_s_steps60", "end_activity", "end_s_activity", "end_activity_poll", "end_s_activity_poll",
+             "end_hybrid", "end_s_hybrid"]
+FORBIDDEN = ("%", "정확", "우수", "점수", "순위", "더 좋")  # counts and nothing else: no share, no score, no ranking
 BUNDLE_CELLS = ("hold:speed_above_threshold", "hold:activity_vehicle", "hold:speed_above_threshold", "hold:activity_vehicle",
                 6.14, 2.03, 48213, "vehicle", 12, "still", 300, "walking", 40)
 WALK_CELLS = ("check_steps", "alert_now", "alert_now", "check_steps", None, None, 100, None, None, None, None, "walking", 20)
@@ -845,10 +882,10 @@ class Shadow(Case):
         plain = Log()
         plain.events = [e for e in log.events if not e["type"].startswith("shadow_")]
         without, _, _ = self.built(plain)
-        rest = [c for c in A.ENTRY_COLUMNS if c not in SHADOW_CELLS]
+        rest = [c for c in A.ENTRY_COLUMNS if c not in SHADOW_CELLS + END_CELLS]
         for rid in (a, b, other):
             self.assertEqual([without[rid][c] for c in rest], [by[rid][c] for c in rest])
-            self.assertEqual({None}, {without[rid][c] for c in SHADOW_CELLS})
+            self.assertEqual({None}, {without[rid][c] for c in SHADOW_CELLS + END_CELLS})
         self.run_all(log)
         rows = self.csv_rows("out/entries.csv")
         written = ("hold:speed_above_threshold", "hold:activity_vehicle", "hold:speed_above_threshold", "hold:activity_vehicle",
@@ -1085,19 +1122,38 @@ class Shadow(Case):
         log.shadow("e3", 200.3, zero).step_check("e3", 230, "interrupted")
         log.shadow("e4", 300.3, BUNDLE, attempt="attempt-1").shadow("e4", 300.4, BUNDLE, attempt="attempt-2")
         log.step_check("e4", 360.4, "unknown", "window=60s")
+        # ... and what a build that follows every version's holds to the end writes as well: the versions that count
+        # steps would have held the first three entries, every version the fourth. None of it is what the app did.
+        for v in ("steps60", "hybrid"):
+            log.shadow_hold("e1", a, 0.4, v).shadow_hold("e2", b, 100.4, v).shadow_hold("e3", c, 200.4, v, motion="steps=0;counting=0s")
+        log.shadow_close("e1", a, 61.5).shadow_recheck("e1", a, 61.5, "recheck", "hybrid", motion="steps=180;counting=61s;rate=78.69;fix=none")
+        log.shadow_close("e2", b, 161.5, drop="outside_recheck_range").shadow_close("e3", c, 261.5)
+        for v, (outcome, motion) in BUNDLE.items():
+            log.shadow_hold("e4", d, 300.45, v, outcome[len("hold:"):], motion.replace(GIVEN, ""))
+        log.shadow_recheck("e4", d, 480.5, "recheck", "hybrid", motion="steps=48213;counting=241s;" + POSITIONED)
+        log.shadow_close("e4", d, 2200, "hybrid", drop="expired").shadow_drop("e4", d, 2300, "switched_off", "activity")
+        log.shadow_error(400, "read").shadow_recheck("e9", region("b9", 1), 450, "recheck")  # a failed pass, a line without its hold
         return plain, log, (a, b, c, d)
 
     def test_what_the_app_did_is_counted_as_before(self):
         plain, log, regions = self.sample()
         before, episodes_before, extras_before = self.built(plain)
         after, episodes_after, extras_after = self.built(log)
-        rest = [c for c in A.ENTRY_COLUMNS if c not in SHADOW_CELLS]
+        rest = [c for c in A.ENTRY_COLUMNS if c not in SHADOW_CELLS + END_CELLS]
         for rid in regions:
             self.assertEqual([before[rid][c] for c in rest], [after[rid][c] for c in rest])   # flags, version and motion among them
+            self.assertEqual({None}, {before[rid][c] for c in SHADOW_CELLS + END_CELLS})
+        # the lines were read, all the same: every version has an end at every entry
+        self.assertEqual([("HOLD_ALERT", "ALERT_NOW", "ALERT_NOW", "HOLD_LOST"), ("HOLD_DISCARD", "ALERT_NOW", "ALERT_NOW", "HOLD_LOST"),
+                          ("HOLD_ALERT", "ALERT_NOW", "ALERT_NOW", "HOLD_LOST"), ("HOLD_LOST", "HOLD_CUT", "HOLD_LOST", "HOLD_DISCARD")],
+                         [tuple(after[rid][c] for c in END_CELLS[::2]) for rid in regions])
         self.assertEqual(["steps60", "activity", "steps60", "hybrid"], [after[r]["variant"] for r in regions])
         self.assertEqual([(ep["label"], ep["path"], ep["steps_per_min"], ep["steps_trusted"]) for ep in episodes_before],
                          [(ep["label"], ep["path"], ep["steps_per_min"], ep["steps_trusted"]) for ep in episodes_after])
+        shadow_before, shadow_after = extras_before.pop("shadow"), extras_after.pop("shadow")
         self.assertEqual(extras_before, extras_after)
+        self.assertEqual(([], 0, 0, 0), (shadow_before["episodes"], shadow_before["stray"], shadow_before["repeated"], shadow_before["loose"]))
+        self.assertEqual((10, 1, 0, 0), (len(shadow_after["episodes"]), shadow_after["stray"], shadow_after["repeated"], shadow_after["loose"]))
         self.assertEqual(A.alert_attempts(list(before.values()), episodes_before), A.alert_attempts(list(after.values()), episodes_after))
 
         def outputs(one):
@@ -1110,7 +1166,9 @@ class Shadow(Case):
             return {rel: (root / rel).read_text(encoding="utf-8-sig") for rel in ("out/summary.md", "out/motion_reports.csv", "labels.csv")}
 
         def what_the_app_did(summary):
-            """The summary without the sub-section on these lines and without the three places that count lines of the log."""
+            """The summary without the sub-section on these lines (the tables of the shadow holds are in it) and without
+            the three places that count lines of the log."""
+            self.assertNotIn("### 네 방식의 결말 × 정답", summary)  # the other new part needs labels: there are none here
             head, tail = summary.split("### 판단 방식 동시 기록\n", 1)
             lines = (head + tail[tail.index("## 8. 전달"):]).split("\n")
             return [x for x in lines if not x.startswith(("- 이벤트 ", "| 20270115-170000 |")) and "| shadow_" not in x]
@@ -1126,7 +1184,10 @@ class Shadow(Case):
             self.assertNotIn("variant_changed", summary)
             self.assertNotIn("버전 값이 없는 진입", summary)
         self.assertIn("- 이벤트 25건, 읽지 못한 줄 0건", without["out/summary.md"])
-        self.assertIn("- 이벤트 49건, 읽지 못한 줄 0건", with_lines["out/summary.md"])  # 20 lines and 4 step lines more
+        self.assertIn("- 이벤트 72건, 읽지 못한 줄 0건", with_lines["out/summary.md"])  # 20 lines, 4 step lines, 23 of the holds
+        self.assertNotIn("가상", without["out/summary.md"])
+        self.assertIn("| steps60 | 0 | 2 | 1 | 0 | 1 | 0 | 0 |", with_lines["out/summary.md"])  # the shadow ends are in their own table
+        self.assertIn("(`shadow_end_mismatch`): 0건", with_lines["out/summary.md"])
 
     def test_the_summary_counts_decisions_per_os_event(self):
         log = Log()
@@ -1157,7 +1218,10 @@ class Shadow(Case):
         self.assertIn("- 네 방식의 판단이 모두 같았던 이벤트 1건, 달랐던 이벤트 2건, 네 방식의 줄이 다 있지는 않은 이벤트 1건\n", summary)
         self.assertIn("- 1분 뒤 걸음(`shadow_step_check`): few 1건, interrupted 1건, walking 1건 (", summary)
         self.assertIn("- 실제 방식의 줄과 실제 동작이 다른 진입(`shadow_mismatch`): 1건 (", summary)
-        self.assertIn("보류 뒤의 결말(재확인)은 실제 방식 것만 있다.", summary)
+        self.assertNotIn("실제 방식 것만", summary)  # what the paragraph said before the shadow holds
+        self.assertIn("마지막 줄만 센다. 보류 뒤의 결말은 방식마다 가상 보류로 따라간다. 가상 보류는 알림을 보내지 않고 알림 한도도 보지 않는다.\n", summary)
+        self.assertIn("(지점 행 단위. 대상 지점을 찾지 못해 보류가 되지 않은 진입은 다르게 보일 수 있다)\n- 가상 보류 기록 없음\n\n## 8. 전달", summary)
+        self.assertNotIn("가상 결말", summary)  # no table without a line of the holds
         self.assertIn("| 동시 기록 | shadow_entry | 22 |", summary)  # the table of types counts lines
         self.assertIn("| 동시 기록 | shadow_step_check | 5 |", summary)
         self.assertIn("모르는 type: 없음", summary)
@@ -1170,7 +1234,7 @@ class Shadow(Case):
         self.assertEqual([False, True, False, False, False, False], ["shadow_mismatch" in r["flags"].split(";") for r in rows])
         # counts and nothing else: no share, no score, no ranking of the versions
         section = summary[summary.index("### 판단 방식 동시 기록"):summary.index("## 8. 전달")]
-        for word in ("%", "정확", "우수", "점수", "순위", "더 좋"):
+        for word in FORBIDDEN:
             self.assertNotIn(word, section)
 
     def test_the_summary_says_so_when_nothing_was_recorded_side_by_side(self):
@@ -1216,20 +1280,449 @@ class Shadow(Case):
 
     def test_the_columns_come_before_the_flags_and_stay_out_of_the_label_sheet(self):
         i = A.ENTRY_COLUMNS.index("flags")
-        self.assertEqual(["limit_region_h"] + SHADOW_CELLS, A.ENTRY_COLUMNS[i - 16:i])
+        self.assertEqual(END_CELLS, A.ENTRY_COLUMNS[i - 8:i])
+        self.assertEqual(["limit_region_h"] + SHADOW_CELLS, A.ENTRY_COLUMNS[i - 24:i - 8])
         self.assertEqual(["flags", "scenario", "alight_ms", "note"], A.ENTRY_COLUMNS[i:])
         self.assertEqual(len(A.ENTRY_COLUMNS), len(set(A.ENTRY_COLUMNS)))
         self.assertEqual(SHADOW_CELLS[:4], list(A.SHADOW_COLUMNS.values()))
         self.assertEqual(list(A.VARIANT_READS), list(A.SHADOW_COLUMNS))  # a column for every version, in the app's order
-        self.assertEqual([], [c for c in A.LABEL_COLUMNS if c in SHADOW_CELLS or "shadow" in c])
+        self.assertEqual(list(A.VARIANT_READS), list(A.END_COLUMNS))     # and two for its end, in the same order
+        self.assertEqual(END_CELLS, [c for pair in A.END_COLUMNS.values() for c in pair])
+        self.assertEqual([], [c for c in A.LABEL_COLUMNS if c in SHADOW_CELLS + END_CELLS or "shadow" in c or c.startswith("end")])
         log = Log()
         r = region("b1", 1)
         log.received("e1", r, 0).shadow("e1", 0.3).step_check("e1", 60.4, "few", "counted=2;window=60s;counting=61s;rate=2.5")
+        for v, (outcome, motion) in BUNDLE.items():
+            log.shadow_hold("e1", r, 0.4, v, outcome[len("hold:"):], motion.replace(GIVEN, ""))
+        log.shadow_recheck("e1", r, 180.4, "recheck", "activity", motion=POSITIONED).shadow_close("e1", r, 360.4, "activity")
+        log.shadow_close("e1", r, 420.4, "hybrid", drop="outside_recheck_range").shadow_drop("e1", r, 500, "switched_off", "steps60")
         self.run_all(log)
+        row = self.csv_rows("out/entries.csv")[0]
+        self.assertEqual(("HOLD_CUT", "", "HOLD_ALERT", "360.4", "HOLD_OPEN", "", "HOLD_DISCARD", "420.4"), tuple(row[c] for c in END_CELLS))
         self.assertEqual(A.LABEL_COLUMNS, list(self.csv_rows("labels.csv")[0]))
         sheet = (self.root / "labels.csv").read_text(encoding="utf-8-sig")
-        for hidden in ("shadow", "hold:", "vehicle", "6.14", "2.03", "48213", "few", "2.5"):
-            self.assertNotIn(hidden, sheet)  # the sheet stays blind to what any version would have done
+        for hidden in ("shadow", "hold:", "vehicle", "6.14", "2.03", "48213", "few", "2.5", "HOLD_", "ALERT", "360.4", "420.4", "would", "switched"):
+            self.assertNotIn(hidden, sheet)  # the sheet stays blind to what any version would have done, and to how it ended
+
+
+class ShadowHolds(Case):
+    """shadow_hold, shadow_recheck, shadow_alert, shadow_drop: what would have become of an entry under every version.
+    Each version's holds fold the way real holds do, and end apart from the others. Shown next to what the app did."""
+
+    def ends(self, row):
+        return tuple(row[c] for c in END_CELLS)
+
+    def test_holds_of_one_group_fold_into_one_episode_per_version(self):
+        log = Log()
+        first, second, other = region("brandX", 1), region("brandX", 2), region("brandY", 1)
+        log.received("e1", first, 0).received("e1", other, 0).start("e1", 0.2).shadow("e1", 0.3, WALK)
+        for v in ("steps60", "hybrid"):  # the two versions that wait for their step check hold; the other two alert
+            log.shadow_hold("e1", first, 0.4, v).shadow_hold("e1", other, 0.4, v)
+        log.received("e2", second, 30).start("e2", 30.2).shadow("e2", 30.3, WALK)
+        for v in ("steps60", "hybrid"):
+            log.shadow_hold("e2", second, 30.4, v)
+        # a hold carries its latest entry's ids, so the lines of brandX are written under e2
+        log.shadow_close("e1", other, 60.4)                                       # steps60, brandY: an alert after a minute
+        log.shadow_recheck("e2", second, 90.4, "recheck")
+        log.shadow_close("e2", second, 200, "hybrid", drop="outside_recheck_range")  # hybrid ends first, and only its own hold
+        log.shadow_close("e2", second, 270.4)                                     # steps60, brandX
+        by, real, extras = self.built(log)
+        sh = extras["shadow"]
+        self.assertEqual([("steps60", ("b", "brandX"), 2, 2, "alert", "HOLD_ALERT"), ("steps60", ("b", "brandY"), 1, 1, "alert", "HOLD_ALERT"),
+                          ("hybrid", ("b", "brandX"), 2, 1, "discard", "HOLD_DISCARD"), ("hybrid", ("b", "brandY"), 1, 0, "open", "HOLD_OPEN")],
+                         [(ep["variant"], ep["group"], len(ep["holds"]), len(ep["rechecks"]), ep["end"], ep["path"]) for ep in sh["episodes"]])
+        self.assertEqual((0, 0, 0), (sh["stray"], sh["repeated"], sh["loose"]))
+        # rows folded into one hold share its end, each timed from its own OS event
+        self.assertEqual(("HOLD_ALERT", 270.4, "ALERT_NOW", 0.3, "ALERT_NOW", 0.3, "HOLD_DISCARD", 200.0), self.ends(by[first]))
+        self.assertEqual(("HOLD_ALERT", 240.4, "ALERT_NOW", 0.3, "ALERT_NOW", 0.3, "HOLD_DISCARD", 170.0), self.ends(by[second]))
+        self.assertEqual(("HOLD_ALERT", 60.4, "ALERT_NOW", 0.3, "ALERT_NOW", 0.3, "HOLD_OPEN", None), self.ends(by[other]))
+        self.assertEqual([float, float, float], [type(by[first][c]) for c in ("end_s_steps60", "end_s_activity", "end_s_hybrid")])
+        # nothing of it is a real hold, a real alert or a flag
+        self.assertEqual([], real)
+        self.assertEqual({"NO_RECORD"}, {by[r]["decision_path"] for r in by})
+        self.assertEqual({"variant_missing;no_record"}, {by[r]["flags"] for r in by})
+
+    def test_a_hold_after_thirty_minutes_starts_a_new_episode_and_an_open_one_is_told_by_the_end_of_the_log(self):
+        log = Log()
+        first, second, lost, late = region("brandY", 1), region("brandY", 2), region("brandZ", 1), region("brandY", 3)
+        log.received("e1", first, 0).shadow("e1", 0.3, WALK).shadow_hold("e1", first, 0.4)
+        log.received("e0", lost, 100).shadow("e0", 100.3, WALK).shadow_hold("e0", lost, 100.4)
+        log.received("e3", late, 1700).shadow("e3", 1700.3, WALK).shadow_hold("e3", late, 1700.4)   # within the 30 minutes: folded
+        log.received("e2", second, 2000).shadow("e2", 2000.3, WALK).shadow_hold("e2", second, 2000.4)
+        by, _, extras = self.built(log)
+        episodes = extras["shadow"]["episodes"]
+        self.assertEqual([(2, "replaced", "HOLD_LOST"), (1, "open", "HOLD_LOST"), (1, "open", "HOLD_OPEN")],
+                         [(len(ep["holds"]), ep["end"], ep["path"]) for ep in episodes])
+        # replaced by a later hold; the log goes on for 1900 s after the hold; the log ends with it
+        self.assertEqual([("HOLD_LOST", None), ("HOLD_LOST", None), ("HOLD_LOST", None), ("HOLD_OPEN", None)],
+                         [(by[r]["end_steps60"], by[r]["end_s_steps60"]) for r in (first, late, lost, second)])
+        # right at the edge: 30 minutes to the millisecond is still the same hold, and still open
+        edge = Log()
+        edge.received("e1", first, 0).shadow_hold("e1", first, 0).received("e2", second, 1800).shadow_hold("e2", second, 1800)
+        by, _, extras = self.built(edge)
+        self.assertEqual([(2, "HOLD_OPEN")], [(len(ep["holds"]), ep["path"]) for ep in extras["shadow"]["episodes"]])
+        self.assertEqual(["HOLD_OPEN", "HOLD_OPEN"], [by[r]["end_steps60"] for r in (first, second)])
+
+    def test_a_hold_ends_at_an_alert_a_drop_or_the_switch(self):
+        log = Log()
+        a, b, c, d, e = (region(f"b{i}", 1) for i in range(1, 6))
+        for i, rid in enumerate((a, b, c, d, e)):
+            log.received(f"e{i}", rid, i * 10).shadow(f"e{i}", i * 10 + 0.3, WALK).shadow_hold(f"e{i}", rid, i * 10 + 0.4)
+        log.shadow_recheck("e0", a, 60.4, "alert", worker="speed-probe").shadow_alert("e0", a, 60.5)  # the first step check
+        log.shadow_recheck("e1", b, 190.4, "recheck", motion=POSITIONED).shadow_close("e1", b, 1900, drop="expired")
+        log.shadow_close("e2", c, 200.4, drop="outside_recheck_range")
+        log.shadow_drop("e3", d, 300, "switched_off")
+        log.shadow_recheck("e4", e, 400, "drop").shadow_drop("e4", e, 400, "vanished")  # a reason this tool does not know: a drop all the same
+        by, _, extras = self.built(log)
+        self.assertEqual(["alert", "discard", "discard", "cut", "discard"], [ep["end"] for ep in extras["shadow"]["episodes"]])
+        self.assertEqual([("HOLD_ALERT", 60.5), ("HOLD_DISCARD", 1890.0), ("HOLD_DISCARD", 180.4), ("HOLD_CUT", None), ("HOLD_DISCARD", 360.0)],
+                         [(by[r]["end_steps60"], by[r]["end_s_steps60"]) for r in (a, b, c, d, e)])
+        self.assertEqual({("NO_HOLD", None)}, {(by[r]["end_hybrid"], by[r]["end_s_hybrid"]) for r in by})  # only steps60 has holds here
+        self.assertEqual(0, extras["shadow"]["stray"])
+
+    def test_lines_without_an_open_hold_are_counted_apart(self):
+        log = Log()
+        r, other = region("b1", 1), region("b2", 1)
+        log.shadow_recheck("e0", r, 5, "alert").shadow_alert("e0", r, 5)              # the hold's own line is not in this log
+        log.received("e1", r, 10).shadow("e1", 10.3, WALK).shadow_hold("e1", r, 10.4)
+        log.shadow_close("e1", r, 70.4)
+        log.shadow_close("e1", r, 75)                                                 # the process died before the result was stored
+        log.shadow_drop("e7", r, 80)                                                  # some other hold's line
+        log.shadow_recheck("e1", r, 85, "recheck", "hybrid")                          # a version without a hold of its own
+        log.shadow_recheck("e9", other, 90, "recheck").shadow_recheck("e9", "place-1", 95, "recheck")
+        by, _, extras = self.built(log)
+        sh = extras["shadow"]
+        self.assertEqual((8, 2, 1), (sh["stray"], sh["repeated"], len(sh["episodes"])))
+        self.assertEqual(("HOLD_ALERT", 60.4), (by[r]["end_steps60"], by[r]["end_s_steps60"]))  # the first end stands
+        # a new hold of the group is a new episode, and the lines after it are its own again
+        log.received("e2", r, 100).shadow("e2", 100.3, WALK).shadow_hold("e2", r, 100.4).shadow_close("e2", r, 160.4, drop="outside_recheck_range")
+        log.shadow_close("e1", r, 170)                                                # the first hold's lines once more: not this end's
+        by, _, extras = self.built(log)
+        sh = extras["shadow"]
+        self.assertEqual((10, 2, ["HOLD_ALERT", "HOLD_DISCARD"]), (sh["stray"], sh["repeated"], [ep["path"] for ep in sh["episodes"]]))
+        self.assertEqual(("HOLD_DISCARD", 60.4), (by[r]["end_steps60"], by[r]["end_s_steps60"]))  # one row per (OS event, region): e2's
+
+    def test_lines_of_the_same_millisecond_keep_the_order_of_the_file(self):
+        log = Log()
+        r, other = region("b1", 1), region("b2", 1)
+        log.received("e1", r, 0).shadow("e1", 0.3, WALK).shadow_hold("e1", r, 5).shadow_close("e1", r, 5)
+        log.received("e2", other, 10).shadow("e2", 10.3, WALK).shadow_close("e2", other, 15).shadow_hold("e2", other, 15)
+        by, _, extras = self.built(log)
+        self.assertEqual([("HOLD_ALERT", 5.0), ("HOLD_OPEN", None)], [(by[x]["end_steps60"], by[x]["end_s_steps60"]) for x in (r, other)])
+        self.assertEqual(2, extras["shadow"]["stray"])
+
+    def test_a_target_that_was_not_found_is_an_alert_at_once(self):
+        log = Log()
+        gone, kept = region("brandA", 1), region("brandA", 2)
+        log.received("e1", gone, 0).received("e1", kept, 0).start("e1", 0.2).shadow("e1", 0.3, WALK)
+        log.shadow_hold("e1", gone, 0.9, outcome="no_target").shadow_hold("e1", kept, 0.9)
+        log.shadow_hold("e1", gone, 0.9, "hybrid", "no_target")
+        log.shadow_close("e1", kept, 60.9)
+        log.shadow_recheck("e1", gone, 100, "recheck", "hybrid")  # nothing was held under hybrid: a line without a hold
+        by, _, extras = self.built(log)
+        sh = extras["shadow"]
+        self.assertEqual([("steps60", 1, "HOLD_ALERT")], [(ep["variant"], len(ep["holds"]), ep["path"]) for ep in sh["episodes"]])
+        self.assertEqual(1, sh["stray"])
+        # timed by the shadow_hold line (the real path alerts there), not by the entry line; the region next to it is held
+        self.assertEqual(("ALERT_NOW", 0.9, "ALERT_NOW", 0.3, "ALERT_NOW", 0.3, "ALERT_NOW", 0.9), self.ends(by[gone]))
+        self.assertEqual(("HOLD_ALERT", 60.9, "ALERT_NOW", 0.3, "ALERT_NOW", 0.3, "NO_HOLD", None), self.ends(by[kept]))
+
+    def test_without_a_hold_the_entry_line_says_how_it_ended(self):
+        log = Log()
+        walked, old, bare, odd = (region(f"b{i}", 1) for i in range(1, 5))
+        log.received("e1", walked, 0).shadow("e1", 0.3, WALK)        # a build from before the shadow holds
+        log.received("e2", old, 100).shadow("e2", 100.7, BUNDLE)
+        log.received("e3", bare, 200).start("e3", 200.1).request("e3", bare, 200.2).result("e3", bare, 200.3)  # nothing recorded side by side
+        log.received("e4", odd, 300).shadow("e4", 300.3, {"steps60": ("wait_and_see", "none"), "activity": (None, None)})
+        by, _, extras = self.built(log)
+        self.assertEqual(("NO_HOLD", None, "ALERT_NOW", 0.3, "ALERT_NOW", 0.3, "NO_HOLD", None), self.ends(by[walked]))
+        self.assertEqual(("NO_HOLD", None) * 4, self.ends(by[old]))
+        self.assertEqual((None,) * 8, self.ends(by[bare]))
+        self.assertEqual((None,) * 8, self.ends(by[odd]))  # an outcome this tool does not know, no outcome, no line
+        self.assertEqual(([], 0), (extras["shadow"]["episodes"], extras["shadow"]["stray"]))
+        self.run_all(log)
+        rows = self.csv_rows("out/entries.csv")
+        self.assertEqual([("NO_HOLD", "", "ALERT_NOW", "0.3", "ALERT_NOW", "0.3", "NO_HOLD", ""), ("NO_HOLD", "") * 4, ("",) * 8, ("",) * 8],
+                         [tuple(r[c] for c in END_CELLS) for r in rows])
+        summary = (self.root / "out" / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("- 가상 보류 기록 없음\n", summary)
+        self.assertNotIn("| shadow_hold |", summary)
+
+    def test_a_row_takes_the_holds_of_the_worker_that_handled_it(self):
+        log = Log()
+        a, b, c, d = (region(f"b{i}", 1) for i in range(1, 5))
+        # one OS event worked on by two workers: the first read a walk, the second a ride. Each made the holds of its own decisions.
+        log.received("ev", a, 0).received("ev", b, 0).start("ev", 0.2)
+        log.shadow("ev", 0.3, WALK, attempt="attempt-1").shadow("ev", 0.5, BUNDLE, attempt="attempt-2")
+        for rid in (a, b):
+            log.shadow_hold("ev", rid, 0.6, "activity", "activity_vehicle", RIDING, attempt="attempt-2")
+        log.request("ev", a, 0.7, variant="activity", attempt="attempt-1").result("ev", a, 0.8)
+        log.hold("ev", b, 0.9, variant="activity", motion=RIDING, reason="activity_vehicle", attempt="attempt-2")
+        log.shadow_close("ev", a, 180.6, "activity", attempt="attempt-2").shadow_close("ev", b, 200, "activity", drop="outside_recheck_range", attempt="attempt-2")
+        # the hold carries an attempt id the line does not have: it stands in when the line says the version held
+        log.received("e3", c, 300).shadow("e3", 300.3, BUNDLE, attempt=None)
+        log.shadow_hold("e3", c, 300.4, "activity", "activity_vehicle", RIDING, attempt="attempt-7").shadow_close("e3", c, 480.4, "activity", attempt="attempt-7")
+        # the worker ran again and alerted, after holding the first time: the hold is there, and its end counts
+        log.received("e4", d, 500).shadow("e4", 500.3, {"activity": ("hold:activity_vehicle", RIDING)}).shadow_hold("e4", d, 500.4, "activity", "activity_vehicle", RIDING)
+        log.shadow("e4", 530.3, {"activity": ("alert_now", "none")}, retry=1).shadow_close("e4", d, 680.4, "activity")
+        by, _, _ = self.built(log)
+        self.assertEqual([("alert_now", "ALERT_NOW", 0.3), ("hold:activity_vehicle", "HOLD_DISCARD", 200.0),
+                          ("hold:activity_vehicle", "HOLD_ALERT", 180.4), ("alert_now", "HOLD_ALERT", 180.4)],
+                         [(by[r]["shadow_activity"], by[r]["end_activity"], by[r]["end_s_activity"]) for r in (a, b, c, d)])
+        self.assertEqual(["", ""], [by[r]["flags"] for r in (a, b)])  # a alerted at once, b's real hold is still open: nothing to say
+
+    def test_the_end_of_the_version_that_ran_is_checked_against_the_real_end(self):
+        def flags(real, virtual, variant="steps60", mine="steps60"):
+            """The flags of an entry that really went `real` under `variant`, with the shadow end `virtual` for `mine`."""
+            log = Log()
+            r = region("b1", 1)
+            log.received("e1", r, 0).start("e1", 0.2)
+            if virtual is not None:
+                log.shadow("e1", 0.3, {**WALK, mine: ("alert_now" if virtual == "ALERT_NOW" else "check_steps", "steps=100;counting=0s")})
+            if virtual not in (None, "ALERT_NOW", "NO_HOLD"):
+                log.shadow_hold("e1", r, 0.4, mine)
+            if real == "ALERT_NOW":
+                log.request("e1", r, 0.5, variant=variant, attempt="attempt-1").result("e1", r, 0.6)
+            elif real == "HOLD_SKIPPED":
+                log.add("hold_skipped", 0.5, "daily_cap", eventId="e1", regionId=r, reason="geofence", variant=variant, attemptId="attempt-1")
+                log.suppressed("e1", r, 0.6, "daily_cap", variant=variant, attempt="attempt-1")
+            elif real != "NO_RECORD":
+                log.hold("e1", r, 0.5, variant=variant, attempt="attempt-1")
+            if real == "HOLD_ALERT":
+                log.recheck("e1", r, 61.5, "alert", variant=variant).request("e1", r, 61.6, variant=variant).result("e1", r, 61.7).settled("e1", r, 61.8)
+            elif real == "HOLD_DISCARD":
+                log.recheck("e1", r, 61.5, "drop", variant=variant).discarded("e1", r, 61.6, "outside_recheck_range")
+            if virtual == "HOLD_ALERT":
+                log.shadow_close("e1", r, 60.4, mine)
+            elif virtual == "HOLD_DISCARD":
+                log.shadow_close("e1", r, 60.4, mine, drop="outside_recheck_range")
+            elif virtual == "HOLD_CUT":
+                log.shadow_drop("e1", r, 60.4, "switched_off", mine)
+            if "HOLD_LOST" in (real, virtual):
+                log.add("motion_report", 5000, "still", reason="transition")  # the log goes on for more than 30 minutes
+            by, _, _ = self.built(log)
+            self.assertEqual((real, virtual), (by[r]["decision_path"], by[r][A.END_COLUMNS[mine][0]]))
+            return by[r]["flags"].split(";")
+
+        compared = ("ALERT_NOW", "HOLD_ALERT", "HOLD_DISCARD")
+        self.assertEqual(compared, A.END_COMPARED)
+        for real in A.PATH_ORDER:
+            for virtual in A.END_ORDER + [None]:
+                if {real, virtual} == {"HOLD_OPEN", "HOLD_LOST"}:
+                    continue  # one log cannot both end within 30 minutes and go on for longer
+                with self.subTest(real=real, virtual=virtual):
+                    differs = real in compared and virtual in compared and real != virtual
+                    self.assertEqual(differs, "shadow_end_mismatch" in flags(real, virtual))
+        self.assertEqual(7 * 8 - 2, sum(1 for real in A.PATH_ORDER for virtual in A.END_ORDER + [None] if {real, virtual} != {"HOLD_OPEN", "HOLD_LOST"}))
+        # it comes after the flag on the entry line, which is checked by itself
+        self.assertEqual(["shadow_mismatch", "shadow_end_mismatch"], flags("ALERT_NOW", "HOLD_ALERT"))
+        self.assertEqual(["shadow_mismatch"], flags("ALERT_NOW", "NO_HOLD"))
+        self.assertEqual(["shadow_end_mismatch"], flags("HOLD_DISCARD", "HOLD_ALERT"))
+        self.assertEqual([""], flags("HOLD_ALERT", "HOLD_ALERT"))
+        # only the end of the version that ran is compared: the other versions may end any way they like
+        self.assertEqual([""], flags("ALERT_NOW", "HOLD_DISCARD", variant="activity", mine="hybrid"))
+        self.assertEqual([""], flags("ALERT_NOW", "HOLD_ALERT", variant="activity-poll", mine="steps60"))
+        # a version that is not on the list has no end to compare
+        self.assertEqual([""], flags("ALERT_NOW", "HOLD_ALERT", variant="newest", mine="steps60"))
+
+    def story(self):
+        """Six entries of a build that follows every version's holds: two of one brand whose holds fold (the first
+        arrived 100 s earlier), a ride every version held, a target that was not found, an entry with nothing recorded
+        next to it, and one right at the end of the log. Then lines that reach no entry."""
+        log = Log()
+        a2, a, b, c, f, d = region("brandA", 2), region("brandA", 1), region("b2", 1), region("b3", 1), region("b5", 1), region("b4", 1)
+        log.received("e0", a2, -100).start("e0", -99.8).shadow("e0", -99.7, WALK).hold("e0", a2, -99.5, motion="steps=100;counting=0s", attempt="attempt-1")
+        log.received("e1", a, 0).start("e1", 0.2).shadow("e1", 0.3, WALK).hold("e1", a, 0.5, motion="steps=150;counting=100s", attempt="attempt-1")
+        for v in ("steps60", "hybrid"):
+            log.shadow_hold("e0", a2, -99.6, v).shadow_hold("e1", a, 0.4, v, motion="steps=150;counting=100s")
+        log.shadow_close("e1", a, 50.4)                                           # steps60, brandA: both rows
+        log.shadow_close("e1", a, 55)                                             # written again after the process died
+        log.recheck("e1", a, 61.5, "alert", motion="steps=300;counting=161s").request("e1", a, 61.6, variant="steps60").result("e1", a, 61.7)
+        log.settled("e1", a, 61.8)
+        log.shadow_close("e1", a, 200, "hybrid", drop="outside_recheck_range")    # hybrid, brandA: both rows
+        # a ride: every version would have held, and the real one alerted (say its target was looked up too late)
+        log.received("e2", b, 100).start("e2", 100.2).shadow("e2", 100.3, BUNDLE)
+        for v, (outcome, motion) in BUNDLE.items():
+            log.shadow_hold("e2", b, 100.4, v, outcome[len("hold:"):], motion.replace(GIVEN, ""))
+        log.request("e2", b, 100.5, variant="steps60", motion="steps=48213;counting=61s", attempt="attempt-1").result("e2", b, 100.6)
+        log.shadow_recheck("e2", b, 280.4, "recheck", motion="steps=48213;counting=241s;rate=0.00;fix=skip")
+        log.shadow_close("e2", b, 280.4, "activity").shadow_close("e2", b, 400.4).shadow_drop("e2", b, 450, "switched_off", "activity-poll")
+        # no target: nothing to hold, the real path alerts
+        log.received("e3", c, 200).start("e3", 200.2).shadow("e3", 200.3, WALK).shadow_hold("e3", c, 200.9, outcome="no_target")
+        log.request("e3", c, 201, variant="steps60", motion="steps=100;counting=0s", attempt="attempt-1").result("e3", c, 201.1)
+        log.received("e5", f, 300).start("e5", 300.2).request("e5", f, 300.3).result("e5", f, 300.4)
+        log.shadow_error(500, "read").shadow_error(600, "store").shadow_error(601, "read")
+        log.shadow_recheck("lost", region("brandG", 1), 700, "alert").shadow_alert("lost", region("brandG", 1), 700)  # no hold line in this log
+        log.shadow_hold("gone", region("brandH", 1), 800).shadow_close("gone", region("brandH", 1), 900, drop="expired")  # no entry in this log
+        log.received("e4", d, 2490).shadow("e4", 2490.3, WALK)
+        for v in ("steps60", "hybrid"):
+            log.shadow_hold("e4", d, 2490.4, v)
+        return log, (a2, a, b, c, f, d)
+
+    def test_the_story_row_by_row(self):
+        log, (a2, a, b, c, f, d) = self.story()
+        by, _, extras = self.built(log)
+        self.assertEqual([("HOLD_ALERT", 150.4, "ALERT_NOW", 0.3, "ALERT_NOW", 0.3, "HOLD_DISCARD", 300.0),
+                          ("HOLD_ALERT", 50.4, "ALERT_NOW", 0.3, "ALERT_NOW", 0.3, "HOLD_DISCARD", 200.0),
+                          ("HOLD_ALERT", 300.4, "HOLD_ALERT", 180.4, "HOLD_CUT", None, "HOLD_LOST", None),
+                          ("ALERT_NOW", 0.9, "ALERT_NOW", 0.3, "ALERT_NOW", 0.3, "NO_HOLD", None),
+                          (None,) * 8,
+                          ("HOLD_OPEN", None, "ALERT_NOW", 0.3, "ALERT_NOW", 0.3, "HOLD_OPEN", None)],
+                         [self.ends(by[r]) for r in (a2, a, b, c, f, d)])
+        self.assertEqual(["HOLD_ALERT", "HOLD_ALERT", "ALERT_NOW", "ALERT_NOW", "ALERT_NOW", "NO_RECORD"],
+                         [by[r]["decision_path"] for r in (a2, a, b, c, f, d)])
+        self.assertEqual([False, False, True, False, False, False], ["shadow_end_mismatch" in by[r]["flags"].split(";") for r in (a2, a, b, c, f, d)])
+        sh = extras["shadow"]
+        self.assertEqual((9, 4, 2, 3), (len(sh["episodes"]), sh["stray"], sh["repeated"], sh["loose"]))
+
+    def test_the_summary_counts_ends_per_entry_row(self):
+        log, _ = self.story()
+        self.run_all(log)
+        summary = (self.root / "out" / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("- 동시 기록이 있는 OS 이벤트: 5건 (진입 OS 이벤트 6건 중)", summary)
+        self.assertIn("- 진입 줄이 없는 OS 이벤트의 동시 기록 3줄은 세지 않음", summary)      # the hold of `gone` and its two last lines
+        self.assertIn("- 1분 뒤 걸음(`shadow_step_check`): 기록 없음 (", summary)               # no line of the holds is taken for a step line
+        self.assertIn("- 가상 보류(`shadow_hold`) 11줄이 방식별 묶음 9개로 합쳐짐 (", summary)
+        self.assertIn("대상 지점을 찾지 못한 `no_target` 1줄은 보류가 아니라 바로 알림\n", summary)
+        self.assertIn("| 방식 | ALERT_NOW | HOLD_ALERT | HOLD_DISCARD | HOLD_OPEN | HOLD_LOST | HOLD_CUT | NO_HOLD |\n|---|---|---|---|---|---|---|---|\n"
+                      "| steps60 | 1 | 3 | 0 | 1 | 0 | 0 | 0 |\n| activity | 4 | 1 | 0 | 0 | 0 | 0 | 0 |\n"
+                      "| activity-poll | 4 | 0 | 0 | 0 | 0 | 1 | 0 |\n| hybrid | 0 | 0 | 2 | 1 | 1 | 0 | 1 |\n", summary)
+        self.assertIn("| 방식 | 15초 이하 | 1분 이하 | 3분 이하 | 5분 이하 | 5분 초과 |\n|---|---|---|---|---|---|\n"
+                      "| steps60 | 1 | 1 | 1 | 0 | 1 |\n| activity | 4 | 0 | 0 | 1 | 0 |\n"
+                      "| activity-poll | 4 | 0 | 0 | 0 | 0 |\n| hybrid | 0 | 0 | 0 | 0 | 0 |\n", summary)
+        self.assertIn("(짝 없는 줄): 4줄 (그중 끝난 묶음의 마지막 줄과 같은 보류의 줄 2줄:", summary)
+        self.assertIn("- 가상 보류 처리 오류(`shadow_error`): read 2번, store 1번 (", summary)
+        self.assertIn("(`shadow_end_mismatch`): 1건 (", summary)
+        self.assertIn("가상 보류는 알림을 보내지 않고 알림 한도도 보지 않는다.\n", summary)
+        self.assertNotIn("가상 보류 기록 없음", summary)
+        for line in ("| 동시 기록 | shadow_hold | 12 |", "| 동시 기록 | shadow_recheck | 8 |", "| 동시 기록 | shadow_alert | 5 |",
+                     "| 동시 기록 | shadow_drop | 3 |", "| 동시 기록 | shadow_error | 3 |", "| 동시 기록 | shadow_entry | 20 |"):
+            self.assertIn(line, summary)  # the table of types counts lines
+        self.assertIn("모르는 type: 없음", summary)
+        self.assertIn("모르는 outcome: 없음", summary)
+        # what the app did is counted from its own lines alone: the steps it read (two holds, a recheck, two alerts at
+        # once) and its two holds in one episode. Not one line of the shadow holds is among them.
+        self.assertIn("- 로그 전체에서 steps 값이 적힌 읽기 5건 중 양수 5건, 0 0건 (진입·재확인 이벤트 모두)", summary)
+        self.assertIn("- 보류 2건이 묶음 1개로 합쳐짐.", summary)
+        self.assertIn("- 보류가 없는데 나온 재확인·결말 이벤트: 0건", summary)
+        # the tables of the holds close the sub-section; the ones around it keep their place
+        marks = [summary.index(h) for h in ("### 판단 방식 동시 기록", "(`shadow_mismatch`)", "- 가상 보류(`shadow_hold`)", "방식 × 가상 결말",
+                                            "방식 × 알림까지 걸린 시간", "(짝 없는 줄)", "(`shadow_error`)", "(`shadow_end_mismatch`)", "## 8. 전달")]
+        self.assertEqual(sorted(marks), marks)
+        # counts and nothing else: no share, no score, no ranking of the versions
+        section = summary[summary.index("### 판단 방식 동시 기록"):summary.index("## 8. 전달")]
+        self.assertIn("HOLD_DISCARD", section)
+        for word in FORBIDDEN:
+            self.assertNotIn(word, section)
+        rows = self.csv_rows("out/entries.csv")
+        self.assertEqual(["", "", "shadow_mismatch;shadow_end_mismatch", "shadow_mismatch", "", "variant_missing;no_worker_start;no_record"],
+                         [r["flags"] for r in rows])
+        self.assertEqual([("HOLD_ALERT", "150.4"), ("HOLD_ALERT", "50.4"), ("HOLD_ALERT", "300.4"), ("ALERT_NOW", "0.9"), ("", ""), ("HOLD_OPEN", "")],
+                         [(r["end_steps60"], r["end_s_steps60"]) for r in rows])
+
+    def test_the_summary_tells_the_ends_by_the_answers(self):
+        log, regions = self.story()
+        self.run_all(log)
+        self.assertNotIn("네 방식의 결말", (self.root / "out" / "summary.md").read_text(encoding="utf-8"))  # no answers yet
+        keys = {r["region_id"]: r["entry_key"] for r in self.csv_rows("out/keys.local.csv")}
+        a2, a, b, c, f, d = (keys[rid] for rid in regions)
+        # T0 is 17:00:00. The first ride's alert would have come at 17:00:50 under steps60: before 17:01:40, after 17:00:30.
+        answers = {a2: ("버스", "17:01:40"), a: ("버스", "17:00:30"), b: ("지하철", ""), c: ("걷기", ""), f: ("걷기", ""), d: ("서있기", "")}
+        sheet = self.csv_rows("labels.csv")
+        for row in sheet:
+            row["scenario"], row["alight_at"] = answers[row["entry_key"]]
+        with open(self.root / "labels.csv", "w", encoding="utf-8-sig", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=A.LABEL_COLUMNS)
+            w.writeheader()
+            w.writerows(sheet)
+        code, _ = self.run_all()
+        self.assertEqual(0, code)
+        summary = (self.root / "out" / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("| 방식 | 정답 | 내리기 전 알림 | 내린 뒤 알림 | 알림(하차 시각 없음) | 알림 없음(버림) | 안 끝남 |\n|---|---|---|---|---|---|---|\n"
+                      "| steps60 | 버스 | 1 | 1 | 0 | 0 | 0 |\n| activity | 버스 | 2 | 0 | 0 | 0 | 0 |\n"
+                      "| activity-poll | 버스 | 2 | 0 | 0 | 0 | 0 |\n| hybrid | 버스 | 0 | 0 | 0 | 2 | 0 |\n"
+                      "| steps60 | 지하철 | 0 | 0 | 1 | 0 | 0 |\n| activity | 지하철 | 0 | 0 | 1 | 0 | 0 |\n"
+                      "| activity-poll | 지하철 | 0 | 0 | 0 | 0 | 1 |\n| hybrid | 지하철 | 0 | 0 | 0 | 0 | 1 |\n", summary)
+        # the walk without anything recorded next to it (f) is in no cell
+        self.assertIn("| 방식 | 정답 | 알림 | 알림 없음(버림) | 안 끝남 |\n|---|---|---|---|---|\n"
+                      "| steps60 | 걷기 | 1 | 0 | 0 |\n| activity | 걷기 | 1 | 0 | 0 |\n| activity-poll | 걷기 | 1 | 0 | 0 |\n| hybrid | 걷기 | 0 | 0 | 1 |\n"
+                      "| steps60 | 서있기 | 0 | 0 | 1 |\n| activity | 서있기 | 1 | 0 | 0 |\n| activity-poll | 서있기 | 1 | 0 | 0 |\n| hybrid | 서있기 | 0 | 0 | 1 |\n",
+                      summary)
+        # a sub-section of section 10, after the table of what the app did
+        marks = [summary.index(h) for h in ("## 10. 정답 라벨", "버전 × 정답 × 판단 경로", "### 네 방식의 결말 × 정답", "버스·지하철.", "걷기·서있기.",
+                                            "## 11. 품질 경고")]
+        self.assertEqual(sorted(marks), marks)
+        self.assertIn("| steps60 | 버스 | 0 | 2 | 0 |\n", summary)  # the real table next to it is as it was: both rides ended in a real alert
+        part = summary[summary.index("### 네 방식의 결말 × 정답"):summary.index("## 11. 품질 경고")]
+        for word in FORBIDDEN:
+            self.assertNotIn(word, part)
+        # the plain rule, edge included: an alert at the very moment of alighting is not before it
+        row = {"scenario": "버스", "alight_ms": T0 + 50_400, "received_ms": T0, "end_steps60": "HOLD_ALERT", "end_s_steps60": 50.4,
+               "end_hybrid": "HOLD_CUT", "end_s_hybrid": None, "end_activity": None, "end_s_activity": None}
+        self.assertEqual(("내린 뒤 알림", "안 끝남", None), tuple(A.end_against_answer(row, v) for v in ("steps60", "hybrid", "activity")))
+        self.assertEqual("내리기 전 알림", A.end_against_answer({**row, "alight_ms": T0 + 50_401}, "steps60"))
+        self.assertEqual("알림(하차 시각 없음)", A.end_against_answer({**row, "alight_ms": None}, "steps60"))
+        self.assertEqual("알림", A.end_against_answer({**row, "scenario": "걷기", "alight_ms": None}, "steps60"))
+        self.assertEqual("알림 없음(버림)", A.end_against_answer({**row, "end_steps60": "HOLD_DISCARD"}, "steps60"))
+        self.assertEqual(["안 끝남"] * 4, [A.end_against_answer({**row, "end_steps60": k}, "steps60") for k in ("HOLD_OPEN", "HOLD_LOST", "HOLD_CUT", "NO_HOLD")])
+
+    def test_one_kind_of_answer_alone_has_one_table(self):
+        log, regions = self.story()
+        self.run_all(log)
+        sheet = self.csv_rows("labels.csv")
+        for row in sheet:
+            row["scenario"] = "걷기"
+        with open(self.root / "labels.csv", "w", encoding="utf-8-sig", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=A.LABEL_COLUMNS)
+            w.writeheader()
+            w.writerows(sheet)
+        self.run_all()
+        summary = (self.root / "out" / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("### 네 방식의 결말 × 정답", summary)
+        self.assertIn("| steps60 | 걷기 | 4 | 0 | 1 |\n| activity | 걷기 | 5 | 0 | 0 |\n| activity-poll | 걷기 | 4 | 0 | 1 |\n| hybrid | 걷기 | 0 | 2 | 3 |\n", summary)
+        self.assertNotIn("내리기 전", summary)
+        self.assertNotIn("| 서있기 |", summary)
+
+    def test_the_time_to_an_alert_is_binned_at_its_edges(self):
+        self.assertEqual(["15초 이하", "15초 이하", "1분 이하", "1분 이하", "3분 이하", "3분 이하", "5분 이하", "5분 이하", "5분 초과"],
+                         [A.end_bin(s) for s in (0.0, 15.0, 15.1, 60.0, 60.1, 180.0, 180.1, 300.0, 300.1)])
+        self.assertEqual(["15초 이하", "1분 이하", "3분 이하", "5분 이하", "5분 초과"], A.END_BIN_ORDER)
+
+    def test_the_types_are_known_and_an_outcome_the_tool_does_not_know_is_listed_not_dropped(self):
+        new = ("shadow_hold", "shadow_recheck", "shadow_alert", "shadow_drop", "shadow_error")
+        self.assertEqual({"동시 기록"}, {A.CATEGORY[t] for t in new})
+        self.assertEqual(new, A.SHADOW_HOLD_TYPES)
+        self.assertEqual(("shadow_entry", "shadow_step_check") + new, A.SHADOW_TYPES)
+        self.assertEqual([{"alert", "recheck", "drop"}, {"would_alert"}, {"expired", "outside_recheck_range", "switched_off"},
+                          {"store", "read", "schedule", "pass"}], [A.KNOWN_OUTCOMES[t] for t in new[1:]])
+        self.assertNotIn("shadow_hold", A.KNOWN_OUTCOMES)  # the reasons of a hold are an open set
+        self.assertEqual(A.KNOWN_OUTCOMES["vehicle_recheck"], A.KNOWN_OUTCOMES["shadow_recheck"])
+        log = Log()
+        a, b, c = (region(f"b{i}", 1) for i in range(1, 4))
+        for i, rid in enumerate((a, b, c)):
+            log.received(f"e{i}", rid, i * 10).shadow(f"e{i}", i * 10 + 0.3, WALK).shadow_hold(f"e{i}", rid, i * 10 + 0.4, outcome="some_new_reason")
+        log.shadow_recheck("e0", a, 60, "maybe").shadow_alert("e0", a, 61, outcome="sent")
+        log.shadow_drop("e1", b, 70, "vanished").shadow_error(80, "boom").shadow_error(81, "pass").shadow_error(82, "schedule")
+        self.run_all(log)
+        summary = (self.root / "out" / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("모르는 outcome: shadow_alert=sent(1), shadow_drop=vanished(1), shadow_error=boom(1), shadow_recheck=maybe(1)\n", summary)
+        self.assertIn("모르는 type: 없음", summary)
+        self.assertIn("- 가상 보류 처리 오류(`shadow_error`): boom 1번, pass 1번, schedule 1번 (", summary)
+        self.assertIn("| steps60 | 0 | 1 | 1 | 1 | 0 | 0 | 0 |\n", summary)  # the lines still end their holds: an alert, a drop, one open
+        self.assertIn("(짝 없는 줄): 0줄 (", summary)
+
+    def test_only_a_shadow_error_still_says_what_there_is(self):
+        log = Log()
+        r = region("b1", 1)
+        log.received("e1", r, 0).start("e1", 0.1).request("e1", r, 0.2).result("e1", r, 0.3).shadow_error(5, "store")
+        self.run_all(log)
+        summary = (self.root / "out" / "summary.md").read_text(encoding="utf-8")
+        self.assertNotIn("동시 기록 없음", summary)
+        self.assertIn("- 동시 기록이 있는 OS 이벤트: 0건 (진입 OS 이벤트 1건 중)", summary)
+        self.assertIn("- 가상 보류(`shadow_hold`) 0줄이 방식별 묶음 0개로 합쳐짐", summary)
+        self.assertIn("| steps60 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |", summary)
+        self.assertIn("- 가상 보류 처리 오류(`shadow_error`): store 1번 (", summary)
+        self.assertEqual({""}, {self.csv_rows("out/entries.csv")[0][c] for c in END_CELLS})
 
 
 class MotionReports(Case):
@@ -1371,6 +1864,32 @@ class Output(Case):
                 self.assertNotIn(secret, text, f"{secret} in {rel}")
         self.assertIn("secretbrand", (self.root / "out" / "keys.local.csv").read_text(encoding="utf-8-sig"))
 
+    def test_nothing_private_from_the_shadow_holds_either(self):
+        log, a, b = self.sample()  # two regions of one brand: one group
+        other = region("secretbrand", 424244)
+        log.shadow("e1", 0.15, WALK).shadow("e2", 100.15, WALK)
+        log.shadow_hold("e1", a, 0.18, "steps60").shadow_hold("e2", b, 100.18, "steps60")
+        log.shadow_hold("e1", a, 0.18, "hybrid").shadow_hold("e2", b, 100.18, "activity", "no_target", "none")
+        log.shadow_recheck("e2", b, 160.2, "recheck", motion="steps=180;counting=61s;rate=78.69;fix_age=3s;acc=8;speed=6.14;dist=420m")
+        log.shadow_close("e2", b, 340.2).shadow_drop("e1", a, 400, "switched_off", "hybrid").shadow_error(500, "store")
+        log.shadow_alert("e7", other, 600)                                         # a line without its hold
+        log.shadow_hold("e8", other, 700).shadow_close("e8", other, 760, drop="expired")  # a hold of an entry that is not in the log
+        self.run_all(log)
+        rows = self.csv_rows("out/entries.csv")
+        self.assertEqual([("HOLD_ALERT", "340.2", "HOLD_CUT", ""), ("HOLD_ALERT", "240.2", "NO_HOLD", "")],
+                         [(r["end_steps60"], r["end_s_steps60"], r["end_hybrid"], r["end_s_hybrid"]) for r in rows])
+        self.assertEqual(("ALERT_NOW", "0.2"), (rows[1]["end_activity"], rows[1]["end_s_activity"]))  # by its no_target line
+        summary = (self.root / "out" / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("- 가상 보류(`shadow_hold`) 4줄이 방식별 묶음 3개로 합쳐짐", summary)
+        self.assertIn("(짝 없는 줄): 1줄", summary)
+        for rel in ("out/entries.csv", "out/summary.md", "out/motion_reports.csv", "labels.csv"):
+            text = (self.root / rel).read_text(encoding="utf-8-sig")
+            for secret in ("12.345678", "98.765432", "secretbrand", "424242", "424243", "424244", SHADOW_WORKER, "420m", "dist=", "fix_age"):
+                self.assertNotIn(secret, text, f"{secret} in {rel}")
+        keys = (self.root / "out" / "keys.local.csv").read_text(encoding="utf-8-sig")
+        self.assertIn("secretbrand", keys)
+        self.assertNotIn("424244", keys)  # the local key file maps entries, and these lines have none
+
     def test_entry_keys_do_not_change_when_more_log_arrives(self):
         log, a, b = self.sample()
         self.run_all(log)
@@ -1426,6 +1945,8 @@ class Labels(Case):
         summary = (self.root / "out" / "summary.md").read_text(encoding="utf-8")
         self.assertIn("라벨 있음 2건, 없음 0건", summary)
         self.assertIn("| activity | 버스 | 1 | 0 |", summary)
+        self.assertNotIn("네 방식의 결말", summary)  # no shadow end on any labelled entry: the section is as it was
+        self.assertIn("| steps60 | 서있기 | 0 | 1 |\n\n## 11. 품질 경고", summary)
 
     def test_the_sheet_follows_the_entries_and_keeps_what_the_user_wrote(self):
         log = self.entry_log()

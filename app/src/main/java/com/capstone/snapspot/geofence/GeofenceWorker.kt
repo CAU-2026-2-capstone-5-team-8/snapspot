@@ -12,7 +12,6 @@ import com.capstone.snapspot.R
 import com.capstone.snapspot.SnapSpotApp
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.EntryAction
-import com.capstone.snapspot.core.PendingAlert
 import com.capstone.snapspot.core.RECHECK_DELAY_MS
 import com.capstone.snapspot.core.REFRESH_ID
 import com.capstone.snapspot.core.SPEED_WAIT_EVENT
@@ -21,8 +20,8 @@ import com.capstone.snapspot.core.StepCheckPlan
 import com.capstone.snapspot.core.TimedPos
 import com.capstone.snapspot.core.atLeast
 import com.capstone.snapspot.core.averageSpeed
-import com.capstone.snapspot.core.brandKeyOfRegion
 import com.capstone.snapspot.core.forEntry
+import com.capstone.snapspot.core.heldAlert
 import com.capstone.snapspot.core.isBranchRegion
 import com.capstone.snapspot.core.speedWaitLine
 import com.capstone.snapspot.core.speedWaitOutcome
@@ -32,8 +31,13 @@ import com.capstone.snapspot.core.motion.MotionInputs
 import com.capstone.snapspot.core.motion.MotionPolicy
 import com.capstone.snapspot.core.motion.MotionReading
 import com.capstone.snapspot.core.motion.SHADOW_ENTRY_EVENT
+import com.capstone.snapspot.core.motion.SHADOW_ERROR_EVENT
+import com.capstone.snapspot.core.motion.needsEnqueue
 import com.capstone.snapspot.core.motion.readingFor
+import com.capstone.snapspot.core.motion.scheduled
 import com.capstone.snapspot.core.motion.shadowEntries
+import com.capstone.snapspot.core.motion.shadowHoldPlans
+import com.capstone.snapspot.core.motion.withHold
 import com.capstone.snapspot.diagnostics.Trace
 import com.capstone.snapspot.location.currentFix
 import com.capstone.snapspot.location.evidence
@@ -88,6 +92,9 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             // Described at the time it was read, so that this line and the variant's shadow line say the same.
             if (entering) trace = trace.copy(variant = variant.id, motion = motion.describe(inputs?.readAtMs ?: System.currentTimeMillis()))
             if (inputs != null) recordShadow(c, trace, speed, trailSpeed, inputs)
+            // Before the regions are gone through: whatever becomes of the real alert below, every variant that would
+            // have held it has its shadow hold by then. A worker that runs again only folds the same holds in again.
+            if (inputs != null) holdShadows(c, trace, ids, speed, trailSpeed, inputs)
             var outcome = WorkOutcome.SUCCESS
             var failureReason: String? = null
             for (regionId in ids) {
@@ -238,6 +245,65 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
     }
 
     /**
+     * The shadow holds of this entry (`core/motion/ShadowHolds.kt`): every variant whose rules would have held the
+     * alert gets a hold of its own for each region, stored apart from the real ones, and one `shadow_hold` line. The
+     * holds are stored first and the lines written after, so a line always has its hold. Then the shadow recheck is
+     * scheduled when the stored book asks for it ([scheduleShadowIfNeeded]).
+     *
+     * Only a record: no alert is sent or held for real here, and limits and cooldowns are not looked at (an entry the
+     * real path skips still gets its shadow holds). It reads nothing new: the inputs are the entry's, and the regions'
+     * positions come from where the real hold finds them ([targetOf]). It never takes the shadow lock: a recheck may
+     * be holding that while it waits for a position, and an entry must not wait for it.
+     *
+     * Nothing that goes wrong here may reach the worker's own `catch`: the work would run again and the alert would
+     * come late or twice. So whatever is thrown, errors included, ends here with one `shadow_error` line (`store`, or
+     * `schedule` when only the scheduling failed), and the entry goes on. Only a cancelled worker stops here.
+     */
+    private suspend fun holdShadows(
+        c: AppContainer, trace: Trace, ids: Array<out String>, speed: Float?, trailSpeed: Float?, inputs: MotionInputs,
+    ) {
+        try {
+            val now = System.currentTimeMillis()
+            val plans = shadowHoldPlans(ids.toList(), speed, trailSpeed, inputs, now, trace) { targetOf(c, it, trace.attemptId) }
+            if (plans.isEmpty()) return
+            val (before, after) = c.shadowHolds.update { book ->
+                val held = plans.fold(book) { b, plan -> plan.hold?.let { b.withHold(plan.variantId, it, now, plan.delayMs) } ?: b }
+                if (held.needsEnqueue(now)) held.scheduled() else held
+            }
+            for (plan in plans) c.history.record(plan.record.type, plan.record.trace, plan.record.outcome)
+            try {
+                scheduleShadowIfNeeded(applicationContext, before, after, now)
+            } catch (_: Exception) {
+                // The holds are stored: the next entry or step check that finds no job for them enqueues it again.
+                c.history.record(SHADOW_ERROR_EVENT, Trace(reason = "shadow", workerId = id.toString()), "schedule")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            try {
+                c.history.record(SHADOW_ERROR_EVENT, Trace(reason = "shadow", workerId = id.toString()), "store")
+            } catch (_: Throwable) {
+                // The alert matters more than this record.
+            }
+        }
+    }
+
+    /**
+     * Where a region's branch or place is, or null when it is not known. A branch is looked up in the window of the
+     * registration the event belongs to (`attemptId`), then in the current window; a place among the saved places.
+     * The real hold and the shadow holds both ask here, so they hold the same spot.
+     */
+    private fun targetOf(c: AppContainer, id: String, attemptId: String?): Coords? =
+        if (isBranchRegion(id)) {
+            val b = listOfNotNull(c.registration.state.value.latest, c.registration.state.value.previous)
+                .firstOrNull { it.id == attemptId }?.window?.branches?.get(id)
+                ?: c.repo.window.value?.branches?.get(id)
+            b?.let { Coords(it.latitude, it.longitude) }
+        } else {
+            c.repo.places.value.firstOrNull { it.id == id }?.let { Coords(it.latitude, it.longitude) }
+        }
+
+    /**
      * Passing by in a vehicle (or arriving slowly, to check steps): keep the alert for when the user gets off
      * nearby. `steps` starts the step window the recheck compares against; `stepCheck`: that window's first check is
      * due in `delayMs`, and not before. False if the target is unknown.
@@ -246,18 +312,9 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         c: AppContainer, id: String, trace: Trace, steps: Long?, delayMs: Long, reason: String, stepCheck: Boolean,
     ): Boolean {
         val now = System.currentTimeMillis()
-        val stepAt = if (steps != null) now else null
-        val checkAt = if (stepCheck) now + delayMs else null
-        val p = if (isBranchRegion(id)) {
-            val b = listOfNotNull(c.registration.state.value.latest, c.registration.state.value.previous)
-                .firstOrNull { it.id == trace.attemptId }?.window?.branches?.get(id)
-                ?: c.repo.window.value?.branches?.get(id) ?: return false
-            PendingAlert(id, brandKeyOfRegion(id), b.latitude, b.longitude, now, stepBase = steps, stepAt = stepAt, stepCheckAt = checkAt)
-        } else {
-            val place = c.repo.places.value.firstOrNull { it.id == id } ?: return false
-            PendingAlert(id, id, place.latitude, place.longitude, now, stepBase = steps, stepAt = stepAt, stepCheckAt = checkAt)
-        }
-        c.pending.add(p.copy(trace = trace.copy(location = null)))
+        val at = targetOf(c, id, trace.attemptId) ?: return false
+        val p = heldAlert(id, at.latitude, at.longitude, now, steps, if (stepCheck) delayMs else null, trace.copy(location = null))
+        c.pending.add(p)
         c.history.record("vehicle_hold", trace, reason)
         // KEEP: a check that is already scheduled stays, so a second hold may be looked at a little later than `delayMs`.
         RecheckWorker.schedule(applicationContext, ExistingWorkPolicy.KEEP, delayMs)

@@ -21,6 +21,7 @@ import com.capstone.snapspot.data.LastFixStore
 import com.capstone.snapspot.data.PendingStore
 import com.capstone.snapspot.data.RegionNames
 import com.capstone.snapspot.data.SettingsStore
+import com.capstone.snapspot.data.ShadowHoldStore
 import com.capstone.snapspot.data.SuggestionCache
 import com.capstone.snapspot.data.TasteCategories
 import com.capstone.snapspot.data.TasteDislikes
@@ -125,6 +126,15 @@ class AppContainer(ctx: Context) {
 
     /** One look at the held alerts at a time, whether the recheck worker or the step check service does it. */
     val recheckLock = Mutex()
+
+    /** Every variant's shadow holds (core/motion/ShadowHolds.kt): a debug record, never alerted. Touches no file until used. */
+    val shadowHolds = ShadowHoldStore(dir)
+
+    /**
+     * One look at the shadow holds at a time, whether their recheck worker, the speed probe service or the debug
+     * switch does it. The geofence worker never takes it: adding a hold must not wait for a recheck's position.
+     */
+    val shadowLock = Mutex()
 
     /** What the debug screen's one-minute service test found last (null before the first one); lost with the process. */
     val stepServiceProbe = MutableStateFlow<StepProbe?>(null)

@@ -41,6 +41,7 @@ import com.capstone.snapspot.core.stepProbe
 import com.capstone.snapspot.data.ActivityState
 import com.capstone.snapspot.diagnostics.Trace
 import com.capstone.snapspot.geofence.StepCheckService
+import com.capstone.snapspot.geofence.stopShadowHolds
 import com.capstone.snapspot.ui.components.BigTitle
 import com.capstone.snapspot.ui.components.Card
 import com.capstone.snapspot.ui.components.IconTap
@@ -48,6 +49,7 @@ import com.capstone.snapspot.ui.components.QuietButton
 import com.capstone.snapspot.ui.theme.SnapColors
 import com.capstone.snapspot.ui.theme.SnapSpace
 import com.capstone.snapspot.ui.theme.SnapType
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -87,11 +89,23 @@ class DebugViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Whether every variant's decision is recorded at an entry, not only the running one's (core/motion/Shadow.kt).
      * The OS is asked again right away: with it on, both kinds of reports are needed, whichever variant runs.
+     *
+     * Turning it off also ends the shadow holds that are still open (core/motion/ShadowHolds.kt): each gets a last
+     * line saying so, and their recheck is cancelled. That may wait for a recheck that is running. This scope has no
+     * handler for exceptions, so nothing may escape here: what is left undone is ended by the next shadow recheck,
+     * which finds the switch off.
      */
     fun setShadowVariants(on: Boolean) {
         viewModelScope.launch {
-            c.settings.setShadowVariants(on)
-            c.applyMotionMode()
+            try {
+                c.settings.setShadowVariants(on)
+                c.applyMotionMode()
+                if (!on) stopShadowHolds(getApplication(), c)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The switch shows what was stored; a record that could not be ended must not take the screen down.
+            }
         }
     }
 
@@ -259,6 +273,8 @@ fun DebugScreen(vm: DebugViewModel, onBack: () -> Unit) {
                     }
                     Text(
                         "켜면 근처에 들어올 때마다 네 방식이 각각 어떻게 판단했을지를 기록에 남겨요. 실제 알림은 위에서 고른 방식만 보내요. " +
+                            "알림을 미룬 뒤 어떻게 끝났을지(알림 또는 버림)도 방식마다 기록해요. 기록만 하고 알림은 보내지 않아요. " +
+                            "미룬 알림이 있는 동안에는 몇 분마다 위치를 한 번 더 확인해요. 끄면 기록 중이던 것은 거기서 끝나요. " +
                             "켜 둔 동안에는 OS 활동 보고를 전환 알림과 1분 주기 두 가지 다 받아요. " +
                             "1분 뒤 걸음 수는 '진입 때 GPS 속도 기록'이 켜져 있어야 남아요. 실제 사용자 앱에서는 동작하지 않아요.",
                         style = SnapType.meta,

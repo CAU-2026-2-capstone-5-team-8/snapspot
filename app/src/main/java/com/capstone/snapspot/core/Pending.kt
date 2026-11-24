@@ -55,6 +55,24 @@ data class PendingAlert(
 
 enum class PendingDecision { ALERT, RECHECK, DROP }
 
+/**
+ * The held alert for a region entered at `now`: what the geofence worker stores when it holds, and what a shadow
+ * hold is made of (`core/motion/ShadowHolds.kt`), so that both are the same thing.
+ * `latitude`, `longitude`: where the place or branch is. `steps`: the step counter read at the entry (it starts the
+ * step window), or null. `stepCheckInMs`: how long until this hold's first step check, or null when it has none (a
+ * hold by speed or by the OS state). `trace`: stored for correlation; the caller passes one without a position.
+ */
+fun heldAlert(
+    regionId: String, latitude: Double, longitude: Double, now: Long,
+    steps: Long?, stepCheckInMs: Long?, trace: Trace?,
+): PendingAlert = PendingAlert(
+    regionId = regionId,
+    group = if (isBranchRegion(regionId)) brandKeyOfRegion(regionId) else regionId,
+    latitude = latitude, longitude = longitude, since = now, trace = trace,
+    stepBase = steps, stepAt = if (steps != null) now else null,
+    stepCheckAt = stepCheckInMs?.let { now + it },
+)
+
 /** Steps per minute that count as walking. A bus shakes the sensor into a few steps, never this many. */
 const val STEP_WALK_PER_MIN = 10f
 

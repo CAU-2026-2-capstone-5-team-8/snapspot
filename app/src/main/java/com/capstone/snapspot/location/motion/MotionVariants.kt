@@ -45,8 +45,11 @@ class MotionVariants(
      * (`core/motion/Shadow.kt`). The steps first and the clock after them, as the `hybrid` source does: reading the
      * counter can take a moment, and the OS states are aged against the time they are read at.
      * `readAll().readingFor(id)` is what `build(id).source.read()` gives at that moment.
+     *
+     * `steps`: the step counter to read. The entry reads the real one; the shadow rechecks
+     * (`core/motion/ShadowHolds.kt`) read their own, so that they do not keep the real one switched on.
      */
-    suspend fun readAll(): MotionInputs {
+    suspend fun readAll(steps: StepSource = this.steps): MotionInputs {
         val s = steps.read()
         val now = clock()
         return MotionInputs(

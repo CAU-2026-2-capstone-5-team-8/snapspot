@@ -77,13 +77,16 @@ CATEGORY = {
     "motion_report": "OS 활동 보고", "motion_register": "OS 활동 보고",
     "step_probe": "진단", "step_service": "진단", "speed_probe": "진단", "speed_wait": "진단",
     "shadow_entry": "동시 기록", "shadow_step_check": "동시 기록",
+    "shadow_hold": "동시 기록", "shadow_recheck": "동시 기록", "shadow_alert": "동시 기록", "shadow_drop": "동시 기록",
+    "shadow_error": "동시 기록",
     "plan_created": "등록·인프라", "registration_attempt": "등록·인프라", "registration_result": "등록·인프라",
     "remove_request": "등록·인프라", "remove_result": "등록·인프라", "add_request": "등록·인프라",
     "registration_invalidated": "등록·인프라", "refresh_no_fix": "등록·인프라", "branch_search_failed": "등록·인프라",
 }
 
 # Closed sets of `outcome` per type; a value outside the set is listed, never dropped. Types with open sets
-# (hold reasons, suppress reasons, errors; shadow_entry for its `hold:<reason>`) are absent on purpose.
+# (hold reasons, suppress reasons, errors; shadow_entry for its `hold:<reason>`, shadow_hold for its hold reasons)
+# are absent on purpose.
 KNOWN_OUTCOMES = {
     "geofence_received": {"enter", "exit", "other"},
     "vehicle_recheck": {"alert", "recheck", "drop"},
@@ -98,6 +101,10 @@ KNOWN_OUTCOMES = {
     "speed_probe": {"started", "finished", "no_fix", "interrupted", "refused"},
     "speed_wait": {"got", "timeout"},
     "shadow_step_check": {"walking", "few", "unknown", "interrupted"},
+    "shadow_recheck": {"alert", "recheck", "drop"},
+    "shadow_alert": {"would_alert"},
+    "shadow_drop": {"expired", "outside_recheck_range", "switched_off"},
+    "shadow_error": {"store", "read", "schedule", "pass"},
     "worker_start": {"geofence", "recheck", "resync"},
     "worker_result": {"success", "retry", "failure", "cancelled"},
 }
@@ -124,6 +131,8 @@ ENTRY_COLUMNS = [
     "shadow_steps60", "shadow_activity", "shadow_activity_poll", "shadow_hybrid", "judged_speed_mps", "trail_speed_mps",
     "shadow_step_count", "trans_activity", "trans_age_s", "trans_prev_activity", "trans_since_s", "poll_activity", "poll_age_s",
     "step60_outcome", "step60_per_min",
+    "end_steps60", "end_s_steps60", "end_activity", "end_s_activity", "end_activity_poll", "end_s_activity_poll",
+    "end_hybrid", "end_s_hybrid",
     "flags", "scenario", "alight_ms", "note",
 ]
 
@@ -147,9 +156,33 @@ WAIT_COLUMNS = {"waited": "wait_s", "speed": "wait_speed_mps", "sacc": "wait_spe
 # line per version (`trace.variant`: whose decision the line is, not the version that ran for real) and, a minute
 # later, one shadow_step_check line for the OS event. They are kept out of every count of what the app really did.
 # The versions and the column each one's decision goes to: keep in step with MOTION_VARIANTS and Shadow.kt's tables.
-SHADOW_TYPES = ("shadow_entry", "shadow_step_check")
+#
+# The holds every version would have kept (core/motion/ShadowHolds.kt): a version that holds at an entry gets a shadow
+# hold per region (shadow_hold; outcome `no_target` when the region's place or branch was not found: nothing is held
+# then and the real path alerts at once). Each version's shadow holds are rechecked with its own rules
+# (shadow_recheck) until it would have alerted (shadow_alert) or the hold ended without an alert (shadow_drop;
+# `switched_off`: the record was turned off with the hold still open). No alert is ever sent from there, and limits
+# and cooldowns are not looked at. shadow_error: something on that path failed.
+SHADOW_HOLD_TYPES = ("shadow_hold", "shadow_recheck", "shadow_alert", "shadow_drop", "shadow_error")
+SHADOW_TYPES = ("shadow_entry", "shadow_step_check") + SHADOW_HOLD_TYPES
 SHADOW_COLUMNS = {"steps60": "shadow_steps60", "activity": "shadow_activity", "activity-poll": "shadow_activity_poll",
                   "hybrid": "shadow_hybrid"}
+SHADOW_NO_TARGET = "no_target"        # ShadowHolds.kt SHADOW_NO_TARGET
+SHADOW_SWITCHED_OFF = "switched_off"  # ShadowHolds.kt SHADOW_SWITCHED_OFF
+# Where each version's end goes: (what became of the entry under that version, seconds from the OS event to it).
+END_COLUMNS = {"steps60": ("end_steps60", "end_s_steps60"), "activity": ("end_activity", "end_s_activity"),
+               "activity-poll": ("end_activity_poll", "end_s_activity_poll"), "hybrid": ("end_hybrid", "end_s_hybrid")}
+# ALERT_NOW: the version alerted at the entry (or the target was not found). HOLD_ALERT / HOLD_DISCARD: its shadow hold
+# ended in an alert / without one. HOLD_OPEN: still held when the log ends. HOLD_LOST: no end although the log goes on
+# for more than 30 minutes. HOLD_CUT: the record was switched off. NO_HOLD: the version's shadow_entry line says it
+# held, and there is no shadow_hold for the region (a build from before the shadow holds).
+END_ORDER = ["ALERT_NOW", "HOLD_ALERT", "HOLD_DISCARD", "HOLD_OPEN", "HOLD_LOST", "HOLD_CUT", "NO_HOLD"]
+END_ALERTS = ("ALERT_NOW", "HOLD_ALERT")
+END_COMPARED = ("ALERT_NOW", "HOLD_ALERT", "HOLD_DISCARD")  # the ends a shadow end and a real one are compared on
+# How long after the OS event the alert would have come. 15 s: an entry that alerts at once may first wait up to
+# ENTRY_SPEED_WAIT_MS for a GPS speed.
+END_BINS = (("15초 이하", 15), ("1분 이하", 60), ("3분 이하", 180), ("5분 이하", 300))
+END_BIN_ORDER = [name for name, _ in END_BINS] + ["5분 초과"]
 
 
 # ----------------------------------------------------------------------------------------------- small helpers
@@ -749,6 +782,114 @@ def build_episodes(events):
     return episodes, stray
 
 
+def build_shadow_episodes(events, log_end=0):
+    """The shadow holds (core/motion/ShadowHolds.kt), folded the way real holds are (build_episodes), once per version:
+    the shadow_hold lines of one version (trace.variant) and one group are one hold, which ends at a shadow_alert
+    (`alert`) or a shadow_drop (`discard`; `cut` for `switched_off`). A hold more than 30 minutes after the first one
+    starts a new episode (the old one is `replaced`). A shadow_hold that says `no_target` held nothing and is left out.
+    Lines written in the same millisecond keep the order of the file.
+
+    Returns (episodes, stray, repeated). `stray`: the recheck, alert and drop lines without an open hold. `repeated`:
+    those of them that carry the ids of the line that last ended their version's hold of that group: the app writes
+    its lines before it stores the result, so a process that died in between writes them again.
+    Each episode has `path`: HOLD_ALERT, HOLD_DISCARD, HOLD_CUT, or for one without an end HOLD_OPEN (the log ends
+    within 30 minutes of the first hold) or HOLD_LOST (it goes on for longer)."""
+    by_key = defaultdict(list)
+    for e in events:
+        if e["type"] in ("shadow_recheck", "shadow_alert", "shadow_drop") or (
+                e["type"] == "shadow_hold" and e.get("outcome") != SHADOW_NO_TARGET):
+            by_key[(tr(e).get("variant"), group_of(tr(e).get("regionId")))].append(e)
+    episodes, stray, repeated = [], 0, 0
+    for (variant, g), evs in by_key.items():
+        cur, closed = None, None  # the open episode; the ids of the line that ended the last one
+        for e in evs:
+            t = e["type"]
+            if t == "shadow_hold":
+                if cur is not None and e["timeMs"] - cur["since"] > PENDING_MAX_MS:
+                    cur["end"] = "replaced"
+                    episodes.append(cur)
+                    cur = None
+                if cur is None:
+                    cur = {"variant": variant, "group": g, "since": e["timeMs"], "holds": [e], "rechecks": [],
+                           "closing": None, "end": None}
+                    closed = None
+                else:
+                    cur["holds"].append(e)
+            elif cur is None:
+                stray += 1
+                if closed is not None and key_of(e) == closed:
+                    repeated += 1
+            elif t == "shadow_recheck":
+                cur["rechecks"].append(e)
+            else:
+                cur["closing"] = e
+                cur["end"] = "alert" if t == "shadow_alert" else "cut" if e.get("outcome") == SHADOW_SWITCHED_OFF else "discard"
+                episodes.append(cur)
+                cur, closed = None, key_of(e)
+        if cur is not None:
+            cur["end"] = "open"
+            episodes.append(cur)
+    episodes.sort(key=lambda ep: (ep["since"], ep["holds"][0]["_n"]))
+    for ep in episodes:
+        ep["path"] = {"alert": "HOLD_ALERT", "discard": "HOLD_DISCARD", "cut": "HOLD_CUT"}.get(ep["end"]) or (
+            "HOLD_OPEN" if ep["end"] == "open" and log_end - ep["since"] <= PENDING_MAX_MS else "HOLD_LOST")
+    return episodes, stray, repeated
+
+
+def shadow_end(line, holds, episode_of):
+    """What became of one entry row under one version: (one of END_ORDER, when in epoch ms), or (None, None).
+    `line`: the version's shadow_entry line in the row's bundle (None without one). `holds`: the version's shadow_hold
+    lines of the row's (OS event, region), in time order. `episode_of`: line number of a shadow_hold -> its episode.
+
+    The holds looked at are those of the worker that wrote `line` (the same attempt id). When there is none and the
+    line does not say `alert_now`, or there is no line, all of them are. A hold that held something gives its
+    episode's end, timed by the line that ended it (no time for an episode that did not end in an alert or a drop).
+    Only `no_target` holds: the real path alerts at once then, so ALERT_NOW at that line's time. No hold: ALERT_NOW at
+    the line's time when the line says `alert_now`; NO_HOLD when it says the version held (`check_steps`,
+    `hold:<reason>`); nothing for an outcome this tool does not know, and nothing without a line."""
+    mine = holds
+    if line is not None:
+        attempt = tr(line).get("attemptId")
+        mine = [h for h in holds if tr(h).get("attemptId") == attempt]
+        if not mine and line.get("outcome") != "alert_now":
+            mine = holds
+    kept = [h for h in mine if h.get("outcome") != SHADOW_NO_TARGET]
+    if kept:
+        ep = episode_of[kept[0]["_n"]]
+        return ep["path"], (ep["closing"]["timeMs"] if ep["path"] in ("HOLD_ALERT", "HOLD_DISCARD") else None)
+    if mine:
+        return "ALERT_NOW", mine[0]["timeMs"]
+    outcome = line.get("outcome") if line is not None else None
+    if outcome == "alert_now":
+        return "ALERT_NOW", line["timeMs"]
+    if outcome == "check_steps" or (isinstance(outcome, str) and outcome.startswith("hold:")):
+        return "NO_HOLD", None
+    return None, None
+
+
+def end_bin(seconds):
+    """The END_BIN_ORDER name for a time from the OS event to an alert."""
+    return next((name for name, limit in END_BINS if seconds <= limit), END_BIN_ORDER[-1])
+
+
+def end_against_answer(row, variant):
+    """One version's end of a labelled entry row, as the answer needs it told (None when the version has no end
+    there). An alert on a bus or subway ride is told by when it would have come (`received_ms` + `end_s_*`) against
+    the alighting time; one on a ride without an alighting time is counted by itself. Whatever did not end in an
+    alert or a drop (HOLD_OPEN, HOLD_LOST, HOLD_CUT, NO_HOLD) is `안 끝남`."""
+    kind_col, seconds_col = END_COLUMNS[variant]
+    kind, seconds = row[kind_col], row[seconds_col]
+    if kind is None:
+        return None
+    if kind in END_ALERTS:
+        if row["scenario"] not in VEHICLES:
+            return "알림"
+        if row["alight_ms"] is None or seconds is None:
+            return "알림(하차 시각 없음)"
+        return "내리기 전 알림" if row["received_ms"] + round(seconds * 1000) < row["alight_ms"] else "내린 뒤 알림"
+    return "알림 없음(버림)" if kind == "HOLD_DISCARD" else "안 끝남"
+
+
 def delivery_of(notifs):
     """(class, reason) from the notification events of one alert attempt."""
     results = [n for n in notifs if n["type"] == "notification_result"]
@@ -797,6 +938,7 @@ def build_entries(events, offset_h=9):
     waits = defaultdict(list)   # OS event id -> its speed_wait records, in time order
     shadows = defaultdict(list)      # OS event id -> its shadow_entry lines, in time order
     step_checks = defaultdict(list)  # OS event id -> its shadow_step_check lines, in time order
+    shadow_holds = defaultdict(list)  # (OS event id, region id, version) -> its shadow_hold lines, in time order
     chain = defaultdict(list)
     reg_times, reg_reasons = defaultdict(list), defaultdict(list)  # region id -> its successful registrations, in time order
     enters, other_received = [], Counter()
@@ -821,6 +963,8 @@ def build_entries(events, offset_h=9):
             shadows[trc["eventId"]].append(e)
         elif t == "shadow_step_check" and trc.get("eventId"):
             step_checks[trc["eventId"]].append(e)
+        elif t == "shadow_hold":
+            shadow_holds[key_of(e) + (trc.get("variant"),)].append(e)
         elif t in ("vehicle_hold", "vehicle_recheck", "vehicle_settled", "vehicle_discarded", "hold_skipped",
                    "notification_request", "notification_suppressed", "notification_result"):
             chain[key_of(e)].append(e)
@@ -863,6 +1007,11 @@ def build_entries(events, offset_h=9):
         age_min = (log_end - ep["since"]) / 60000
         ep["path"] = {"alert": "HOLD_ALERT", "discard": "HOLD_DISCARD"}.get(ep["end"]) or (
             "HOLD_OPEN" if ep["end"] == "open" and age_min <= PENDING_MAX_MS / 60000 else "HOLD_LOST")
+
+    # The shadow holds, per version. An entry row is tied to them by its shadow_hold lines alone (OS event, region,
+    # version); the recheck, alert and drop lines reach a row through the episode those holds are in.
+    shadow_episodes, shadow_stray, shadow_repeated = build_shadow_episodes(events, log_end)
+    shadow_ep_of_hold = {h["_n"]: ep for ep in shadow_episodes for h in ep["holds"]}
 
     siblings = defaultdict(set)
     group_siblings = defaultdict(set)
@@ -914,6 +1063,12 @@ def build_entries(events, offset_h=9):
         # The steps counted in the minute after this OS event (shadow_step_check): one line per OS event, its last.
         check_outcome, check = step_check_by_event.get(eid, (None, {}))
         row.update(step60_outcome=check_outcome, step60_per_min=check.get("rate"))
+        # What became of this entry under every version (the shadow holds), and how long after the OS event. Rows
+        # folded into one hold share its end, each timed from its own OS event.
+        for v, (kind_col, seconds_col) in END_COLUMNS.items():
+            kind, at = shadow_end(shadow.get(v), shadow_holds.get((eid, rid, v), []), shadow_ep_of_hold)
+            row[kind_col] = kind
+            row[seconds_col] = None if at is None else round((at - row["received_ms"]) / 1000, 1)
         times = reg_times.get(rid, [])
         i = bisect.bisect_right(times, e["timeMs"])
         if i:
@@ -981,6 +1136,12 @@ def build_entries(events, offset_h=9):
         if (own is not None and row["decision_path"] != "NO_RECORD"
                 and shadow_differs(own.get("outcome"), row["decision_path"], row["hold_reason"])):
             flags.append("shadow_mismatch")
+        # The shadow end of the version that ran for real against the real end. Only an alert at once, an alert after
+        # a hold and a drop are compared: a step check that was skipped, an end that is not in the log (on either
+        # side), a hold cut by the switch and an entry without a shadow end say nothing either way.
+        virtual = row[END_COLUMNS[variant][0]] if variant in END_COLUMNS else None
+        if virtual in END_COMPARED and row["decision_path"] in END_COMPARED and virtual != row["decision_path"]:
+            flags.append("shadow_end_mismatch")
         row["flags"] = ";".join(flags)
         entries.append(row)
 
@@ -999,8 +1160,14 @@ def build_entries(events, offset_h=9):
         row["group"] = labels["group"].setdefault(grp, f"G{len(labels['group']) + 1:02d}")
         row["received_local"] = local_str(row["received_ms"], offset_h)
         row["decided_local"] = local_str(row["decided_ms"], offset_h)
+    # The shadow hold lines that reach no entry row: a shadow_hold whose (OS event, region) has none, and the recheck,
+    # alert and drop lines of an episode none of whose holds has one.
+    loose = sum(1 for lines in shadow_holds.values() for h in lines if key_of(h) not in seen_keys)
+    loose += sum(len(ep["rechecks"]) + (0 if ep["closing"] is None else 1) for ep in shadow_episodes
+                 if not any(key_of(h) in seen_keys for h in ep["holds"]))
     extras = {"stray_chain_events": stray, "duplicate_entry_keys": duplicate_keys, "other_received": other_received,
-              "log_end_ms": log_end}
+              "log_end_ms": log_end,
+              "shadow": {"episodes": shadow_episodes, "stray": shadow_stray, "repeated": shadow_repeated, "loose": loose}}
     return entries, episodes, extras
 
 
@@ -1404,27 +1571,34 @@ def summarize(events, bad, entries, episodes, extras, motion_rows, merge_info, d
 
     # 7-3. the decisions recorded side by side: what every version would have done at an entry (shadow_entry) and the
     # steps counted in the minute after it (shadow_step_check). Counted per OS event (the entry rows repeat an OS
-    # event once per region), by the event's last bundle and its last step line. Counts only: nothing is judged here.
+    # event once per region), by the event's last bundle and its last step line. Then what became of each version's
+    # shadow holds (shadow_hold, shadow_recheck, shadow_alert, shadow_drop, shadow_error), counted per entry row.
+    # Counts only: nothing is judged here.
     add("### 판단 방식 동시 기록")
     add("")
     shadow_records, check_records = defaultdict(list), defaultdict(list)
+    hold_lines = []  # every line of the shadow holds
     for e in events:
-        if e["type"] in SHADOW_TYPES:
-            (shadow_records if e["type"] == "shadow_entry" else check_records)[tr(e).get("eventId")].append(e)
-    if not shadow_records and not check_records:
+        if e["type"] == "shadow_entry":
+            shadow_records[tr(e).get("eventId")].append(e)
+        elif e["type"] == "shadow_step_check":
+            check_records[tr(e).get("eventId")].append(e)
+        elif e["type"] in SHADOW_HOLD_TYPES:
+            hold_lines.append(e)
+    if not shadow_records and not check_records and not hold_lines:
         add("- 동시 기록 없음")
     else:
         add('디버그 빌드는 개발자 설정의 "네 방식 판단 함께 기록"이 켜져 있으면 진입마다 네 방식의 진입 판단을 방식마다 한 줄씩 남긴다(`shadow_entry`). '
             f"약 {SPEED_PROBE_WINDOW_MS // 1000}초 뒤에는 그동안 센 걸음을 한 줄 남긴다(`shadow_step_check`). 실제 알림은 고른 방식 하나만 보낸다. "
             "여기서는 OS 이벤트 단위로 센다(지점 행 단위가 아니다). 한 이벤트에 묶음이 여럿이면 마지막 묶음만, 걸음 줄이 여럿이면 마지막 줄만 센다. "
-            "보류 뒤의 결말(재확인)은 실제 방식 것만 있다.")
+            "보류 뒤의 결말은 방식마다 가상 보류로 따라간다. 가상 보류는 알림을 보내지 않고 알림 한도도 보지 않는다.")
         add("")
         entry_events = list(dict.fromkeys(e["_eid"] for e in entries))  # every OS event with an entry row, once
         bundles = [shadow_bundle(shadow_records[eid]) for eid in entry_events if eid in shadow_records]
         add(f"- 동시 기록이 있는 OS 이벤트: {len(bundles)}건 (진입 OS 이벤트 {len(entry_events)}건 중)")
         known = set(entry_events)
         loose = sum(len(records) for by_event in (shadow_records, check_records)
-                    for eid, records in by_event.items() if eid not in known)
+                    for eid, records in by_event.items() if eid not in known) + extras["shadow"]["loose"]
         if loose:
             add(f"- 진입 줄이 없는 OS 이벤트의 동시 기록 {loose}줄은 세지 않음")
         decided = Counter((v, str(line.get("outcome"))) for bundle in bundles for v, line in bundle.items())
@@ -1451,6 +1625,41 @@ def summarize(events, bad, entries, episodes, extras, motion_rows, merge_info, d
         mismatched = sum(1 for e in entries if "shadow_mismatch" in (e["flags"] or ""))
         add(f"- 실제 방식의 줄과 실제 동작이 다른 진입(`shadow_mismatch`): {mismatched}건 "
             "(지점 행 단위. 대상 지점을 찾지 못해 보류가 되지 않은 진입은 다르게 보일 수 있다)")
+        # What became of every version's shadow holds. Per entry row: a hold belongs to a region, not to an OS event.
+        if not hold_lines:
+            add("- 가상 보류 기록 없음")
+        else:
+            sh = extras["shadow"]
+            held = [e for e in hold_lines if e["type"] == "shadow_hold"]
+            no_target = sum(1 for e in held if e.get("outcome") == SHADOW_NO_TARGET)
+            add(f"- 가상 보류(`shadow_hold`) {len(held) - no_target}줄이 방식별 묶음 {len(sh['episodes'])}개로 합쳐짐 "
+                f"(같은 방식 안에서 같은 브랜드·같은 장소의 보류는 하나). 대상 지점을 찾지 못한 `{SHADOW_NO_TARGET}` {no_target}줄은 보류가 아니라 바로 알림")
+            add("")
+            add("방식 × 가상 결말 (진입 행 수). `ALERT_NOW` 바로 알림, `HOLD_ALERT` 보류 뒤 알림, `HOLD_DISCARD` 보류 뒤 버림, "
+                f"`HOLD_OPEN` 보류 중에 기록이 끝남, `HOLD_LOST` 결말 줄 없이 {PENDING_MAX_MS // 60000}분이 지남, `HOLD_CUT` 기록 스위치를 꺼서 끊김, "
+                "`NO_HOLD` 보류로 판단했는데 그 지점의 가상 보류 줄이 없음(이 기능이 없던 빌드의 기록). "
+                "그 방식의 동시 기록 줄이 없는 진입은 어느 칸에도 들어가지 않는다.")
+            add("")
+            ends = Counter((v, e[kind_col]) for e in entries for v, (kind_col, _) in END_COLUMNS.items())
+            add(md_table(["방식"] + END_ORDER, [[v] + [ends[(v, k)] for k in END_ORDER] for v in END_COLUMNS]))
+            add("")
+            add("방식 × 알림까지 걸린 시간 (진입 행 수). 진입을 받은 시각부터 그 방식이 알렸을 시각까지이고, `ALERT_NOW`와 `HOLD_ALERT`인 진입만 넣는다. "
+                "한 묶음에 합쳐진 진입은 저마다 자기 진입 시각부터 잰다. "
+                f"바로 알리는 진입도 GPS 속도를 최대 {ENTRY_SPEED_WAIT_MS // 1000}초 기다리므로 첫 구간은 {END_BINS[0][1]}초까지다.")
+            add("")
+            took = Counter((v, end_bin(e[seconds_col])) for e in entries for v, (kind_col, seconds_col) in END_COLUMNS.items()
+                           if e[kind_col] in END_ALERTS and e[seconds_col] is not None)
+            add(md_table(["방식"] + END_BIN_ORDER, [[v] + [took[(v, b)] for b in END_BIN_ORDER] for v in END_COLUMNS]))
+            add("")
+            add(f"- 열린 가상 보류 없이 나온 재확인·알림·버림 줄(짝 없는 줄): {sh['stray']}줄 "
+                f"(그중 끝난 묶음의 마지막 줄과 같은 보류의 줄 {sh['repeated']}줄: 결과를 저장하기 전에 프로세스가 죽으면 같은 줄이 다시 쓰인다)")
+            errors = Counter(e.get("outcome") for e in hold_lines if e["type"] == "shadow_error")
+            add("- 가상 보류 처리 오류(`shadow_error`): " + (", ".join(f"{o} {c}번" for o, c in sorted(errors.items(), key=str)) if errors else "없음")
+                + " (`store` 저장, `read` 값 읽기, `schedule` 예약, `pass` 재확인)")
+            end_mismatched = sum(1 for e in entries if "shadow_end_mismatch" in (e["flags"] or "").split(";"))
+            add(f"- 실제 방식의 가상 결말이 실제 결말과 다른 진입(`shadow_end_mismatch`): {end_mismatched}건 "
+                "(지점 행 단위. 바로 알림·보류 뒤 알림·보류 뒤 버림끼리만 비교한다. 걸음 확인 생략, 결말이 기록에 없는 보류, "
+                "스위치로 끊긴 보류는 비교하지 않는다)")
     add("")
 
     # 8. delivery
@@ -1507,6 +1716,29 @@ def summarize(events, bad, entries, episodes, extras, motion_rows, merge_info, d
         rows = [[v, s] + [sum(1 for e in labeled if vname(e["variant"]) == v and e["scenario"] == s and e["decision_path"] == p) for p in paths]
                 for v, s in keys]
         add(md_table(["버전", "정답"] + paths, rows))
+        # The shadow ends against the answers: per version, whatever version ran for real at the entry.
+        ended = [e for e in labeled if any(e[kind_col] is not None for kind_col, _ in END_COLUMNS.values())]
+        if ended:
+            add("")
+            add("### 네 방식의 결말 × 정답")
+            add("")
+            add("방식마다 가상 결말(`end_*` 열)을 정답별로 센다(진입 행 수). 그 방식의 가상 결말이 없는 진입은 넣지 않는다. "
+                "가상 보류는 알림 한도를 보지 않으므로 실제로 뜬 알림 수와는 다르다. "
+                "`안 끝남`은 `HOLD_OPEN`·`HOLD_LOST`·`HOLD_CUT`·`NO_HOLD`를 합친 수다.")
+            told = Counter((v, e["scenario"], end_against_answer(e, v)) for e in ended for v in END_COLUMNS)
+            for names, columns, note in (
+                (VEHICLES, ["내리기 전 알림", "내린 뒤 알림", "알림(하차 시각 없음)", "알림 없음(버림)", "안 끝남"],
+                 "버스·지하철. 그 방식이 알렸을 시각(진입을 받은 시각 + `end_s_*`)이 하차 시각보다 앞이면 내리기 전, 아니면 내린 뒤다. "
+                 "하차 시각을 적지 않은 진입의 알림은 따로 센다."),
+                ([s for s in SCENARIOS if s not in VEHICLES], ["알림", "알림 없음(버림)", "안 끝남"], "걷기·서있기."),
+            ):
+                rows = [[v, s] + [told[(v, s, c)] for c in columns] for s in names for v in END_COLUMNS
+                        if any(told[(v2, s, c)] for v2 in END_COLUMNS for c in columns)]
+                if rows:
+                    add("")
+                    add(note)
+                    add("")
+                    add(md_table(["방식", "정답"] + columns, rows))
     add("")
 
     # 11. quality
