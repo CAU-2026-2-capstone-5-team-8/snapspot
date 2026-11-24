@@ -27,6 +27,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -341,6 +343,19 @@ private fun MeterRow(label: String, count: String, tone: Color, muted: Boolean =
         Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(tone))
         Text(label, style = SnapType.body.copy(color = if (muted) SnapColors.muted else SnapColors.ink), modifier = Modifier.weight(1f))
         Text(count, style = SnapType.label.copy(color = if (muted) SnapColors.muted else SnapColors.ink, fontWeight = FontWeight.Bold))
+    }
+}
+
+/** A round check: filled when on, with its place in the order when [number] is given. */
+@Composable
+fun CheckMark(on: Boolean, number: Int? = null, size: Dp = 28.dp) {
+    Box(
+        Modifier.size(size).clip(CircleShape).background(if (on) SnapColors.ink else SnapColors.surface)
+            .then(if (on) Modifier else Modifier.border(1.5.dp, SnapColors.ink2, CircleShape)),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (on && number != null) Text("$number", style = SnapType.label.copy(color = SnapColors.lime))
+        else if (on) Icon(Icons.Filled.Check, contentDescription = null, tint = SnapColors.lime, modifier = Modifier.size(16.dp))
     }
 }
 

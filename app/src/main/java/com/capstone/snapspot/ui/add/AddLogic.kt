@@ -5,11 +5,15 @@ import com.capstone.snapspot.core.Candidate
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.Extract
 import com.capstone.snapspot.core.KakaoApi
+import com.capstone.snapspot.core.ShareRead
+import com.capstone.snapspot.core.SharedPlace
 import com.capstone.snapspot.core.isDate
 import com.capstone.snapspot.core.model.Branch
 import com.capstone.snapspot.core.model.Coupon
 import com.capstone.snapspot.core.model.Place
+import com.capstone.snapspot.core.savedIn
 import com.capstone.snapspot.core.searchPlace
+import com.capstone.snapspot.core.toPlace
 import kotlin.coroutines.cancellation.CancellationException
 
 val RADII = listOf(100, 200, 300, 500)
@@ -45,8 +49,44 @@ data class Draft(
     val readError: String? = null,
     /** Coupons only: the gift card number read from the barcode on the phone. */
     val barcode: String? = null,
+    /** Places received through a QR code or a link, confirmed together; null for everything else. */
+    val shared: SharedImport? = null,
 ) {
     val hasPhoto: Boolean get() = imageUri.isNotEmpty()
+}
+
+/** Received places and which of them (by position) the user takes. [course]: they are in visiting order. */
+data class SharedImport(val places: List<SharedPlace>, val course: Boolean, val picked: Set<Int>) {
+    fun toggle(i: Int) = copy(picked = if (i in picked) picked - i else picked + i)
+}
+
+/** What a code holds, ready to confirm: places not saved yet start out picked. */
+fun sharedImport(share: ShareRead.Places, saved: List<Place>) = SharedImport(
+    share.places, share.course, share.places.indices.filter { share.places[it].savedIn(saved) == null }.toSet(),
+)
+
+/**
+ * What confirming [import] does. [add]: the places to save. [ids]: every received place the user ends up with, in
+ * the received order, whether new or saved before, so a shared course can be opened with them.
+ */
+data class ImportPlan(val add: List<Place>, val ids: List<String>)
+
+fun planImport(import: SharedImport, saved: List<Place>, now: Long): ImportPlan {
+    val add = mutableListOf<Place>()
+    val ids = mutableListOf<String>()
+    import.places.forEachIndexed { i, p ->
+        // The same place twice in one code is also saved once.
+        val mine = p.savedIn(saved + add)
+        if (mine != null) ids += mine.id
+        else if (i in import.picked) p.toPlace("p_${(now + i).toString(36)}", now).let { add += it; ids += it.id }
+    }
+    return ImportPlan(add, ids.distinct())
+}
+
+/** Puts what a QR code holds into a draft: places to confirm, or why they cannot be read. */
+fun Draft.withShare(share: ShareRead, saved: List<Place>): Draft = when (share) {
+    is ShareRead.Places -> copy(stage = Stage.READY, shared = sharedImport(share, saved))
+    else -> copy(stage = Stage.READY, readError = "공유 QR을 읽지 못했어요\n${shareErrorMessage(share)}")
 }
 
 /** At most this many screenshots at once: each one is a Gemini call. */
@@ -66,6 +106,9 @@ data class Batch(
     /** 1-based, for "2 / 5". */
     val position: Int get() = index + 1
     val done: Boolean get() = index >= drafts.size
+
+    /** Move on after saving the places of the code at [at] in batch [of]; a batch that has moved on since stays where it is. */
+    fun afterImport(of: Long, at: Int, added: Int) = if (id == of && index == at) copy(index = index + 1, places = places + added) else this
 
     /** Move on after saving a "place" or "coupon", or skipping (null). */
     fun next(saved: String?) = copy(

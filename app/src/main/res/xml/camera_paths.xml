@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <cache-path name="camera_images" path="camera/" />
+    <!-- The QR picture the user chose to send (image/QrImage.kt). -->
+    <cache-path name="shared_qr" path="qr/" />
 </paths>

@@ -49,4 +49,21 @@ class BatchTest {
         assertEquals("기프티콘 2장을 저장했어요", batchSummary(batch(2).next("coupon").next("coupon")))
         assertEquals("저장한 것이 없어요", batchSummary(batch(2).next(null).next(null)))
     }
+
+    @Test
+    fun `importing a code's places counts each of them`() {
+        val b = batch(2)
+        val done = b.afterImport(b.id, 0, 3).next("place")
+        assertEquals(4, done.places)
+        assertEquals(true, done.done)
+    }
+
+    @Test
+    fun `an import finishing twice, or after the batch moved on or was replaced, moves nothing`() {
+        val b = batch(3)
+        val once = b.afterImport(b.id, 0, 2)
+        assertEquals(1, once.index)
+        assertEquals(once, once.afterImport(b.id, 0, 2), "the same import again")
+        assertEquals(once, once.afterImport(b.id + 1, 1, 2), "another batch")
+    }
 }

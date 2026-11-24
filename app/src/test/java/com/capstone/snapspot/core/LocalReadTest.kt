@@ -101,4 +101,44 @@ class LocalReadTest {
         assertTrue(needsImage(ex("place", isPlace = true)))
         assertFalse(needsImage(ex("place", name = "어니언 성수", isPlace = true)))
     }
+
+    @Test
+    fun `a QR code of shared places is read on the phone, whatever else is in the photo`() {
+        val link = shareLink(listOf(place(id = "a", kakaoId = "1")), course = false)
+        val plan = planRead(page("채팅방", "010-1234-5678", "받은 선물 스타벅스 유효기간 2026.12.31", barcodes = listOf(Barcode(Box(0, 0, 9, 9), "912345678901"), Barcode(Box(0, 0, 9, 9), link))))
+        assertEquals(ReadRoute.SHARE, plan.route)
+        assertEquals("", plan.text, "nothing to send")
+        assertEquals(1, (plan.share as ShareRead.Places).places.size)
+        assertNull(plan.barcode)
+    }
+
+    @Test
+    fun `a damaged SnapSpot code is not sent to be read as a picture either`() {
+        val plan = planRead(page("SnapSpot 장소 3곳", barcodes = listOf(Barcode(Box(0, 0, 9, 9), "snapspot://import?v=1&d=AAAA"))))
+        assertEquals(ReadRoute.SHARE, plan.route)
+        assertEquals(ShareRead.Broken, plan.share)
+    }
+
+    @Test
+    fun `any other QR code changes nothing`() {
+        val lines = arrayOf("이번 주말 성수동 팝업", "서울 성동구 연무장길 45")
+        val qr = listOf(Barcode(Box(0, 0, 9, 9), "https://example.com/popup"))
+        assertEquals(ReadRoute.TEXT, planRead(page(*lines, barcodes = qr)).route)
+        assertNull(planRead(page(*lines, barcodes = qr)).share)
+    }
+
+    @Test
+    fun `a photo of the share screen with an unreadable code is not sent`() {
+        val plan = planRead(page("코스 공유", "받는 사람은 SnapSpot의 카메라나 갤러리로 이 OR을 넣으면 돼요.", "이름, 주소, 위치, 분류, 종료일, 알림 반경만 담겨요. 사진, 메모, 기프티콘은 담", "기지 않아요.", "1 연무장길 파스타", "서울 성동구 성수동2가"))
+        assertEquals(ReadRoute.SHARE, plan.route)
+        assertEquals(ShareRead.Broken, plan.share)
+        assertEquals("", plan.text)
+    }
+
+    @Test
+    fun `posts that mention sharing, QR codes or a gallery are read as usual`() {
+        for (line in listOf("QR을 찍으면 성수동 팝업 사전예약", "갤러리로 변신한 성수동 창고 카페", "카메라나 갤러리로 인증샷을 올려 주세요 성수 팝업", "기프티콘은 담당자에게 문의해 주세요")) {
+            assertEquals(ReadRoute.TEXT, planRead(page(line, "서울 성동구 연무장길 45")).route, line)
+        }
+    }
 }

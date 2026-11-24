@@ -2,6 +2,7 @@ package com.capstone.snapspot.ui.add
 
 import com.capstone.snapspot.core.Candidate
 import com.capstone.snapspot.core.Coords
+import com.capstone.snapspot.core.SharedPlace
 import com.capstone.snapspot.core.model.Extracted
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -82,5 +83,13 @@ class QuickSaveTest {
         assertEquals(true, pasteableClip(true, now - 60_000, now))
         assertEquals(false, pasteableClip(false, now - 60_000, now))
         assertEquals(false, pasteableClip(true, now - CLIP_FRESH_MS - 1, now))
+    }
+
+    @Test
+    fun `received places are never saved without the user`() {
+        val shared = SharedImport(listOf(SharedPlace("어니언 성수", "", "카페", 37.54, 127.05, 200, null, "k1")), course = false, picked = setOf(0))
+        assertEquals(Quick.Review, quickDecision(place.copy(shared = shared), "p1", 0, emptyList(), emptyList()))
+        assertEquals("공유받은 장소가 있어요", reviewNotice(1, received = true).first)
+        assertEquals("확인이 필요한 사진이 2장 있어요", reviewNotice(2, received = false).first)
     }
 }

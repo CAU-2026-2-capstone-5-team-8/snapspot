@@ -7,14 +7,20 @@ import android.graphics.Matrix
 import android.net.Uri
 import androidx.core.graphics.scale
 import androidx.exifinterface.media.ExifInterface
+import com.capstone.snapspot.core.ShareRead
+import com.capstone.snapspot.core.readShare
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
 
-/** A screenshot copied into app storage. Only [ShotReader] decides what of it leaves the phone. */
-data class PreparedShot(val fileUri: String)
+/**
+ * A screenshot copied into app storage. Only [ShotReader] decides what of it leaves the phone.
+ * [share]: the SnapSpot QR code found in a large photo before it was scaled down (image/ShareCodes.kt), also after a
+ * restart (image/ShareNote.kt).
+ */
+data class PreparedShot(val fileUri: String, val share: ShareRead? = null)
 
 /** Copies a picked or captured image into app storage upright and at most 1024px wide. */
 object Screenshots {
@@ -26,10 +32,20 @@ object Screenshots {
     fun ownCopy(ctx: Context, uri: Uri): PreparedShot? {
         if (uri.scheme != "file") return null
         val file = File(uri.path ?: return null).canonicalFile
-        return PreparedShot(uri.toString()).takeIf { file.parentFile == dir(ctx).canonicalFile && file.isFile }
+        if (file.parentFile != dir(ctx).canonicalFile || !file.isFile) return null
+        return PreparedShot(uri.toString(), readShareNote(file))
     }
 
-    suspend fun prepare(ctx: Context, uri: Uri): PreparedShot = ownCopy(ctx, uri) ?: withContext(Dispatchers.IO) {
+    /** Deletes a copy this app made that nothing saved refers to (the photo of a shared-places code). */
+    fun discard(ctx: Context, fileUri: String) {
+        val copy = ownCopy(ctx, Uri.parse(fileUri)) ?: return
+        val file = File(Uri.parse(copy.fileUri).path ?: return)
+        runCatching { file.delete() }
+        runCatching { deleteShareNote(file) }
+    }
+
+    suspend fun prepare(ctx: Context, uri: Uri): PreparedShot = withContext(Dispatchers.IO) {
+        ownCopy(ctx, uri)?.let { return@withContext it }
         try {
             val orientation = runCatching {
                 ctx.contentResolver.openInputStream(uri).use { stream ->
@@ -38,6 +54,7 @@ object Screenshots {
             }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             ctx.contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
+            val link = ShareCodes.find(bounds.outWidth, bounds.outHeight) { ctx.contentResolver.openInputStream(uri) }
             val rotated = orientation in setOf(ExifInterface.ORIENTATION_TRANSPOSE, ExifInterface.ORIENTATION_ROTATE_90, ExifInterface.ORIENTATION_TRANSVERSE, ExifInterface.ORIENTATION_ROTATE_270)
             val width = if (rotated) bounds.outHeight else bounds.outWidth
             var sample = 1
@@ -60,8 +77,10 @@ object Screenshots {
                 scaled.recycle()
             }
             val dir = dir(ctx).apply { mkdirs() }
-            val file = File(dir, "${UUID.randomUUID()}.jpg").apply { writeBytes(bytes) }
-            PreparedShot(Uri.fromFile(file).toString())
+            val file = File(dir, "${UUID.randomUUID()}.jpg")
+            link?.let { writeShareNote(file, it) }
+            file.writeBytes(bytes)
+            PreparedShot(Uri.fromFile(file).toString(), link?.let(::readShare))
         } finally {
             // A camera result is temporary. Gallery/shared images belong to their original provider.
             CameraPhotos.discard(ctx, uri)

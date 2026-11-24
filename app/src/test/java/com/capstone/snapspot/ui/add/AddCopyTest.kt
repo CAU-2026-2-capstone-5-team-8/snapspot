@@ -49,4 +49,13 @@ class AddCopyTest {
         assertEquals("응답이 너무 늦어요. 잠시 뒤 다시 찾아 주세요.", searchErrorMessage(SocketTimeoutException("timeout")))
         assertEquals("장소를 찾지 못했어요. 잠시 뒤 다시 찾아 주세요.", searchErrorMessage(IllegalStateException("카카오 검색 실패 (401): …")))
     }
+
+    @Test
+    fun `the import button says how many it saves`() {
+        assertEquals("3곳 저장", importButton(3, course = true))
+        assertEquals("코스 보기", importButton(0, course = true))
+        assertEquals("저장할 곳을 골라 주세요", importButton(0, course = false))
+        assertEquals("받은 장소 2곳을 저장했어요", importSummary(2))
+        assertEquals("새로 저장한 곳이 없어요", importSummary(0))
+    }
 }

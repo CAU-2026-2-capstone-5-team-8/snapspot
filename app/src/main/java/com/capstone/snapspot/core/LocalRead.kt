@@ -9,6 +9,9 @@ import com.capstone.snapspot.core.model.Extracted
 
 /** Where a screenshot is read, from most to least private. */
 enum class ReadRoute {
+    /** A SnapSpot QR code of shared places (core/ShareCode.kt); nothing is sent. */
+    SHARE,
+
     /** Rules on the phone; nothing is sent. */
     LOCAL,
 
@@ -29,6 +32,8 @@ data class ReadPlan(
     val masked: Int,
     /** The gift card number read from its barcode on the phone, if any. Never sent. */
     val barcode: String? = null,
+    /** What the QR code holds when [route] is SHARE. */
+    val share: ShareRead? = null,
 )
 
 /** Below this many letters and digits, text alone is not enough to read the screenshot. */
@@ -94,7 +99,21 @@ fun giftCode(page: OcrPage): String? = page.barcodes.firstNotNullOfOrNull { b ->
     b.value?.replace(Regex("""[\s-]"""), "")?.takeIf { GIFT_CODE.matches(it) }
 }
 
+/** Words of SnapSpot's own share screen and the picture it sends (ui/share/ShareScreen.kt), as [normalizeName] leaves them. */
+private val SHARE_WORDS = listOf("snapspot의카메라나갤러리", "알림반경만담겨요", "기프티콘은담기지않아요", "qr이미지보내기", "앱의갤러리로넣어")
+
+/** Whether [text] comes from a photo of SnapSpot's share screen, whatever the code itself looks like. */
+fun looksLikeShare(text: String): Boolean = normalizeName(text).let { t -> SHARE_WORDS.any { it in t } }
+
 fun planRead(page: OcrPage, minTextChars: Int = MIN_TEXT_CHARS): ReadPlan {
+    // Shared places decide everything else: whatever is around the code in the photo is not read or sent.
+    page.barcodes.firstNotNullOfOrNull { b -> b.value?.let(::readShare) }?.let { share ->
+        return ReadPlan(ReadRoute.SHARE, text = "", local = null, masked = 0, share = share)
+    }
+    // The code is too blurred to read but its screen is not: the names on it are someone's places, not a post to send.
+    if (looksLikeShare(page.lines.joinToString(" ") { it.text })) {
+        return ReadPlan(ReadRoute.SHARE, text = "", local = null, masked = 0, share = ShareRead.Broken)
+    }
     val text = redactedText(page)
     val masked = piiCount(page)
     val barcode = giftCode(page)

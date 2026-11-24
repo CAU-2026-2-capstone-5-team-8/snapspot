@@ -2,6 +2,7 @@ package com.capstone.snapspot.core
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class BundlesTest {
@@ -91,5 +92,31 @@ class BundlesTest {
     fun `fallback name uses the place nearest the center`() {
         val b = bundles(listOf(at("a", 0.0, name = "가"), at("b", 100.0, name = "나"), at("c", 200.0, name = "다")), NOW).single()
         assertEquals("나 근처", fallbackBundleName(b))
+    }
+
+    /** [north] degrees north of a fixed spot; 0.001 is about 111m. */
+    private fun northOf(id: String, north: Double) = place(id = id, latitude = 37.54 + north, longitude = 127.05)
+
+    @Test
+    fun `received places are a course only when three of them are near each other`() {
+        val near = listOf(northOf("r1", 0.0), northOf("r2", 0.001), northOf("r3", 0.002))
+        val far = northOf("r4", 0.2)
+        assertEquals(setOf("r1", "r2", "r3"), receivedNeighborhood(near + far, listOf("r1", "r2", "r3", "r4"), NOW))
+        assertNull(receivedNeighborhood(near + far, listOf("r1", "r2", "r4"), NOW), "two near and one far")
+    }
+
+    @Test
+    fun `places saved before do not make a course of the received ones`() {
+        val mine = listOf(northOf("m1", 0.001), northOf("m2", 0.002), northOf("m3", 0.003))
+        val received = listOf(northOf("r1", 0.0), northOf("r2", 0.2), northOf("r3", 0.4))
+        assertNull(receivedNeighborhood(mine + received, received.map { it.id }, NOW))
+    }
+
+    @Test
+    fun `with more places saved, one neighborhood still holds the received ones`() {
+        val mine = listOf(northOf("m1", 0.004), northOf("m2", 0.008))
+        val received = listOf(northOf("r1", 0.0), northOf("r2", 0.001), northOf("r3", 0.002))
+        val group = receivedNeighborhood(mine + received, received.map { it.id }, NOW)!!
+        assertTrue(bundles(mine + received, NOW).any { b -> b.places.map { it.id }.containsAll(group) })
     }
 }

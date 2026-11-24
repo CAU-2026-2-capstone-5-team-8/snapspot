@@ -54,6 +54,7 @@ import com.capstone.snapspot.core.model.Place
 import com.capstone.snapspot.core.nearbyBranches
 import com.capstone.snapspot.core.nearbyCouponStops
 import com.capstone.snapspot.core.needsMapSearch
+import com.capstone.snapspot.core.receivedNeighborhood
 import com.capstone.snapspot.core.routeCouponStops
 import com.capstone.snapspot.core.selectedRoutePlaces
 import com.capstone.snapspot.core.stopsOf
@@ -84,11 +85,14 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** net: Android "Google Location Accuracy". When it is off, the OS drops every geofence. */
 data class Perms(val notif: Boolean = false, val fg: Boolean = false, val bg: Boolean = false, val net: Boolean = true) {
@@ -514,6 +518,20 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     fun openBundleFor(placeId: String) {
         val item = bundles.value.firstOrNull { b -> b.bundle.places.any { it.id == placeId } }
         if (item == null) focusOn(placeId) else if (_openBundle.value != item.bundle.id) chooseRoutePlaces(item.bundle.id)
+    }
+
+    /**
+     * Opens a received course for confirming, its places in the sender's order. The places were just saved, so the
+     * neighborhood they belong to may take a moment; false when they are too few or too far apart to make one.
+     */
+    suspend fun openSharedCourse(ids: List<String>): Boolean {
+        val group = receivedNeighborhood(c.repo.places.value, ids, System.currentTimeMillis()) ?: return false
+        val item = withTimeoutOrNull(3_000) {
+            bundles.mapNotNull { list -> list.firstOrNull { b -> b.bundle.places.map { it.id }.containsAll(group) } }.first()
+        } ?: return false
+        closeRoute()
+        _routePicker.value = RoutePlaceRequest(item.bundle.id, ids.toSet(), ids)
+        return true
     }
 
     private fun follow(now: List<Bundle>) {

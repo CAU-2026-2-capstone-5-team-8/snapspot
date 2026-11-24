@@ -14,6 +14,7 @@ import com.capstone.snapspot.core.OcrLine
 import com.capstone.snapspot.core.OcrPage
 import com.capstone.snapspot.core.OcrWord
 import com.capstone.snapspot.core.ReadRoute
+import com.capstone.snapspot.core.ShareRead
 import com.capstone.snapspot.core.maskBoxes
 import com.capstone.snapspot.core.model.Extracted
 import com.capstone.snapspot.core.needsImage
@@ -36,11 +37,19 @@ class RedactionFailed(cause: Throwable) : Exception("on-device scan failed", cau
  * What reading one screenshot took: the answer, how it was read, how much was hidden, and the
  * gift card number read from its barcode on the phone (kept here, never sent).
  */
-data class ReadOutcome(val extracted: Extracted, val route: ReadRoute, val masked: Int, val barcode: String? = null)
+data class ReadOutcome(
+    val extracted: Extracted, val route: ReadRoute, val masked: Int, val barcode: String? = null,
+    /** Set when the picture is a SnapSpot QR code of shared places; [extracted] is then empty. */
+    val share: ShareRead? = null,
+)
+
+private val NOTHING = Extracted(
+    kind = "place", brand = "", benefit = "", isPlace = false, name = "", address = "", category = "", note = "", endDate = null,
+)
 
 /**
  * Reads a screenshot with as little leaving the phone as possible:
- * 1. ML Kit reads the text and barcodes (with their numbers) on the device.
+ * 1. ML Kit reads the text and barcodes (with their numbers) on the device. A SnapSpot QR code ends it here.
  * 2. Personal information is found (`core/Redact.kt`) and hidden.
  * 3. A gift card the rules can read is finished here; otherwise only the redacted text goes to
  *    Gemini, and the masked image only when the text is not enough.
@@ -51,6 +60,7 @@ class ShotReader(private val gemini: GeminiClient) {
     private val barcodes by lazy { BarcodeScanning.getClient() }
 
     suspend fun read(shot: PreparedShot): ReadOutcome {
+        shot.share?.let { return ReadOutcome(NOTHING, ReadRoute.SHARE, masked = 0, share = it) }
         val bitmap = withContext(Dispatchers.IO) {
             BitmapFactory.decodeFile(Uri.parse(shot.fileUri).path) ?: error("이미지를 열 수 없어요.")
         }
@@ -63,6 +73,7 @@ class ShotReader(private val gemini: GeminiClient) {
         }
         val plan = planRead(page)
         when (plan.route) {
+            ReadRoute.SHARE -> return ReadOutcome(NOTHING, ReadRoute.SHARE, plan.masked, share = plan.share)
             ReadRoute.LOCAL -> return ReadOutcome(plan.local!!, ReadRoute.LOCAL, plan.masked, plan.barcode)
             ReadRoute.TEXT -> {
                 val ex = gemini.extractText(plan.text)

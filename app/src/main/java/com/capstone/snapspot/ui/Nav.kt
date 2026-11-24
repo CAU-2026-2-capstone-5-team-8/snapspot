@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
@@ -38,28 +39,35 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.capstone.snapspot.core.MIN_ROUTE_PLACES
+import com.capstone.snapspot.core.ShareRead
+import com.capstone.snapspot.core.readShare
 import com.capstone.snapspot.image.CameraPhotos
 import com.capstone.snapspot.ui.add.AddScreen
 import com.capstone.snapspot.ui.add.AddViewModel
 import com.capstone.snapspot.ui.add.MAX_BATCH
 import com.capstone.snapspot.ui.add.SearchScreen
 import com.capstone.snapspot.ui.add.SearchViewModel
+import com.capstone.snapspot.ui.add.importSummary
 import com.capstone.snapspot.ui.add.pasteableClip
+import com.capstone.snapspot.ui.add.shareErrorMessage
 import com.capstone.snapspot.ui.coupon.CouponScreen
 import com.capstone.snapspot.ui.home.HomeScreen
 import com.capstone.snapspot.ui.home.HomeViewModel
 import com.capstone.snapspot.ui.settings.IntroDialog
 import com.capstone.snapspot.ui.settings.SettingsScreen
 import com.capstone.snapspot.ui.settings.SettingsViewModel
+import com.capstone.snapspot.ui.share.ShareScreen
 import com.capstone.snapspot.ui.status.StatusScreen
 import com.capstone.snapspot.ui.theme.SnapColors
 import com.capstone.snapspot.ui.theme.SnapShapes
 import com.capstone.snapspot.ui.theme.SnapType
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Screens: home (map + list), add, search (a place by name), status, settings, coupon/{id}. `deepLink` comes from tapped notifications
+ * Screens: home (map + list), add, search (a place by name), share (places as a QR code), status, settings, coupon/{id}. `deepLink` comes from tapped notifications
  * the 빠른 실행 widget (snapspot://add, route, map) and the app icon's shortcuts (add, camera), `shared` from images other apps shared to SnapSpot.
  */
 @Composable
@@ -71,6 +79,7 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
     val settingsVm: SettingsViewModel = viewModel()
     val prefs by settingsVm.settings.collectAsState()
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     var explainBackground by remember { mutableStateOf(false) }
     var missingKey by remember { mutableStateOf(false) }
     var askedOnce by rememberSaveable { mutableStateOf(false) }
@@ -239,6 +248,14 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
                 else Toast.makeText(ctx, "코스로 묶을 저장 장소가 아직 없어요.", Toast.LENGTH_LONG).show()
             }
             "map" -> nav.popBackStack("home", inclusive = false)
+            // A shared-places link: shown for confirming, never saved on its own.
+            "import" -> {
+                nav.popBackStack("home", inclusive = false)
+                when (val share = readShare(uri.toString())) {
+                    is ShareRead.Places -> { add.startShared(share); nav.navigate("add") { launchSingleTop = true } }
+                    else -> Toast.makeText(ctx, shareErrorMessage(share ?: ShareRead.Broken), Toast.LENGTH_LONG).show()
+                }
+            }
         }
         onDeepLinkHandled()
     }
@@ -265,6 +282,7 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
                 onStatus = { nav.navigate("status") },
                 onSettings = { nav.navigate("settings") },
                 onCoupon = { nav.navigate("coupon/$it") },
+                onShare = { ids, course -> nav.navigate("share?ids=${ids.joinToString(",")}&course=$course") },
                 onAskPermissions = ::askPermissions,
             )
         }
@@ -277,6 +295,15 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
                 onSaved = { kind, id ->
                     nav.popBackStack("home", inclusive = false)
                     if (kind == "place") home.focusOn(id) else nav.navigate("coupon/$id")
+                },
+                onImported = { done ->
+                    nav.popBackStack("home", inclusive = false)
+                    Toast.makeText(ctx, importSummary(done.added), Toast.LENGTH_LONG).show()
+                    scope.launch {
+                        val opened = done.course && done.ids.size >= MIN_ROUTE_PLACES && home.openSharedCourse(done.ids)
+                        if (!opened) done.ids.firstOrNull()?.let(home::focusOn)
+                        if (!opened && done.course) Toast.makeText(ctx, "서로 가까운 곳이 3곳이 안 돼서 코스로는 열지 못했어요. 장소는 저장돼 있어요.", Toast.LENGTH_LONG).show()
+                    }
                 },
                 onFinished = { summary ->
                     nav.popBackStack("home", inclusive = false)
@@ -293,6 +320,16 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
                 onPick = { c -> add.startFrom(c); nav.navigate("add") { launchSingleTop = true } },
                 onOpenSaved = { id -> nav.popBackStack("home", inclusive = false); home.focusOn(id) },
                 onBack = { nav.popBackStack() },
+            )
+        }
+        composable(
+            "share?ids={ids}&course={course}",
+            arguments = listOf(navArgument("ids") { type = NavType.StringType; defaultValue = "" }, navArgument("course") { type = NavType.BoolType; defaultValue = false }),
+        ) { entry ->
+            val places by home.places.collectAsState()
+            ShareScreen(
+                places, entry.arguments?.getString("ids").orEmpty().split(",").filter { it.isNotEmpty() },
+                course = entry.arguments?.getBoolean("course") == true, onBack = { nav.popBackStack() },
             )
         }
         composable("status") {

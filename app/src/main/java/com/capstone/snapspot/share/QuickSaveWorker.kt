@@ -23,6 +23,7 @@ import com.capstone.snapspot.MainActivity
 import com.capstone.snapspot.R
 import com.capstone.snapspot.SnapSpotApp
 import com.capstone.snapspot.image.PreparedShot
+import com.capstone.snapspot.image.Screenshots
 import com.capstone.snapspot.location.geocodePlace
 import com.capstone.snapspot.notify.notificationsAllowed
 import com.capstone.snapspot.ui.add.Draft
@@ -34,6 +35,8 @@ import com.capstone.snapspot.ui.add.locate
 import com.capstone.snapspot.ui.add.quickDecision
 import com.capstone.snapspot.ui.add.quickNotice
 import com.capstone.snapspot.ui.add.readErrorMessage
+import com.capstone.snapspot.ui.add.reviewNotice
+import com.capstone.snapspot.ui.add.withShare
 import com.capstone.snapspot.ui.theme.SnapColors
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -72,14 +75,17 @@ class QuickSaveWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(
             }
             results += q
         }
-        notifyResults(applicationContext, results, review)
+        notifyResults(applicationContext, results, review, received = review.isNotEmpty() && review.all { c.quickDrafts[it]?.shared != null })
         return Result.success()
     }
 
     private suspend fun readDraft(fileUri: String): Draft {
         val base = Draft(stage = Stage.READING, kind = "place", imageUri = fileUri)
         return try {
-            val outcome = c.reader.read(PreparedShot(fileUri))
+            // With the code found in the full picture, if any, though this may be another process by now.
+            val shot = Screenshots.ownCopy(applicationContext, Uri.parse(fileUri)) ?: PreparedShot(fileUri)
+            val outcome = c.reader.read(shot)
+            outcome.share?.let { return base.withShare(it, c.repo.places.value) }
             val d = base.filledFrom(outcome.extracted, outcome.barcode)
             if (d.kind == "coupon" || !d.isPlace) return d
             val kakao = c.kakao.takeIf { BuildConfig.KAKAO_REST_KEY.isNotEmpty() }
@@ -133,7 +139,7 @@ fun reviewIntent(ctx: Context, fileUris: List<String>): Intent =
  * Each share gets notification ids of its own, so a later share never replaces an earlier one that
  * still holds screenshots waiting to be confirmed.
  */
-private fun notifyResults(ctx: Context, results: List<Quick>, review: List<String>) {
+private fun notifyResults(ctx: Context, results: List<Quick>, review: List<String>, received: Boolean) {
     val base = 7400 + ((System.currentTimeMillis() / 1000) % 100_000).toInt() * 2
     if (!notificationsAllowed(ctx)) return
     ensureResultChannel(ctx)
@@ -160,6 +166,7 @@ private fun notifyResults(ctx: Context, results: List<Quick>, review: List<Strin
         post(base, n.title, n.body, open)
     }
     if (review.isNotEmpty()) {
-        post(base + 1, "확인이 필요한 사진이 ${review.size}장 있어요", "장소나 브랜드를 정하지 못했어요. 눌러서 확인해 주세요.", reviewIntent(ctx, review))
+        val (title, body) = reviewNotice(review.size, received)
+        post(base + 1, title, body, reviewIntent(ctx, review))
     }
 }

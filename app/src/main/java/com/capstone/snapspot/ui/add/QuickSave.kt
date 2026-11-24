@@ -30,7 +30,8 @@ sealed interface Quick {
  * Anything else waits for the user in the add screen.
  */
 fun quickDecision(d: Draft, id: String, now: Long, places: List<Place>, coupons: List<Coupon>): Quick {
-    if (d.readError != null) return Quick.Review
+    // Received places are always confirmed: the user picks which ones to take.
+    if (d.readError != null || d.shared != null) return Quick.Review
     if (d.kind == "coupon") {
         val coupon = buildCoupon(d, id, now) ?: return Quick.Review
         findDuplicateCoupon(coupons, coupon.brand, coupon.benefit, coupon.expiresAt, coupon.barcode)
@@ -69,6 +70,11 @@ fun quickNotice(results: List<Quick>): QuickNotice? {
     val body = listOfNotNull(names.joinToString(" · "), skipped).joinToString("\n")
     return QuickNotice(parts.joinToString(", ") + "을 저장했어요", body, link)
 }
+
+/** Title and body for the pictures that wait for the user. [received]: all of them are QR codes of shared places. */
+fun reviewNotice(count: Int, received: Boolean): Pair<String, String> =
+    if (received) "공유받은 장소가 있어요" to "눌러서 저장할 곳을 골라 주세요."
+    else "확인이 필요한 사진이 ${count}장 있어요" to "장소나 브랜드를 정하지 못했어요. 눌러서 확인해 주세요."
 
 /** A copied image older than this is probably not meant for SnapSpot, so the paste pill stays hidden. */
 const val CLIP_FRESH_MS = 30 * 60 * 1000L

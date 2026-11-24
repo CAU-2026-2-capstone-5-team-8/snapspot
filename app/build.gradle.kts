@@ -183,6 +183,8 @@ dependencies {
     implementation(libs.mlkit.text.korean)
     implementation(libs.mlkit.barcode)
     implementation(libs.glance.appwidget)
+    // Draws the QR code places are shared with (core/QrMatrix.kt); reading codes stays with ML Kit.
+    implementation(libs.zxing.core)
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)

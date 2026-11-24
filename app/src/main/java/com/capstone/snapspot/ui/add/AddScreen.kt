@@ -86,6 +86,7 @@ fun AddScreen(
     vm: AddViewModel,
     onClose: () -> Unit,
     onSaved: (kind: String, id: String) -> Unit,
+    onImported: (ImportDone) -> Unit,
     onFinished: (summary: String) -> Unit,
     onOpenPlace: (String) -> Unit,
     onOpenCoupon: (String) -> Unit,
@@ -122,6 +123,14 @@ fun AddScreen(
         }
     }
 
+    fun import() = scope.launch {
+        val done = vm.saveShared() ?: return@launch
+        if (!many) {
+            vm.cancel()
+            onImported(done)
+        }
+    }
+
     // The screen itself takes focus: before Android 9 the focus of a text field just closed (the name search) goes to
     // the first one here, and its keyboard would cover the form before anyone asked for it.
     Column(Modifier.fillMaxSize().focusTarget().background(SnapColors.bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
@@ -131,6 +140,25 @@ fun AddScreen(
         }
         if (!ready) {
             Reading(d, key = b.position, onTypeInstead = vm::typeInstead)
+        } else if (d.shared != null) {
+            val places by vm.places.collectAsState()
+            val here by vm.here.collectAsState()
+            val importing by vm.importing.collectAsState()
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = SnapSpace.gutter).padding(bottom = 8.dp)) {
+                ImportForm(d.shared, places, here, vm::toggleShared)
+            }
+            Row(
+                Modifier.fillMaxWidth().background(SnapColors.bg).padding(horizontal = SnapSpace.gutter, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(SnapSpace.gap),
+            ) {
+                if (many) SecondaryButton("건너뛰기", onClick = vm::skip, modifier = Modifier.weight(1f))
+                // A course whose places are all saved can still be opened; mid-batch there is nothing to open.
+                val openable = d.shared.course && !many
+                PrimaryButton(
+                    importButton(d.shared.picked.size, openable), onClick = { import() },
+                    enabled = d.shared.picked.isNotEmpty() || openable, busy = importing, modifier = Modifier.weight(2f),
+                )
+            }
         } else {
             Column(
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = SnapSpace.gutter),
