@@ -82,6 +82,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -312,6 +313,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
         // Suggestions: asked again when the user enters another ~1km cell or the saved names change.
         viewModelScope.launch { watchSuggestions() }
+        viewModelScope.launch { c.tasteDislikes.state.drop(1).collectLatest { repickSuggestions() } }
         // A bundle's id changes when places come and go: keep its card open and its coupon switch on.
         viewModelScope.launch {
             bundles.collect { items -> follow(items.map { it.bundle }) }
@@ -443,14 +445,16 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
      * next place of that taste takes its slot at once. The place and its kind are pushed down, not banned.
      */
     fun dislikeSuggestion(s: Suggestion) = viewModelScope.launch {
+        if (tastePool == null) _suggestions.value = _suggestions.value.filter { it.kakaoId != s.kakaoId }
         c.tasteDislikes.add(s, System.currentTimeMillis())
-        val pool = tastePool ?: run {
-            _suggestions.value = _suggestions.value.filter { it.kakaoId != s.kakaoId }
-            return@launch
-        }
+    }
+
+    /** A dislike was added, or taken back in the settings: pick again from the last Kakao answer. */
+    private suspend fun repickSuggestions() {
+        val pool = tastePool ?: return
         _suggestions.value = pickFrom(pool)
         cacheSuggestions(_suggestions.value, pool.at)
-        Log.i("SnapSpot", "taste: disliked ${s.category}, now ${_suggestions.value.map { it.category }}")
+        Log.i("SnapSpot", "taste: picked again after a dislike change, now ${_suggestions.value.map { it.category }}")
     }
 
     /** Saves a suggestion as a place; it leaves the suggestions until they are asked again. */
@@ -646,7 +650,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
     fun setBrandMuted(brandKey: String, muted: Boolean) = viewModelScope.launch { c.settings.setBrandMuted(brandKey, muted) }
-    fun setBranchMuted(regionId: String, muted: Boolean) = viewModelScope.launch { c.settings.setBranchMuted(regionId, muted) }
+    fun setBranchMuted(regionId: String, muted: Boolean) = viewModelScope.launch {
+        c.settings.setBranchMuted(regionId, muted, window.value?.branches?.get(regionId)?.name)
+    }
     fun markUsed(cp: Coupon) = viewModelScope.launch { c.repo.updateCoupons(listOf(cp.id)) { it.copy(usedAt = System.currentTimeMillis()) } }
     fun testPlace(p: Place) = viewModelScope.launch { c.alerts.onPlaceEnter(p.id, force = true) }
 

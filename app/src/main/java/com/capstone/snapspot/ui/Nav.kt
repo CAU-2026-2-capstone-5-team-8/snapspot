@@ -3,6 +3,7 @@ package com.capstone.snapspot.ui
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -38,6 +39,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.capstone.snapspot.core.DeviceFix
 import com.capstone.snapspot.image.CameraPhotos
 import com.capstone.snapspot.ui.add.AddScreen
 import com.capstone.snapspot.ui.add.AddViewModel
@@ -285,7 +287,7 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
             )
         }
         composable("settings") {
-            SettingsScreen(vm = settingsVm, onBack = { nav.popBackStack() })
+            SettingsScreen(vm = settingsVm, onBack = { nav.popBackStack() }, onFix = { fix -> openFix(ctx, fix) })
         }
         composable("coupon/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
             CouponScreen(vm = home, id = entry.arguments?.getString("id").orEmpty(), onClose = { nav.popBackStack() })
@@ -334,5 +336,22 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
             containerColor = SnapColors.surface,
             shape = SnapShapes.card,
         )
+    }
+}
+
+/** The phone's own settings page for [fix]; permissions are changed there because a refused one cannot be asked again. */
+private fun openFix(ctx: Context, fix: DeviceFix) {
+    val app = Uri.fromParts("package", ctx.packageName, null)
+    val page = when (fix) {
+        DeviceFix.APP_PERMISSIONS -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app)
+        DeviceFix.NOTIFICATIONS -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+        DeviceFix.LOCATION_SOURCE -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+        DeviceFix.POWER_SAVER -> Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
+    }
+    // Not every phone has every page; the app's own page is always there.
+    try {
+        ctx.startActivity(page)
+    } catch (_: ActivityNotFoundException) {
+        ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app))
     }
 }

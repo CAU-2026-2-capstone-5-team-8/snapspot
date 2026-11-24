@@ -27,6 +27,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -34,25 +35,44 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.capstone.snapspot.BuildConfig
+import com.capstone.snapspot.core.ALERTS_OFF
+import com.capstone.snapspot.core.AlertMode
+import com.capstone.snapspot.core.AlertPauseState
+import com.capstone.snapspot.core.CheckLevel
 import com.capstone.snapspot.core.DAILY_ALERT_CAP
 import com.capstone.snapspot.core.DAILY_CAP_MAX
 import com.capstone.snapspot.core.DAILY_CAP_MIN
+import com.capstone.snapspot.core.DeviceCheck
+import com.capstone.snapspot.core.DeviceFix
 import com.capstone.snapspot.core.GAP_HOURS_DEFAULT
 import com.capstone.snapspot.core.GAP_HOURS_MAX
 import com.capstone.snapspot.core.GAP_HOURS_MIN
 import com.capstone.snapspot.core.REGION_HOURS_DEFAULT
+import com.capstone.snapspot.core.TasteDislike
+import com.capstone.snapspot.core.alertPauseState
+import com.capstone.snapspot.core.deviceSummary
+import com.capstone.snapspot.core.pauseForHour
+import com.capstone.snapspot.core.pauseUntilEndOfToday
 import com.capstone.snapspot.ui.components.BigTitle
 import com.capstone.snapspot.ui.components.Card
+import com.capstone.snapspot.ui.components.ConfirmDelete
 import com.capstone.snapspot.ui.components.IconTap
+import com.capstone.snapspot.ui.components.PrimaryButton
 import com.capstone.snapspot.ui.components.QuietButton
+import com.capstone.snapspot.ui.components.SecondaryButton
 import com.capstone.snapspot.ui.theme.SnapColors
 import com.capstone.snapspot.ui.theme.SnapShapes
 import com.capstone.snapspot.ui.theme.SnapSpace
 import com.capstone.snapspot.ui.theme.SnapType
+import kotlinx.coroutines.delay
 
 /** What the setting means; the first-run dialog and the settings screen say the same thing. */
 internal const val REGION_HOURS_EXPLANATION =
@@ -68,12 +88,22 @@ internal const val GAP_HOURS_EXPLANATION =
         "기본은 ${GAP_HOURS_DEFAULT}시간이에요."
 
 /**
- * Settings: how long a region stays quiet, the most alerts per day, and the least time between alerts. Each one is
- * folded to its title and the value picked now; tapping the title unfolds the explanation, the wheel and the reset.
+ * Settings: resting alerts, the alert limits, what the user switched off or disliked, what the phone allows, and the
+ * version. Each one is folded to its title and the value now; tapping the title unfolds the rest.
  */
 @Composable
-fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
+fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onFix: (DeviceFix) -> Unit) {
     val settings by vm.settings.collectAsState()
+    val muted by vm.muted.collectAsState()
+    val dislikes by vm.dislikes.collectAsState()
+    val device by vm.device.collectAsState()
+    val now = minuteClock()
+    val pause = alertPauseState(settings.alertsPausedUntil, now)
+    // Permissions are changed in the phone's settings: read them again on the way back.
+    LifecycleResumeEffect(Unit) {
+        vm.refreshDevice()
+        onPauseOrDispose { }
+    }
     Column(Modifier.fillMaxSize().background(SnapColors.bg).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) { IconTap(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", onBack) }
         Column(
@@ -81,6 +111,7 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(SnapSpace.gap),
         ) {
             BigTitle(null, "설정", Modifier.padding(start = 4.dp, top = 4.dp, bottom = 8.dp))
+            SettingSection("알림 쉬기", pauseValue(pause)) { PauseBody(pause, vm::setPause) }
             SettingSection("같은 지역 알림 간격", "${settings.regionHours}시간") {
                 Text(REGION_HOURS_EXPLANATION, style = SnapType.meta)
                 HoursWheel(settings.regionHours, vm::setRegionHours, Modifier.align(Alignment.CenterHorizontally))
@@ -108,8 +139,94 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                     QuietButton("기본값(${GAP_HOURS_DEFAULT}시간)으로", vm::resetGapHours)
                 }
             }
+            SettingSection("알림 끈 곳", countValue(muted.size)) {
+                Text(if (muted.isEmpty()) MUTED_EMPTY else MUTED_EXPLANATION, style = SnapType.meta)
+                muted.forEach { item -> ActionRow(item.name, item.detail, "다시 켜기") { vm.unmute(item) } }
+            }
+            SettingSection("별로예요 기록", countValue(dislikes.size)) { DislikeBody(dislikes, now, vm::removeDislike, vm::clearDislikes) }
+            SettingSection("휴대폰 상태", deviceSummary(device), urgent = device.any { it.level == CheckLevel.BLOCKED }) {
+                device.forEach { DeviceRow(it, onFix) }
+            }
+            Card {
+                Row(Modifier.fillMaxWidth().padding(SnapSpace.card), verticalAlignment = Alignment.CenterVertically) {
+                    Text("앱 버전", style = SnapType.title, modifier = Modifier.weight(1f))
+                    Text("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", style = SnapType.label)
+                }
+            }
         }
     }
+}
+
+/** What resting means and how long to rest; while resting (or off), one button turns alerts back on. */
+@Composable
+private fun PauseBody(pause: AlertPauseState, onPause: (Long?) -> Unit) {
+    Text(PAUSE_EXPLANATION, style = SnapType.meta)
+    if (pause.mode == AlertMode.ON) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(SnapSpace.gap)) {
+            SecondaryButton("1시간 쉬기", { onPause(pauseForHour(System.currentTimeMillis())) }, Modifier.weight(1f))
+            SecondaryButton("오늘 끄기", { onPause(pauseUntilEndOfToday(System.currentTimeMillis())) }, Modifier.weight(1f))
+        }
+        SecondaryButton("다시 켤 때까지 끄기", { onPause(ALERTS_OFF) }, Modifier.fillMaxWidth())
+    } else {
+        PrimaryButton("다시 켜기", { onPause(null) }, Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun DislikeBody(dislikes: List<TasteDislike>, now: Long, onRemove: (String) -> Unit, onClear: () -> Unit) {
+    var confirm by remember { mutableStateOf(false) }
+    Text(if (dislikes.isEmpty()) DISLIKE_EMPTY else DISLIKE_EXPLANATION, style = SnapType.meta)
+    dislikes.forEach { d -> ActionRow(dislikeTitle(d), dislikeMeta(d, now), "되돌리기") { onRemove(d.kakaoId) } }
+    if (dislikes.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+        QuietButton("모두 지우기", { confirm = true }, color = SnapColors.danger)
+    }
+    if (confirm) ConfirmDelete(
+        "별로예요 기록 ${dislikes.size}곳 삭제", "지우면 이 장소들과 비슷한 곳이 다시 추천될 수 있어요.",
+        onConfirm = { confirm = false; onClear() }, onDismiss = { confirm = false },
+    )
+}
+
+/** A name, what it is, and the one thing that can be done with it. */
+@Composable
+private fun ActionRow(title: String, meta: String, action: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = SnapType.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (meta.isNotBlank()) Text(meta, style = SnapType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        TextButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = "$title $action" }) {
+            Text(action, style = SnapType.label.copy(color = SnapColors.ink))
+        }
+    }
+}
+
+@Composable
+private fun DeviceRow(check: DeviceCheck, onFix: (DeviceFix) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(check.label, style = SnapType.body, modifier = Modifier.weight(1f))
+            Text(check.value, style = SnapType.label.copy(color = if (check.level == CheckLevel.BLOCKED) SnapColors.urgent else SnapColors.ink2))
+        }
+        check.hint?.let { Text(it, style = SnapType.meta) }
+        check.fix?.let { fix ->
+            Text(
+                fixLabel(fix), style = SnapType.label.copy(color = SnapColors.ink, fontWeight = FontWeight.Bold),
+                modifier = Modifier.clickable(role = Role.Button) { onFix(fix) }.padding(vertical = 6.dp),
+            )
+        }
+    }
+}
+
+/** The time now, read again twice a minute: a timed rest that has run out reads as on. */
+@Composable
+private fun minuteClock(): Long {
+    val time by produceState(System.currentTimeMillis()) {
+        while (true) {
+            delay(30_000)
+            value = System.currentTimeMillis()
+        }
+    }
+    return time
 }
 
 /**
@@ -118,7 +235,7 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
  * The wheel is only composed while unfolded, so it opens on the saved value.
  */
 @Composable
-private fun SettingSection(title: String, value: String, content: @Composable ColumnScope.() -> Unit) {
+private fun SettingSection(title: String, value: String, urgent: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
     val turn by animateFloatAsState(if (open) 180f else 0f, label = "chevron")
     Card {
@@ -132,7 +249,7 @@ private fun SettingSection(title: String, value: String, content: @Composable Co
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(title, style = SnapType.title, modifier = Modifier.weight(1f))
-                Text(value, style = SnapType.label)
+                Text(value, style = if (urgent) SnapType.label.copy(color = SnapColors.urgent) else SnapType.label)
                 Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = SnapColors.muted, modifier = Modifier.rotate(turn))
             }
             AnimatedVisibility(open) {
