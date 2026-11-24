@@ -61,6 +61,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 internal const val SHARE_PRIVACY = "이름, 주소, 위치, 분류, 종료일, 알림 반경만 담겨요. 사진, 메모, 기프티콘은 담기지 않아요."
+internal const val SHARE_SEND = "QR 이미지 보내기"
 internal const val SHARE_HOW = "받는 사람은 SnapSpot의 카메라나 갤러리로 이 QR을 넣으면 돼요."
 
 /**
@@ -133,7 +134,7 @@ fun ShareScreen(places: List<Place>, initialIds: List<String>, course: Boolean, 
             items(others, key = { it.id }) { p -> PickRow(p, null, course) { toggle(p.id) } }
         }
         Box(Modifier.fillMaxWidth().padding(horizontal = SnapSpace.gutter, vertical = 12.dp)) {
-            PrimaryButton("QR 이미지 보내기", { qr?.let(::send) }, Modifier.fillMaxWidth(), enabled = qr != null)
+            PrimaryButton(SHARE_SEND, { qr?.let(::send) }, Modifier.fillMaxWidth(), enabled = qr != null)
         }
     }
 }

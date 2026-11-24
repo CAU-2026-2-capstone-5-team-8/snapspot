@@ -126,4 +126,19 @@ class LocalReadTest {
         assertEquals(ReadRoute.TEXT, planRead(page(*lines, barcodes = qr)).route)
         assertNull(planRead(page(*lines, barcodes = qr)).share)
     }
+
+    @Test
+    fun `a photo of the share screen with an unreadable code is not sent`() {
+        val plan = planRead(page("코스 공유", "받는 사람은 SnapSpot의 카메라나 갤러리로 이 OR을 넣으면 돼요.", "이름, 주소, 위치, 분류, 종료일, 알림 반경만 담겨요. 사진, 메모, 기프티콘은 담", "기지 않아요.", "1 연무장길 파스타", "서울 성동구 성수동2가"))
+        assertEquals(ReadRoute.SHARE, plan.route)
+        assertEquals(ShareRead.Broken, plan.share)
+        assertEquals("", plan.text)
+    }
+
+    @Test
+    fun `posts that mention sharing, QR codes or a gallery are read as usual`() {
+        for (line in listOf("QR을 찍으면 성수동 팝업 사전예약", "갤러리로 변신한 성수동 창고 카페", "카메라나 갤러리로 인증샷을 올려 주세요 성수 팝업", "기프티콘은 담당자에게 문의해 주세요")) {
+            assertEquals(ReadRoute.TEXT, planRead(page(line, "서울 성동구 연무장길 45")).route, line)
+        }
+    }
 }
