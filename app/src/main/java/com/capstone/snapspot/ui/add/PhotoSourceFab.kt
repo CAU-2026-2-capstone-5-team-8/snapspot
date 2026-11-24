@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,7 +57,7 @@ import com.capstone.snapspot.ui.theme.SnapType
  * clipboard holds an image (`onPaste`), a "복사한 이미지 넣기" pill sits above the closed button.
  */
 @Composable
-fun PhotoSourceFab(onCamera: () -> Unit, onGallery: () -> Unit, onPaste: (() -> Unit)? = null) {
+fun PhotoSourceFab(onCamera: () -> Unit, onGallery: () -> Unit, onSearch: () -> Unit, onPaste: (() -> Unit)? = null) {
     var expanded by remember { mutableStateOf(false) }
     val rotation by animateFloatAsState(
         if (expanded) 45f else 0f,
@@ -69,8 +70,8 @@ fun PhotoSourceFab(onCamera: () -> Unit, onGallery: () -> Unit, onPaste: (() -> 
         if (expanded) {
             Box(Modifier.fillMaxSize().clickable(
                 interactionSource = remember { MutableInteractionSource() }, indication = null,
-                onClickLabel = "사진 추가 메뉴 닫기", onClick = { expanded = false },
-            ).semantics { contentDescription = "사진 추가 메뉴 닫기" })
+                onClickLabel = "추가 메뉴 닫기", onClick = { expanded = false },
+            ).semantics { contentDescription = "추가 메뉴 닫기" })
         }
         Column(
             Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp),
@@ -83,7 +84,8 @@ fun PhotoSourceFab(onCamera: () -> Unit, onGallery: () -> Unit, onPaste: (() -> 
                 exit = fadeOut(tween(120)) + slideOutVertically(tween(180)) { it / 2 } +
                     scaleOut(tween(180), targetScale = 0.8f, transformOrigin = TransformOrigin(1f, 1f)),
             ) {
-                Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.padding(bottom = 12.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SourceAction("이름으로 찾기", Icons.Outlined.Search, expanded) { expanded = false; onSearch() }
                     SourceAction("카메라", Icons.Outlined.CameraAlt, expanded) { expanded = false; onCamera() }
                     SourceAction("갤러리", Icons.Outlined.PhotoLibrary, expanded) { expanded = false; onGallery() }
                 }
@@ -105,7 +107,7 @@ fun PhotoSourceFab(onCamera: () -> Unit, onGallery: () -> Unit, onPaste: (() -> 
                 }
             }
             SourceButton(
-                Icons.Filled.Add, if (expanded) "사진 추가 메뉴 닫기" else "사진 추가",
+                Icons.Filled.Add, if (expanded) "추가 메뉴 닫기" else "장소·기프티콘 추가",
                 onClick = { expanded = !expanded },
                 modifier = Modifier.semantics { stateDescription = if (expanded) "펼쳐짐" else "접힘" },
                 iconModifier = Modifier.rotate(rotation),

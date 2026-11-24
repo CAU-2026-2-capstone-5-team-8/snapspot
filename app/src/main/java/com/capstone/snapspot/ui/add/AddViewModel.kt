@@ -129,6 +129,12 @@ class AddViewModel(app: Application) : AndroidViewModel(app) {
         return uris.size - taken.size
     }
 
+    /** Opens the form for a place picked from the name search; there is no photo to read. */
+    fun startFrom(c: Candidate) {
+        cancel()
+        _batch.value = Batch(listOf(draftOf(c)), id = System.nanoTime())
+    }
+
     /** Copies of the current batch's screenshots, and the read of each, by position. */
     private var prepared: List<Deferred<Result<PreparedShot>>> = emptyList()
     private var readJobs: List<Job> = emptyList()

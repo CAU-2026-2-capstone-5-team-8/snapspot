@@ -20,6 +20,31 @@ data class Candidate(
     val source: String,
 )
 
+private fun candidateOf(d: KakaoDoc, score: Double) = Candidate(
+    kakaoId = d.id,
+    name = d.place_name,
+    address = d.road_address_name.ifEmpty { d.address_name },
+    category = d.category_name.split(" > ").last(),
+    latitude = d.y.toDouble(),
+    longitude = d.x.toDouble(),
+    placeUrl = d.place_url.ifEmpty { null },
+    score = score,
+    source = "keyword",
+)
+
+/** Kakao's most results in one request. */
+private const val NAME_RESULTS = 15
+
+/**
+ * Places by a name the user typed, in Kakao's own order. The user reads the list and picks one, so there is
+ * nothing to score: a picked result is as sure as a match gets. A blank query asks nothing.
+ */
+suspend fun searchByName(query: String, api: KakaoApi): List<Candidate> {
+    val q = query.trim()
+    if (q.isEmpty()) return emptyList()
+    return api.keyword(mapOf("query" to q, "size" to "$NAME_RESULTS")).distinctBy { it.id }.map { candidateOf(it, score = 1.0) }
+}
+
 /**
  * Candidates sorted by confidence (best first). Searches "district + name" and the name alone,
  * shortening the name word by word until a confident match shows up, then the address itself
@@ -36,19 +61,7 @@ suspend fun searchPlace(ex: Extract, api: KakaoApi): List<Candidate> {
         // Any hit is not enough: "더현대 서울 B1" matches unrelated "B1" shops. Keep shortening until one fits.
         if (seen.values.any { scoreCandidate(it, ex) >= CONFIDENT }) break
     }
-    val out = seen.values.map { d ->
-        Candidate(
-            kakaoId = d.id,
-            name = d.place_name,
-            address = d.road_address_name.ifEmpty { d.address_name },
-            category = d.category_name.split(" > ").last(),
-            latitude = d.y.toDouble(),
-            longitude = d.x.toDouble(),
-            placeUrl = d.place_url.ifEmpty { null },
-            score = scoreCandidate(d, ex),
-            source = "keyword",
-        )
-    }.toMutableList()
+    val out = seen.values.map { candidateOf(it, scoreCandidate(it, ex)) }.toMutableList()
 
     if (ex.address.isNotBlank()) {
         api.address(ex.address).firstOrNull()?.let { a ->

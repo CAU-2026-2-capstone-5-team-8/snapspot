@@ -34,4 +34,21 @@ class PlaceSearchTest {
         assertEquals("어니언 성수", out[0].name)
         assertEquals(listOf("kw:성동구 어니언 성수", "kw:어니언 성수"), k.asked.filter { it.startsWith("kw:") })
     }
+
+    @Test
+    fun `name search keeps Kakao's order and drops repeats`() = runTest {
+        val k = FakeKakao(any = listOf(doc("2", "대림창고", "서울 성동구 성수이로 78"), doc("1", "대림미술관", "서울 종로구 자하문로4길 21"), doc("2", "대림창고", "서울 성동구 성수이로 78")))
+        val out = searchByName("  대림 ", k)
+        assertEquals(listOf("대림창고", "대림미술관"), out.map { it.name })
+        assertEquals(listOf("kw:대림"), k.asked, "the typed name is trimmed and asked once")
+        assertTrue(out.all { it.score >= CONFIDENT && it.source == "keyword" }, "a result the user picks is a sure match")
+        assertEquals("http://place.map.kakao.com/2", out[0].placeUrl)
+    }
+
+    @Test
+    fun `a blank name asks Kakao nothing`() = runTest {
+        val k = FakeKakao(any = listOf(doc("1", "아무 데나", "서울")))
+        assertEquals(emptyList<Candidate>(), searchByName("   ", k))
+        assertEquals(emptyList<String>(), k.asked)
+    }
 }

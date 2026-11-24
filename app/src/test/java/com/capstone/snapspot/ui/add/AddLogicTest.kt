@@ -1,5 +1,6 @@
 package com.capstone.snapspot.ui.add
 
+import com.capstone.snapspot.core.Candidate
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.FakeKakao
 import com.capstone.snapspot.core.KakaoDoc
@@ -9,6 +10,7 @@ import com.capstone.snapspot.core.AddressDoc
 import com.capstone.snapspot.core.KakaoApi
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 
@@ -67,5 +69,30 @@ class AddLogicTest {
         assertEquals("스타벅스", c.brand)
         assertEquals("기프티콘", c.benefit)
         assertEquals("2026-12-31", c.expiresAt)
+    }
+
+    private val found = Candidate(
+        kakaoId = "77", name = "대림창고", address = "서울 성동구 성수이로 78", category = "카페", latitude = 37.541, longitude = 127.056,
+        placeUrl = "http://place.map.kakao.com/77", score = 1.0, source = "keyword",
+    )
+
+    @Test
+    fun `a place picked by name is saved without a photo`() {
+        val d = draftOf(found)
+        assertEquals(Stage.READY, d.stage)
+        assertFalse(d.hasPhoto)
+        val p = buildPlace(d, "p_1", NOW)!!
+        assertNull(p.imageUri)
+        assertEquals("대림창고", p.name)
+        assertEquals("77", p.kakaoId)
+        assertEquals("http://place.map.kakao.com/77", p.placeUrl)
+        assertEquals(Coords(37.541, 127.056), Coords(p.latitude, p.longitude))
+    }
+
+    @Test
+    fun `a search result already saved is recognized, also after its name was edited`() {
+        val saved = buildPlace(draftOf(found).copy(name = "토요일에 갈 카페"), "p_1", NOW)!!
+        assertEquals("p_1", savedAs(found, listOf(saved))?.id)
+        assertNull(savedAs(found.copy(kakaoId = "78", name = "다른 곳"), listOf(saved)))
     }
 }

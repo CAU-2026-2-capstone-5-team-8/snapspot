@@ -42,6 +42,8 @@ import com.capstone.snapspot.image.CameraPhotos
 import com.capstone.snapspot.ui.add.AddScreen
 import com.capstone.snapspot.ui.add.AddViewModel
 import com.capstone.snapspot.ui.add.MAX_BATCH
+import com.capstone.snapspot.ui.add.SearchScreen
+import com.capstone.snapspot.ui.add.SearchViewModel
 import com.capstone.snapspot.ui.add.pasteableClip
 import com.capstone.snapspot.ui.coupon.CouponScreen
 import com.capstone.snapspot.ui.home.HomeScreen
@@ -57,7 +59,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Screens: home (map + list), add, status, settings, coupon/{id}. `deepLink` comes from tapped notifications
+ * Screens: home (map + list), add, search (a place by name), status, settings, coupon/{id}. `deepLink` comes from tapped notifications
  * the 빠른 실행 widget (snapspot://add, route, map) and the app icon's shortcuts (add, camera), `shared` from images other apps shared to SnapSpot.
  */
 @Composable
@@ -65,6 +67,7 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
     val nav = rememberNavController()
     val home: HomeViewModel = viewModel()
     val add: AddViewModel = viewModel()
+    val search: SearchViewModel = viewModel()
     val settingsVm: SettingsViewModel = viewModel()
     val prefs by settingsVm.settings.collectAsState()
     val ctx = LocalContext.current
@@ -251,6 +254,13 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
                     if (!add.hasGeminiKey()) missingKey = true
                     else picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 },
+                onSearch = {
+                    if (!search.hasKakaoKey()) Toast.makeText(ctx, "local.properties 파일에 KAKAO_REST_KEY를 넣고 다시 빌드해 주세요.", Toast.LENGTH_LONG).show()
+                    else {
+                        search.reset()
+                        nav.navigate("search")
+                    }
+                },
                 onPaste = { paste() }.takeIf { clipStamp != null && clipStamp != usedClip },
                 onStatus = { nav.navigate("status") },
                 onSettings = { nav.navigate("settings") },
@@ -274,6 +284,15 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
                 },
                 onOpenPlace = { id -> nav.popBackStack("home", inclusive = false); home.focusOn(id) },
                 onOpenCoupon = { id -> nav.popBackStack("home", inclusive = false); nav.navigate("coupon/$id") },
+            )
+        }
+        composable("search") {
+            SearchScreen(
+                vm = search,
+                // The form opens over the results, so going back from it returns to them.
+                onPick = { c -> add.startFrom(c); nav.navigate("add") { launchSingleTop = true } },
+                onOpenSaved = { id -> nav.popBackStack("home", inclusive = false); home.focusOn(id) },
+                onBack = { nav.popBackStack() },
             )
         }
         composable("status") {

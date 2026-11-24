@@ -51,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -121,7 +122,9 @@ fun AddScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().background(SnapColors.bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
+    // The screen itself takes focus: before Android 9 the focus of a text field just closed (the name search) goes to
+    // the first one here, and its keyboard would cover the form before anyone asked for it.
+    Column(Modifier.fillMaxSize().focusTarget().background(SnapColors.bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(if (many) "${b.position} / ${b.total}" else "", style = SnapType.label, modifier = Modifier.weight(1f))
             IconTap(Icons.Filled.Close, "닫기", { vm.cancel(); onClose() })
@@ -134,12 +137,15 @@ fun AddScreen(
                 verticalArrangement = Arrangement.spacedBy(SnapSpace.gap),
             ) {
                 BigTitle(
-                    foundKicker(d.kind, d.isPlace),
+                    foundKicker(d.kind, d.isPlace, d.hasPhoto),
                     (if (isCoupon) d.brand else d.name).ifBlank { "이름을 적어 주세요" },
                     Modifier.padding(start = 4.dp, top = 4.dp, bottom = 8.dp),
                 )
-                WideShot(d.imageUri, if (isCoupon) null else matchLabel(d.matched, d.coords != null), whole = isCoupon)
-                Segmented(listOf("place", "coupon"), d.kind, vm::setKind, { if (it == "place") "가 볼 장소" else "기프티콘" })
+                // Found by name: no photo to show, and nothing a gifticon could be read from.
+                if (d.hasPhoto) {
+                    WideShot(d.imageUri, if (isCoupon) null else matchLabel(d.matched, d.coords != null), whole = isCoupon)
+                    Segmented(listOf("place", "coupon"), d.kind, vm::setKind, { if (it == "place") "가 볼 장소" else "기프티콘" })
+                }
                 if (isCoupon) CouponForm(vm, d) else PlaceForm(vm, d)
                 Spacer(Modifier.height(8.dp))
             }
