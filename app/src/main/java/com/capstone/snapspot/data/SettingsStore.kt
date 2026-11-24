@@ -46,6 +46,13 @@ data class Settings(
      * is made as before. Release builds ignore it.
      */
     val speedInJudgment: Boolean = true,
+    /**
+     * Debug builds only: at every geofence entry, record what each motion variant would have decided, not only the
+     * one that runs (core/motion/Shadow.kt). The OS is then asked for both kinds of activity reports at once, and
+     * the steps are read whichever variant runs. Off: only the running variant reads and is recorded, as before.
+     * Release builds ignore it.
+     */
+    val shadowVariants: Boolean = true,
     val alertsPausedUntil: Long? = null,
     /** The map's "tap again to open the gifticon" hint was shown once. */
     val spreadHintSeen: Boolean = false,
@@ -103,6 +110,8 @@ class SettingsStore(dir: File) {
     suspend fun setSpeedProbe(on: Boolean) = update { it.copy(speedProbe = on) }
 
     suspend fun setSpeedInJudgment(on: Boolean) = update { it.copy(speedInJudgment = on) }
+
+    suspend fun setShadowVariants(on: Boolean) = update { it.copy(shadowVariants = on) }
 
     /** Pauses alerts until [until]; null turns them back on. */
     suspend fun setAlertsPausedUntil(until: Long?) = update { it.copy(alertsPausedUntil = until) }

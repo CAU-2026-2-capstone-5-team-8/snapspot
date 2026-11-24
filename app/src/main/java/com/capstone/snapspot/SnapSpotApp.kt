@@ -30,6 +30,7 @@ import com.capstone.snapspot.image.ShotReader
 import com.capstone.snapspot.location.AndroidStepSource
 import com.capstone.snapspot.location.LocationTracker
 import com.capstone.snapspot.location.StepSource
+import com.capstone.snapspot.location.motion.ActivityMode
 import com.capstone.snapspot.location.motion.ActivityRegistrar
 import com.capstone.snapspot.location.motion.MotionVariants
 import com.capstone.snapspot.net.GeminiClient
@@ -61,7 +62,9 @@ class AppContainer(ctx: Context) {
     val repo = Repository(dir)
     private val bootCount = runCatching { Settings.Global.getInt(ctx.contentResolver, Settings.Global.BOOT_COUNT) }.getOrNull()
     val history = EventHistory(
-        sink = if (BuildConfig.DEBUG) JsonlEventSink(File(ctx.filesDir, "geofence-debug")) else EventSink {},
+        // Two files of this size at most. The one-minute activity reports alone are about 0.7 MB a day, so the
+        // default of 1 MB would push a field run's geofence events out within a day or two.
+        sink = if (BuildConfig.DEBUG) JsonlEventSink(File(ctx.filesDir, "geofence-debug"), maxBytes = 8L * 1_048_576) else EventSink {},
         elapsed = SystemClock::elapsedRealtime,
         bootCount = bootCount,
     )
@@ -81,14 +84,32 @@ class AppContainer(ctx: Context) {
     val alertLog = AlertLogStore(dir)
     /** What the user chose (the first-run explanation, how long a region stays quiet); read by [AlertService] and the screens. */
     val settings = SettingsStore(dir)
-    /** The last state the OS reported (walking, vehicle, still); read by the activity-recognition variants. */
+    /** The last state the OS reported by a transition (walking, vehicle, still); read by `activity` and `hybrid`. */
     val activityState = ActivityStateStore(dir)
+    /** The last state the OS reported in its one-minute reports; read by `activity-poll`. A file of its own. */
+    val activityPollState = ActivityStateStore(dir, ActivityStateStore.POLL_FILE)
     /** Which way of telling walking from a vehicle runs: the stored choice in a debug build, the default otherwise. */
-    val motion = MotionVariants(settings, steps, activityState, debug = BuildConfig.DEBUG)
+    val motion = MotionVariants(settings, steps, activityState, activityPollState, debug = BuildConfig.DEBUG)
     val activityRegistrar = ActivityRegistrar(ctx, history)
 
-    /** Asks the OS for the reports the current variant reads (and stops the others). Safe to call any time. */
-    fun applyMotionMode() = activityRegistrar.apply(motion.current().mode)
+    /**
+     * Whether every variant's decision is recorded at an entry, not only the running one's (core/motion/Shadow.kt):
+     * only a debug build that asks for it.
+     */
+    fun shadowOn(): Boolean = BuildConfig.DEBUG && settings.state.value.shadowVariants
+
+    /**
+     * A step counter of its own for the shadow step check a minute after an entry (geofence/SpeedProbeService.kt).
+     * Reading [steps] there as well would keep that one switched on for longer, and a later recheck of the running
+     * variant would then trust a low step count it does not trust now.
+     */
+    val shadowSteps: StepSource = AndroidStepSource(ctx)
+
+    /**
+     * Asks the OS for the reports the current variant reads (and stops the others), or for both kinds while every
+     * variant is recorded. Safe to call any time.
+     */
+    fun applyMotionMode() = activityRegistrar.apply(if (shadowOn()) ActivityMode.BOTH else motion.current().mode)
 
     /** Whether a slow arrival is held for its step check even where no alert could go out: only a debug build that asks for it. */
     fun stepCheckEvenIfBlocked(): Boolean = BuildConfig.DEBUG && settings.state.value.stepCheckWhenBlocked

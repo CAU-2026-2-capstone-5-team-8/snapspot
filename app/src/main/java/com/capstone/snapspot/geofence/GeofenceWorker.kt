@@ -28,8 +28,12 @@ import com.capstone.snapspot.core.speedWaitLine
 import com.capstone.snapspot.core.speedWaitOutcome
 import com.capstone.snapspot.core.stepCheckPlan
 import com.capstone.snapspot.core.waitsForGpsSpeed
+import com.capstone.snapspot.core.motion.MotionInputs
 import com.capstone.snapspot.core.motion.MotionPolicy
 import com.capstone.snapspot.core.motion.MotionReading
+import com.capstone.snapspot.core.motion.SHADOW_ENTRY_EVENT
+import com.capstone.snapspot.core.motion.readingFor
+import com.capstone.snapspot.core.motion.shadowEntries
 import com.capstone.snapspot.diagnostics.Trace
 import com.capstone.snapspot.location.currentFix
 import com.capstone.snapspot.location.evidence
@@ -62,15 +66,28 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             // first one the GPS gives in the seconds after, waited for when the speed probe was started for this entry
             // (debug builds). Null when there is neither: the average is not filled in here.
             val fixSpeed = inputData.getFloat(SPEED, -1f).takeIf { it >= 0f }
-            val waits = waitsForGpsSpeed(entering, hasTarget = ids.any { it != REFRESH_ID }, fixSpeed = fixSpeed,
+            // A branch or a place among the regions, not only the refresh region.
+            val hasTarget = ids.any { it != REFRESH_ID }
+            val waits = waitsForGpsSpeed(entering, hasTarget = hasTarget, fixSpeed = fixSpeed,
                 probing = inputData.getBoolean(PROBE, false), enabled = c.gpsSpeedInJudgment())
             val speed = fixSpeed ?: if (waits) gpsSpeedOfEntry(c, trace) else null
             // What the current motion variant reads (steps since boot, the OS's walking/vehicle/still state, or both),
             // once per entering event, and only after the wait: the decision is about now, and a step check counts from
             // the steps read here. The variant and what it read go into the diagnostic record for comparing variants.
             val variant = c.motion.current()
-            val motion = if (entering) variant.source.read() else MotionReading()
-            if (entering) trace = trace.copy(variant = variant.id, motion = motion.describe(System.currentTimeMillis()))
+            // While every variant's decision is recorded (a debug build with the switch on), everything any variant
+            // reads is read here in one go, and the running variant decides on its own part of it. Its line among the
+            // recorded ones then says what the app really did. Null when that is off, when only the refresh region was
+            // entered, or when the reading failed: the variant then reads for itself, as before.
+            val inputs = if (entering && hasTarget && c.shadowOn()) inputsOfEntry(c) else null
+            val motion = when {
+                inputs != null -> inputs.readingFor(variant.id)
+                entering -> variant.source.read()
+                else -> MotionReading()
+            }
+            // Described at the time it was read, so that this line and the variant's shadow line say the same.
+            if (entering) trace = trace.copy(variant = variant.id, motion = motion.describe(inputs?.readAtMs ?: System.currentTimeMillis()))
+            if (inputs != null) recordShadow(c, trace, speed, trailSpeed, inputs)
             var outcome = WorkOutcome.SUCCESS
             var failureReason: String? = null
             for (regionId in ids) {
@@ -182,6 +199,42 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                 motion = speedWaitLine(got, SystemClock.elapsedRealtime() - from)),
             speedWaitOutcome(got))
         return got?.atLeast()
+    }
+
+    /**
+     * Everything any variant reads, read once for this entry (`core/motion/Shadow.kt`), or null when that failed.
+     * A failure must not reach the worker's own `catch`: the work would run again and the alert would come late or
+     * twice. The caller then lets the running variant read for itself, and the entry is decided and alerted as it is
+     * without the record. Only a cancelled worker stops here.
+     */
+    private suspend fun inputsOfEntry(c: AppContainer): MotionInputs? = try {
+        c.motion.readAll()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * One `shadow_entry` line per variant: what it read, the speeds it was given, and what it would have decided on
+     * this entry. One set per worker, not per region: the decision does not depend on the region. Each line is a
+     * trace of its own, not a copy of the entry's, so it carries no position (as `speed_wait` does).
+     *
+     * Only a record: nothing is alerted or held here. A failure leaves some or all of the lines unwritten, and the
+     * entry goes on with the inputs that were read.
+     */
+    private fun recordShadow(c: AppContainer, trace: Trace, speed: Float?, trailSpeed: Float?, inputs: MotionInputs) {
+        try {
+            for (line in shadowEntries(speed, trailSpeed, inputs)) {
+                c.history.record(SHADOW_ENTRY_EVENT,
+                    Trace(attemptId = trace.attemptId, eventId = trace.eventId, reason = "geofence",
+                        retry = runAttemptCount, workerId = id.toString(),
+                        variant = line.variant, motion = line.motion),
+                    line.outcome)
+            }
+        } catch (_: Exception) {
+            // The alert matters more than this record.
+        }
     }
 
     /**

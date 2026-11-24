@@ -25,6 +25,9 @@ import com.capstone.snapspot.core.SPEED_PROBE_EVENT
 import com.capstone.snapspot.core.SPEED_PROBE_WINDOW_MS
 import com.capstone.snapspot.core.SpeedSample
 import com.capstone.snapspot.core.describe
+import com.capstone.snapspot.core.motion.SHADOW_STEP_CHECK_EVENT
+import com.capstone.snapspot.core.motion.SHADOW_STEP_INTERRUPTED
+import com.capstone.snapspot.core.motion.shadowStepCheck
 import com.capstone.snapspot.core.speedProbeOutcome
 import com.capstone.snapspot.core.summarizeSpeedProbe
 import com.capstone.snapspot.diagnostics.EventHistory
@@ -35,6 +38,7 @@ import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,25 +62,51 @@ import kotlinx.coroutines.launch
  * (with a speed) where it would otherwise have had a Wi-Fi or cell one. Runs with the probe on and runs with it off
  * are therefore not compared with each other.
  *
+ * While every variant's decision is recorded side by side (core/motion/Shadow.kt), a window counts steps as well: the
+ * step counter is read when the window begins and again when it ends, and one more line (`shadow_step_check`) says how
+ * many steps lay in between. It reads a step counter of its own (`shadowSteps`), not the one the decisions read:
+ * reading that one here would keep it switched on for longer, and a later recheck would then trust a low step count
+ * it does not trust now. That line, too, is a record and decides nothing.
+ *
  * Started by the geofence receiver, in the moment Android lets a background app start a foreground service. It is a
  * service of the location type because an app in the background is given a position only a few times an hour. Every
  * entry gets its own minute (a window); windows that overlap share one stream of fixes, and the service ends with the
- * last window. Android sets no time limit on a location service, so three things make sure the GPS goes off: the
- * location request expires by itself, the wake lock runs out by itself, and onDestroy lets go of both. Android shows a
- * notification for as long as it runs.
+ * last window (after that window's second step reading, when steps are counted). Android sets no time limit on a
+ * location service, so three things make sure the GPS goes off: the location request expires by itself, the wake lock
+ * runs out by itself, and onDestroy lets go of both. Android shows a notification for as long as it runs.
  *
  * Declared in the debug manifest only (app/src/debug/AndroidManifest.xml): a release build cannot start it.
  */
 class SpeedProbeService : Service() {
-    // Windows and samples are touched on the main thread only: the starts, the timers and the location callback all
-    // run there. A probe that fails loses a record, and the decision that waits for its speed goes without one:
-    // nothing else. It must never take the app down.
+    // Windows and samples are touched on the main thread only: the starts, the timers, the step readings and the
+    // location callback all run there. A probe that fails loses a record, and the decision that waits for its speed
+    // goes without one: nothing else. It must never take the app down.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, _ -> })
 
-    /** One entry's minute. `startMs` is `elapsedRealtime`, the clock a fix's own time is on as well. */
-    private class ProbeWindow(val eventId: String?, val startMs: Long)
+    /**
+     * One entry's minute. `startMs` is `elapsedRealtime`, the clock a fix's own time is on as well; `startWallMs` is
+     * the same moment on the wall clock, the one step readings are timed on.
+     *
+     * `shadow`: this window records a step check (the switch, read once when the window begins). `firstSteps` and
+     * `firstStepsAt`: the step counter as the window began and when that reading came back; null until it has, and for
+     * good when it could not be read. `stepLineWritten`: the window has its `shadow_step_check` line and gets no second one.
+     */
+    private class ProbeWindow(val eventId: String?, val startMs: Long, val startWallMs: Long, val shadow: Boolean) {
+        var firstSteps: Long? = null
+        var firstStepsAt: Long? = null
+        var stepLineWritten = false
+    }
 
     private val windows = mutableListOf<ProbeWindow>()
+
+    /**
+     * Windows whose minute is over and whose second step reading is still out. They are off [windows] already, but
+     * the service must not end before the last of them is back.
+     */
+    private val stepChecks = mutableListOf<ProbeWindow>()
+
+    /** Set in onDestroy: a coroutine that is cancelled there must not ask the service to stop on its way out. */
+    private var destroyed = false
 
     /**
      * The fixes the running windows can still use, oldest first, with `atMs` on the `elapsedRealtime` clock until a
@@ -108,6 +138,13 @@ class SpeedProbeService : Service() {
 
     private fun container() = (application as SnapSpotApp).container
 
+    /** Whether a window that begins now records a step check. A switch that cannot be read counts as off. */
+    private fun shadowOn(): Boolean = try {
+        container().shadowOn()
+    } catch (_: Exception) {
+        false
+    }
+
     /**
      * Passes a fix's speed on to the entry decision that may be waiting for one (core/GpsSpeed.kt). The location
      * callback runs on the main thread, where an exception takes the app down: a speed that cannot be passed on is
@@ -135,18 +172,21 @@ class SpeedProbeService : Service() {
         if (!goForeground()) {
             // Android does not let it come to the foreground now: this entry goes without a probe.
             c.history.record(SPEED_PROBE_EVENT, Trace(eventId = eventId, reason = "foreground"), "refused")
-            if (windows.isEmpty()) stopSelf()
+            // A step reading that is still out ends the service itself when it is back.
+            if (windows.isEmpty() && stepChecks.isEmpty()) stopSelf()
             return START_NOT_STICKY
         }
         keepAwake()
         c.history.record(SPEED_PROBE_EVENT, Trace(eventId = eventId, reason = "geofence"), "started")
-        val window = ProbeWindow(eventId, SystemClock.elapsedRealtime())
+        val window = ProbeWindow(eventId, SystemClock.elapsedRealtime(), System.currentTimeMillis(), shadow = shadowOn())
         windows += window
         requestFixes(eventId)
         scope.launch {
             delay(SPEED_PROBE_WINDOW_MS)
-            finish(window, complete = true)
+            finish(window)
         }
+        // A coroutine of its own, started after the timer: the window's length and the time of its record stay as they were.
+        if (window.shadow) scope.launch { readFirstSteps(window) }
         return START_NOT_STICKY
     }
 
@@ -203,16 +243,91 @@ class SpeedProbeService : Service() {
         fused?.let { client -> runCatching { client.removeLocationUpdates(callback) } }
     }
 
-    /** A window's minute is over: write its record, and end the service when no other window is running. */
-    private fun finish(window: ProbeWindow, complete: Boolean) {
-        writeRecord(window, complete)
-        // No window still running can use a fix from before the earliest of them began.
-        val earliest = windows.minOfOrNull { it.startMs }
-        if (earliest == null) samples.clear() else samples.removeAll { it.atMs < earliest }
-        if (windows.isEmpty()) {
-            stopFixes()
-            // False when another start is already on its way here: the service then stays up for that window.
-            stopSelfResult(latestStart)
+    /**
+     * The step counter as a window begins. The time is taken after the reading has come back, not before: the reading
+     * itself may be what switches the counter on, and against a time from before that every low count would read as
+     * `unknown` (counter not on for the whole minute). A reading that fails leaves the window without one.
+     */
+    private suspend fun readFirstSteps(window: ProbeWindow) {
+        val reading = try {
+            container().shadowSteps.read()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        if (reading == null) return
+        window.firstSteps = reading.count
+        window.firstStepsAt = System.currentTimeMillis()
+    }
+
+    /**
+     * A window's minute is over: write its record and let go of the GPS when no other window is running, as before.
+     * Then, for a window that counts steps, read them once more and write that line; and end the service when nothing
+     * is left to wait for.
+     */
+    private suspend fun finish(window: ProbeWindow) {
+        try {
+            writeRecord(window, complete = true)
+            // No window still running can use a fix from before the earliest of them began.
+            val earliest = windows.minOfOrNull { it.startMs }
+            if (earliest == null) samples.clear() else samples.removeAll { it.atMs < earliest }
+            // Before the steps are read: the GPS does not stay on for that.
+            if (windows.isEmpty()) stopFixes()
+            if (window.shadow) recordStepCheck(window)
+        } finally {
+            // Here, so that a step reading that throws cannot leave the service and its notification up for good.
+            if (!destroyed) endIfIdle()
+        }
+    }
+
+    /**
+     * Ends the service when no window is running and no step reading is out. Looked at only now, after the step
+     * reading: in those two seconds another window may have begun, or another one's minute may have ended.
+     */
+    private fun endIfIdle() {
+        if (windows.isNotEmpty() || stepChecks.isNotEmpty()) return
+        // False when another start is already on its way here: the service then stays up for that window.
+        stopSelfResult(latestStart)
+    }
+
+    /**
+     * Reads the step counter a second time, a minute after the first, and writes the `shadow_step_check` line the two
+     * readings make (core/motion/Shadow.kt). Without a first reading (it failed, or is not back yet) or a second one
+     * the line says `unknown`. Takes two seconds at most; the wake lock outlasts the window by more than that.
+     */
+    private suspend fun recordStepCheck(window: ProbeWindow) {
+        stepChecks += window
+        try {
+            val first = window.firstSteps
+            val firstAt = window.firstStepsAt ?: window.startWallMs
+            val second = try {
+                container().shadowSteps.read()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            val check = shadowStepCheck(first, firstAt, second?.count, second?.countingSinceMs, System.currentTimeMillis())
+            if (window.stepLineWritten) return
+            window.stepLineWritten = true
+            // A new trace, not a copy of another: numbers only, no position.
+            container().history.record(SHADOW_STEP_CHECK_EVENT,
+                Trace(eventId = window.eventId, reason = "geofence", motion = check.motion), check.outcome)
+        } finally {
+            stepChecks -= window
+        }
+    }
+
+    /** The service is stopped before this window's steps were read a second time: its line says so, once. */
+    private fun recordStepInterrupted(window: ProbeWindow) {
+        if (window.stepLineWritten) return
+        window.stepLineWritten = true
+        try {
+            container().history.record(SHADOW_STEP_CHECK_EVENT,
+                Trace(eventId = window.eventId, reason = "geofence"), SHADOW_STEP_INTERRUPTED)
+        } catch (_: Exception) {
+            // A line that cannot be written must not keep onDestroy from letting go of the GPS and the wake lock.
         }
     }
 
@@ -237,9 +352,17 @@ class SpeedProbeService : Service() {
         }
     }
 
-    /** Stopped from outside with windows still running: they are recorded as cut short. Nothing here may suspend. */
+    /**
+     * Stopped from outside with windows still running: they are recorded as cut short. Their step checks as well, and
+     * those of windows whose second step reading is still out: one `interrupted` line each. No steps are read here,
+     * because nothing here may suspend.
+     */
     override fun onDestroy() {
+        destroyed = true
+        val unchecked = windows.filter { it.shadow } + stepChecks
         windows.toList().forEach { writeRecord(it, complete = false) }
+        unchecked.forEach { recordStepInterrupted(it) }
+        stepChecks.clear()
         samples.clear()
         stopFixes()
         scope.cancel()

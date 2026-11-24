@@ -58,13 +58,25 @@ class DebugViewModel(app: Application) : AndroidViewModel(app) {
     private val c = (app as SnapSpotApp).container
     val settings = c.settings.state
     private val _state = MutableStateFlow<ActivityState?>(null)
+    /** The OS state kept from transition reports: what `activity` and `hybrid` read. */
     val state: StateFlow<ActivityState?> = _state
+    private val _pollState = MutableStateFlow<ActivityState?>(null)
+    /** The OS state kept from the one-minute reports: what `activity-poll` reads. */
+    val pollState: StateFlow<ActivityState?> = _pollState
 
     fun refresh() {
-        viewModelScope.launch { _state.value = c.activityState.current() }
+        viewModelScope.launch { readStates() }
     }
 
-    /** The next geofence entry runs this variant; the OS is asked for the reports it reads. */
+    private suspend fun readStates() {
+        _state.value = c.activityState.current()
+        _pollState.value = c.activityPollState.current()
+    }
+
+    /**
+     * The next geofence entry runs this variant. The OS is asked for the reports it reads, or for both kinds while
+     * every variant is recorded.
+     */
     fun pick(id: String) {
         viewModelScope.launch {
             c.settings.setMotionVariant(id)
@@ -72,11 +84,27 @@ class DebugViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Stands in for the OS on an emulator (no sensor there): every activity variant reads it like a real report. */
+    /**
+     * Whether every variant's decision is recorded at an entry, not only the running one's (core/motion/Shadow.kt).
+     * The OS is asked again right away: with it on, both kinds of reports are needed, whichever variant runs.
+     */
+    fun setShadowVariants(on: Boolean) {
+        viewModelScope.launch {
+            c.settings.setShadowVariants(on)
+            c.applyMotionMode()
+        }
+    }
+
+    /**
+     * Stands in for the OS on an emulator (no sensor there): every activity variant reads it like a real report.
+     * Written to both kept states, the one from transitions and the one from the one-minute reports.
+     */
     fun setByHand(state: MotionState) {
         viewModelScope.launch {
-            c.activityState.record(state, System.currentTimeMillis(), source = "manual")
-            _state.value = c.activityState.current()
+            val now = System.currentTimeMillis()
+            c.activityState.record(state, now, source = "manual")
+            c.activityPollState.record(state, now, source = "manual")
+            readStates()
         }
     }
 
@@ -169,11 +197,18 @@ private fun MotionState.label() = when (this) {
     MotionState.UNKNOWN -> "모름"
 }
 
+/** One kept OS state on the screen: the state, when it was last confirmed, since when, the one before, and who set it. */
+private fun activityStateText(s: ActivityState?, now: Long): String =
+    if (s == null) "아직 받은 상태가 없어요" else
+        "${s.state.label()} · ${(now - s.seenMs) / 1000}초 전 확인 · ${(now - s.sinceMs) / 1000}초 전부터" +
+            (s.previous?.let { " · 직전 ${it.label()}" } ?: "") + " · ${if (s.source == "manual") "수동" else "OS"}"
+
 /** Developer settings. Only reachable from the settings screen of a debug build. */
 @Composable
 fun DebugScreen(vm: DebugViewModel, onBack: () -> Unit) {
     val settings by vm.settings.collectAsState()
     val state by vm.state.collectAsState()
+    val pollState by vm.pollState.collectAsState()
     val probe by vm.probe.collectAsState()
     val serviceProbe by vm.serviceProbe.collectAsState()
     LaunchedEffect(Unit) {
@@ -193,7 +228,7 @@ fun DebugScreen(vm: DebugViewModel, onBack: () -> Unit) {
             Card {
                 Column(Modifier.padding(SnapSpace.card), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("판단 방식", style = SnapType.title)
-                    Text("다음 지오펜스 진입부터 적용돼요. 기록에는 방식 이름이 함께 남아요.", style = SnapType.meta)
+                    Text("실제 알림은 여기서 고른 방식이 보내요. 다음 지오펜스 진입부터 적용되고, 기록에는 방식 이름이 함께 남아요.", style = SnapType.meta)
                     MOTION_VARIANTS.forEach { v ->
                         Row(
                             Modifier.fillMaxWidth().clickable { vm.pick(v.id) }.padding(vertical = 4.dp),
@@ -206,6 +241,28 @@ fun DebugScreen(vm: DebugViewModel, onBack: () -> Unit) {
                             }
                         }
                     }
+                }
+            }
+            Card {
+                Column(Modifier.padding(SnapSpace.card), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("네 방식 판단 함께 기록", style = SnapType.title, modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = settings.shadowVariants,
+                            onCheckedChange = vm::setShadowVariants,
+                            modifier = Modifier.semantics { contentDescription = "네 방식 판단 함께 기록" },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = SnapColors.lime, checkedTrackColor = SnapColors.ink, checkedBorderColor = SnapColors.ink,
+                                uncheckedThumbColor = SnapColors.surface, uncheckedTrackColor = SnapColors.line, uncheckedBorderColor = SnapColors.line,
+                            ),
+                        )
+                    }
+                    Text(
+                        "켜면 근처에 들어올 때마다 네 방식이 각각 어떻게 판단했을지를 기록에 남겨요. 실제 알림은 위에서 고른 방식만 보내요. " +
+                            "켜 둔 동안에는 OS 활동 보고를 전환 알림과 1분 주기 두 가지 다 받아요. " +
+                            "1분 뒤 걸음 수는 '진입 때 GPS 속도 기록'이 켜져 있어야 남아요. 실제 사용자 앱에서는 동작하지 않아요.",
+                        style = SnapType.meta,
+                    )
                 }
             }
             Card {
@@ -278,15 +335,15 @@ fun DebugScreen(vm: DebugViewModel, onBack: () -> Unit) {
             Card {
                 Column(Modifier.padding(SnapSpace.card), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("OS가 마지막으로 알려 준 상태", style = SnapType.title)
-                    val s = state
+                    // Two kept states: `activity` and `hybrid` read the first, `activity-poll` the second.
                     val now = System.currentTimeMillis()
+                    Text("전환 알림: ${activityStateText(state, now)}", style = SnapType.body)
+                    Text("1분 주기: ${activityStateText(pollState, now)}", style = SnapType.body)
                     Text(
-                        if (s == null) "아직 받은 상태가 없어요" else
-                            "${s.state.label()} · ${(now - s.seenMs) / 1000}초 전 확인 · ${(now - s.sinceMs) / 1000}초 전부터" +
-                                (s.previous?.let { " · 직전 ${it.label()}" } ?: "") + " · ${if (s.source == "manual") "수동" else "OS"}",
-                        style = SnapType.body,
+                        "에뮬레이터에는 센서가 없어서, 아래 버튼으로 상태를 직접 정해 볼 수 있어요. " +
+                            "버튼은 두 상태를 모두 바꿔요. 폰에서는 OS 보고가 오면 다시 덮어써요(1분 주기는 1분 안에, 전환 알림은 상태가 바뀔 때).",
+                        style = SnapType.meta,
                     )
-                    Text("에뮬레이터에는 센서가 없어서, 아래 버튼으로 상태를 직접 정해 볼 수 있어요.", style = SnapType.meta)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         listOf(MotionState.WALKING, MotionState.VEHICLE, MotionState.STILL).forEach {
                             TextButton(onClick = { vm.setByHand(it) }) { Text(it.label(), color = SnapColors.ink) }

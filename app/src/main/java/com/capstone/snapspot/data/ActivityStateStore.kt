@@ -23,10 +23,14 @@ data class ActivityState(
 /**
  * motion_activity.json: the OS tells the app when the state changes, so the app keeps the latest one for the
  * moment a geofence is entered. Kept out of [Repository] on purpose (background bookkeeping, not the data contract).
+ *
+ * `name`: the file. The state kept from transition reports is the default one; the state kept from the one-minute
+ * reports has a file of its own ([POLL_FILE]), so that asking the OS for both kinds does not let a minute report
+ * refresh, or replace, what the transition variants read.
  */
-class ActivityStateStore(dir: File) {
+class ActivityStateStore(dir: File, name: String = TRANSITIONS_FILE) {
     private val lock = Mutex()
-    private val file = JsonFile(File(dir, "motion_activity.json"), ActivityState.serializer())
+    private val file = JsonFile(File(dir, name), ActivityState.serializer())
 
     suspend fun current(): ActivityState? = lock.withLock { file.read() }
 
@@ -47,5 +51,10 @@ class ActivityStateStore(dir: File) {
             activity = s.state, activityAgeMs = (now - s.seenMs).coerceAtLeast(0),
             previousActivity = s.previous, sinceChangeMs = (now - s.sinceMs).coerceAtLeast(0),
         )
+    }
+
+    companion object {
+        const val TRANSITIONS_FILE = "motion_activity.json"
+        const val POLL_FILE = "motion_activity_poll.json"
     }
 }

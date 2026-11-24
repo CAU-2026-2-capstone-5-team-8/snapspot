@@ -16,7 +16,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
- * Receives the OS's activity reports (both the transition and the periodic kind) and keeps the latest state.
+ * Receives the OS's activity reports (both the transition and the periodic kind) and keeps the latest state of each
+ * kind in a file of its own: which file is told by what the broadcast carries, not by what was asked for. Both kinds
+ * can be registered at once (`ActivityMode.BOTH`), and a broadcast that carried both would be taken for both.
  * Only entering an activity counts for a transition; a poll counts its most probable activity when it is confident.
  */
 class ActivityReceiver : BroadcastReceiver() {
@@ -35,11 +37,12 @@ class ActivityReceiver : BroadcastReceiver() {
                             c.activityState.record(state, at.coerceAtMost(now))
                             c.history.record("motion_report", Trace(reason = "transition"), state.name.lowercase())
                         }
-                } else if (ActivityRecognitionResult.hasResult(intent)) {
+                }
+                if (ActivityRecognitionResult.hasResult(intent)) {
                     val best = ActivityRecognitionResult.extractResult(intent)?.mostProbableActivity
                     val state = best?.let { activityStateOf(it.type, it.confidence) }
                     if (state != null) {
-                        c.activityState.record(state, now)
+                        c.activityPollState.record(state, now)
                         c.history.record("motion_report", Trace(reason = "poll"), state.name.lowercase())
                     }
                 }

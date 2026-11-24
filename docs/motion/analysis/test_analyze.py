@@ -14,6 +14,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import analyze as A  # noqa: E402
@@ -52,8 +53,8 @@ class Log:
         return self.add("worker_start", at, kind, eventId=eid if kind == "geofence" else None,
                         reason="geofence" if kind == "geofence" else "vehicle_recheck")
 
-    def hold(self, eid, rid, at, variant="steps60", motion="steps=0", reason="step_check"):
-        return self.add("vehicle_hold", at, reason, eventId=eid, regionId=rid, variant=variant, motion=motion)
+    def hold(self, eid, rid, at, variant="steps60", motion="steps=0", reason="step_check", attempt=None):
+        return self.add("vehicle_hold", at, reason, eventId=eid, regionId=rid, variant=variant, motion=motion, attemptId=attempt)
 
     def recheck(self, eid, rid, at, outcome, variant="steps60", motion="steps=0"):
         return self.add("vehicle_recheck", at, outcome, eventId=eid, regionId=rid, reason="vehicle_recheck",
@@ -65,11 +66,13 @@ class Log:
     def discarded(self, eid, rid, at, outcome="expired"):
         return self.add("vehicle_discarded", at, outcome, eventId=eid, regionId=rid, reason="vehicle_recheck")
 
-    def request(self, eid, rid, at, variant="activity", motion="none", limit=None):
-        return self.add("notification_request", at, "geofence", limit, eventId=eid, regionId=rid, variant=variant, motion=motion)
+    def request(self, eid, rid, at, variant="activity", motion="none", limit=None, attempt=None):
+        return self.add("notification_request", at, "geofence", limit, eventId=eid, regionId=rid, variant=variant, motion=motion,
+                        attemptId=attempt)
 
-    def suppressed(self, eid, rid, at, reason, variant="activity", motion="none", limit=None):
-        return self.add("notification_suppressed", at, reason, limit, eventId=eid, regionId=rid, variant=variant, motion=motion)
+    def suppressed(self, eid, rid, at, reason, variant="activity", motion="none", limit=None, attempt=None):
+        return self.add("notification_suppressed", at, reason, limit, eventId=eid, regionId=rid, variant=variant, motion=motion,
+                        attemptId=attempt)
 
     def result(self, eid, rid, at, outcome="request_accepted"):
         return self.add("notification_result", at, outcome, eventId=eid, regionId=rid)
@@ -79,6 +82,16 @@ class Log:
 
     def wait(self, eid, at, outcome, motion=None, attempt="attempt-1"):
         return self.add("speed_wait", at, outcome, eventId=eid, attemptId=attempt, reason="geofence", motion=motion)
+
+    def shadow(self, eid, at, lines=None, attempt="attempt-1", retry=0):
+        """One worker's bundle: a shadow_entry line per version ({version: (outcome, motion)}), in the order given."""
+        for variant, (outcome, motion) in (BUNDLE if lines is None else lines).items():
+            self.add("shadow_entry", at, outcome, attemptId=attempt, eventId=eid, reason="geofence", retry=retry,
+                     workerId=f"worker-{attempt}", variant=variant, motion=motion)
+        return self
+
+    def step_check(self, eid, at, outcome, motion=None):
+        return self.add("shadow_step_check", at, outcome, eventId=eid, reason="geofence", motion=motion)
 
     def registered(self, at, ids, reason="ui_change", outcome="succeeded"):
         self.add("registration_result", at, outcome, reason=reason)
@@ -777,6 +790,517 @@ class SpeedWait(Case):
         self.assertEqual([], [c for c in A.LABEL_COLUMNS if "wait" in c])
 
 
+# What every version would have done at one entry, as the app writes it (core/motion/Shadow.kt shadowEntries()): a line
+# per version saying what that version read, then the two speeds every line was given. This one is a bus at 22 km/h.
+GIVEN = ";speed=6.14;trail=2.03"
+RIDING = "activity=vehicle;age=12s;prev=still;since=300s"
+BUNDLE = {
+    "steps60": ("hold:speed_above_threshold", "steps=48213;counting=61s" + GIVEN),
+    "activity": ("hold:activity_vehicle", RIDING + GIVEN),
+    "activity-poll": ("hold:speed_above_threshold", "activity=walking;age=40s;prev=vehicle;since=95s" + GIVEN),
+    "hybrid": ("hold:activity_vehicle", "steps=48213;counting=61s;" + RIDING + GIVEN),
+}
+# A slow arrival without any speed: the versions that count steps wait for their step check, the other two alert.
+WALK = {
+    "steps60": ("check_steps", "steps=100;counting=0s"),
+    "activity": ("alert_now", "none"),
+    "activity-poll": ("alert_now", "activity=walking;age=20s;prev=still;since=80s"),
+    "hybrid": ("check_steps", "steps=100;counting=0s"),
+}
+STEP_CHECK = "counted=12;window=60s;counting=61s;rate=12.0"  # core/motion/Shadow.kt shadowStepCheck()
+SHADOW_CELLS = ["shadow_steps60", "shadow_activity", "shadow_activity_poll", "shadow_hybrid", "judged_speed_mps", "trail_speed_mps",
+                "shadow_step_count", "trans_activity", "trans_age_s", "trans_prev_activity", "trans_since_s", "poll_activity",
+                "poll_age_s", "step60_outcome", "step60_per_min"]
+BUNDLE_CELLS = ("hold:speed_above_threshold", "hold:activity_vehicle", "hold:speed_above_threshold", "hold:activity_vehicle",
+                6.14, 2.03, 48213, "vehicle", 12, "still", 300, "walking", 40)
+WALK_CELLS = ("check_steps", "alert_now", "alert_now", "check_steps", None, None, 100, None, None, None, None, "walking", 20)
+
+
+class Shadow(Case):
+    """shadow_entry: what every version would have done at an entry, a bundle of one line per version from each worker.
+    shadow_step_check: the steps counted in the minute after. Both are shown next to what the app did, never as it."""
+
+    def cells(self, row):
+        return tuple(row[c] for c in SHADOW_CELLS[:13])
+
+    def test_a_bundle_is_on_every_entry_of_its_os_event(self):
+        log = Log()
+        a, b, other = region("brandA", 1), region("brandB", 1), region("brandC", 1)
+        riding = "steps=48213;counting=61s;" + RIDING
+        log.received("ev", a, 0).received("ev", b, 0).start("ev", 0.2).shadow("ev", 0.3)
+        log.hold("ev", a, 0.4, variant="hybrid", motion=riding, reason="activity_vehicle", attempt="attempt-1")
+        log.hold("ev", b, 0.5, variant="hybrid", motion=riding, reason="activity_vehicle", attempt="attempt-1")
+        log.step_check("ev", 60.4, "walking", STEP_CHECK)
+        log.received("ev2", other, 100).start("ev2", 100.2).request("ev2", other, 100.3).result("ev2", other, 100.4)  # switched off
+        by, _, _ = self.built(log)
+        for rid in (a, b):
+            self.assertEqual(BUNDLE_CELLS + ("walking", 12.0), tuple(by[rid][c] for c in SHADOW_CELLS))
+            self.assertEqual([float, float, int, int, int, int, float],
+                             [type(by[rid][c]) for c in ("judged_speed_mps", "trail_speed_mps", "shadow_step_count", "trans_age_s",
+                                                         "trans_since_s", "poll_age_s", "step60_per_min")])
+            self.assertEqual("", by[rid]["flags"])  # the line of the version that ran says what the app did
+            self.assertEqual(("hybrid", riding), (by[rid]["variant"], by[rid]["motion"]))  # the real ones, not a line's
+        self.assertEqual({None}, {by[other][c] for c in SHADOW_CELLS})
+        # the lines fill only their own columns: every other one is what it is without them
+        plain = Log()
+        plain.events = [e for e in log.events if not e["type"].startswith("shadow_")]
+        without, _, _ = self.built(plain)
+        rest = [c for c in A.ENTRY_COLUMNS if c not in SHADOW_CELLS]
+        for rid in (a, b, other):
+            self.assertEqual([without[rid][c] for c in rest], [by[rid][c] for c in rest])
+            self.assertEqual({None}, {without[rid][c] for c in SHADOW_CELLS})
+        self.run_all(log)
+        rows = self.csv_rows("out/entries.csv")
+        written = ("hold:speed_above_threshold", "hold:activity_vehicle", "hold:speed_above_threshold", "hold:activity_vehicle",
+                   "6.14", "2.03", "48213", "vehicle", "12", "still", "300", "walking", "40", "walking", "12.0")
+        self.assertEqual([written, written, ("",) * 15], [tuple(r[c] for c in SHADOW_CELLS) for r in rows])
+
+    def test_a_row_takes_the_bundle_of_the_worker_that_handled_it(self):
+        log = Log()
+        a, b = region("b1", 1), region("b2", 1)
+        # one OS event worked on by two workers (two registration attempts): each read for itself and wrote a bundle
+        log.received("ev", a, 0).received("ev", b, 0).start("ev", 0.2)
+        log.shadow("ev", 0.3, WALK, attempt="attempt-1").shadow("ev", 0.4, BUNDLE, attempt="attempt-2")
+        log.request("ev", a, 0.5, variant="activity", attempt="attempt-1").result("ev", a, 0.6)
+        log.hold("ev", b, 0.7, variant="activity", motion=RIDING, reason="activity_vehicle", attempt="attempt-2")
+        by, _, _ = self.built(log)
+        self.assertEqual(WALK_CELLS, self.cells(by[a]))    # the first bundle, although a later one exists
+        self.assertEqual(BUNDLE_CELLS, self.cells(by[b]))
+        self.assertEqual(["", ""], [by[r]["flags"] for r in (a, b)])
+        # a step check that was skipped says whose it was as well
+        other = Log()
+        r = region("b3", 1)
+        other.received("ev", r, 0).start("ev", 0.2).shadow("ev", 0.3, WALK, attempt="attempt-1").shadow("ev", 0.4, BUNDLE, attempt="attempt-2")
+        other.add("hold_skipped", 0.5, "daily_cap", eventId="ev", regionId=r, reason="geofence", variant="steps60",
+                  motion="steps=100;counting=0s", attemptId="attempt-1")
+        other.suppressed("ev", r, 0.6, "daily_cap", variant="steps60", motion="steps=100;counting=0s", attempt="attempt-1")
+        by, _, _ = self.built(other)
+        self.assertEqual((WALK_CELLS, "HOLD_SKIPPED", ""), (self.cells(by[r]), by[r]["decision_path"], by[r]["flags"]))
+
+    def test_the_last_bundle_stands_in_when_the_attempt_is_unknown(self):
+        log = Log()
+        unknown, unmatched, bare, plain, mixed = (region(f"b{i}", 1) for i in range(1, 6))
+        # the region's own record carries no attempt id
+        log.received("e1", unknown, 0).start("e1", 0.2).shadow("e1", 0.3, WALK, attempt="attempt-1").shadow("e1", 0.4, BUNDLE, attempt="attempt-2")
+        log.hold("e1", unknown, 0.5, variant="activity", motion=RIDING, reason="activity_vehicle")
+        # it carries one that no bundle has
+        log.received("e2", unmatched, 100).start("e2", 100.2).shadow("e2", 100.3, BUNDLE, attempt="attempt-1").shadow("e2", 100.4, WALK, attempt="attempt-2")
+        log.request("e2", unmatched, 100.5, variant="activity", attempt="attempt-9").result("e2", unmatched, 100.6)
+        # nothing was recorded for the region at all: the columns are filled, and nothing is compared
+        log.received("e3", bare, 200).start("e3", 200.2).shadow("e3", 200.3, WALK, attempt="attempt-1").shadow("e3", 200.4, BUNDLE, attempt="attempt-2")
+        # the lines themselves carry no attempt id: they are one bundle
+        log.received("e4", plain, 300).start("e4", 300.2).shadow("e4", 300.3, WALK, attempt=None)
+        log.request("e4", plain, 300.5, variant="activity", attempt="attempt-1").result("e4", plain, 300.6)
+        # two workers writing at the same time: the last bundle is the one the latest line belongs to, whole
+        halves = [dict(list(WALK.items())[:2]), dict(list(WALK.items())[2:])]
+        log.received("e5", mixed, 400).start("e5", 400.2).shadow("e5", 400.3, halves[0], attempt="attempt-1").shadow("e5", 400.4, BUNDLE, attempt="attempt-2")
+        log.shadow("e5", 400.5, halves[1], attempt="attempt-1")
+        by, _, _ = self.built(log)
+        self.assertEqual([BUNDLE_CELLS, WALK_CELLS, BUNDLE_CELLS, WALK_CELLS, WALK_CELLS],
+                         [self.cells(by[r]) for r in (unknown, unmatched, bare, plain, mixed)])
+        self.assertEqual(["", "", "variant_missing;no_record", "", "variant_missing;no_record"],
+                         [by[r]["flags"] for r in (unknown, unmatched, bare, plain, mixed)])
+
+    def test_a_version_written_twice_in_a_bundle_counts_by_its_last_line(self):
+        log = Log()
+        again, partly = region("b1", 1), region("b2", 1)
+        # the worker ran again and wrote its four lines again
+        log.received("e1", again, 0).shadow("e1", 0.3, WALK, retry=0).shadow("e1", 30.3, BUNDLE, retry=1)
+        # it ran again and got one line out
+        log.received("e2", partly, 100).shadow("e2", 100.3, WALK).shadow("e2", 130.3, {"activity": ("hold:activity_vehicle", RIDING)}, retry=1)
+        by, _, _ = self.built(log)
+        self.assertEqual(BUNDLE_CELLS, self.cells(by[again]))
+        self.assertEqual(("check_steps", "hold:activity_vehicle", "alert_now", "check_steps", None, None, 100, "vehicle", 12, "still", 300,
+                          "walking", 20), self.cells(by[partly]))
+
+    def test_the_hybrid_line_stands_in_for_a_line_that_is_not_there(self):
+        log = Log()
+        both, steps_only, none = region("b1", 1), region("b2", 1), region("b3", 1)
+        log.received("e1", both, 0).shadow("e1", 0.3, {"hybrid": BUNDLE["hybrid"]})
+        log.received("e2", steps_only, 100).shadow("e2", 100.3, {"steps60": WALK["steps60"], "activity-poll": WALK["activity-poll"]})
+        log.received("e3", none, 200).shadow("e3", 200.3, {v: ("alert_now", "none") for v in WALK})
+        by, _, _ = self.built(log)
+        self.assertEqual((None, None, None, "hold:activity_vehicle", 6.14, 2.03, 48213, "vehicle", 12, "still", 300, None, None),
+                         self.cells(by[both]))
+        self.assertEqual(("check_steps", None, "alert_now", None, None, None, 100, None, None, None, None, "walking", 20),
+                         self.cells(by[steps_only]))
+        self.assertEqual(("alert_now",) * 4 + (None,) * 9, self.cells(by[none]))  # nothing was read and no speed was given
+
+    def test_a_value_that_does_not_read_is_an_empty_cell(self):
+        log = Log()
+        r = region("b1", 1)
+        log.received("e1", r, 0).shadow("e1", 0.3, {
+            "steps60": ("check_steps", "steps=many;counting=61s;speed=fast;trail=2.03"),
+            "activity": ("alert_now", "activity=;age=soon;prev=still;since=300s"),
+            "activity-poll": (None, None),
+            "hybrid": ("check_steps", 7),
+        })
+        log.step_check("e1", 60.4, "unknown", "counted=some;window=60s;rate=NaN")
+        by, _, _ = self.built(log)
+        self.assertEqual(("check_steps", "alert_now", None, "check_steps", None, 2.03, None, None, None, "still", 300, None, None,
+                          "unknown", None), tuple(by[r][c] for c in SHADOW_CELLS))
+        self.run_all(log)
+        row = self.csv_rows("out/entries.csv")[0]
+        self.assertEqual(("check_steps", "alert_now", "", "check_steps", "", "2.03", "", "", "", "still", "300", "", "", "unknown", ""),
+                         tuple(row[c] for c in SHADOW_CELLS))
+
+    def test_shadow_strings(self):
+        s = A.parse_shadow(BUNDLE["hybrid"][1])
+        self.assertEqual({"steps": 48213, "counting": 61, "activity": "vehicle", "age": 12, "prev": "still", "since": 300,
+                          "speed": 6.14, "trail": 2.03}, s)
+        self.assertEqual([int, int, int, int, float, float], [type(s[k]) for k in ("steps", "counting", "age", "since", "speed", "trail")])
+        self.assertEqual({"steps": 0, "counting": 0}, A.parse_shadow("steps=0;counting=0s"))
+        self.assertEqual({"speed": 0.0}, A.parse_shadow("speed=0.00"))          # nothing read, a speed given
+        self.assertEqual({"trail": 2.03}, A.parse_shadow("trail=2.03"))
+        self.assertEqual({}, A.parse_shadow("none"))                            # nothing read and no speed
+        self.assertEqual({}, A.parse_shadow(""))
+        self.assertIsNone(A.parse_shadow(None))
+        self.assertIsNone(A.parse_shadow(6.14))
+        # a value that does not read is dropped by itself, never an error
+        self.assertEqual({}, A.parse_shadow("steps=many;counting=soon;activity=VEHICLE;age=-3s;prev=;since=1.5s;speed=fast;trail=NaN;junk;odd=1"))
+        self.assertEqual({"steps": 7, "activity": "still", "age": 3, "trail": 2.03},
+                         A.parse_shadow("steps=7;counting=x;activity=still;age=3s;speed=6,14;trail=2.03"))
+        self.assertEqual({"age": 3}, A.parse_shadow("age=3s;steps=" + "9" * 5000 + ";speed=" + "9" * 400))
+        c = A.parse_step_check(STEP_CHECK)
+        self.assertEqual({"counted": 12, "window": 60, "counting": 61, "rate": 12.0}, c)
+        self.assertEqual([int, int, int, float], [type(c[k]) for k in ("counted", "window", "counting", "rate")])
+        self.assertEqual({"window": 60}, A.parse_step_check("window=60s"))      # nothing else was known
+        self.assertEqual({"counted": 0, "window": 60, "counting": 61, "rate": 0.0}, A.parse_step_check("counted=0;window=60s;counting=61s;rate=0.0"))
+        self.assertEqual({"counting": 61}, A.parse_step_check("rate=fast;counted=-1;window=s;counting=61;junk;steps=4"))
+        self.assertEqual({}, A.parse_step_check(""))
+        self.assertIsNone(A.parse_step_check(None))                             # a minute that was cut short has no numbers
+        self.assertIsNone(A.parse_step_check(12))
+        # the other parsers are as they were
+        self.assertEqual({"steps": 7, "speed": "6.14"}, A.parse_motion("steps=7;speed=6.14"))
+        self.assertEqual({"speed": 6.14}, A.parse_wait("speed=6.14;trail=2.03;steps=7"))
+        self.assertEqual({"fixes": 3}, A.parse_probe("fixes=3;counted=12;rate=12.0"))
+
+    def test_the_line_of_the_version_that_ran_is_checked_against_what_the_app_did(self):
+        def flagged(variant, said, did, why=None, lines=None):
+            log = Log()
+            r = region("b1", 1)
+            log.received("e1", r, 0).start("e1", 0.2)
+            log.shadow("e1", 0.3, {**WALK, variant: (said, "none")} if lines is None else lines)
+            if did == "hold":
+                log.hold("e1", r, 0.4, variant=variant, reason=why, attempt="attempt-1")
+            elif did == "skip":
+                log.add("hold_skipped", 0.4, why, eventId="e1", regionId=r, reason="geofence", variant=variant, motion="steps=100;counting=0s",
+                        attemptId="attempt-1")
+                log.suppressed("e1", r, 0.5, why, variant=variant, attempt="attempt-1")
+            elif did == "alert":
+                log.request("e1", r, 0.4, variant=variant, attempt="attempt-1").result("e1", r, 0.5)
+            elif did == "suppressed":
+                log.suppressed("e1", r, 0.4, why, variant=variant, attempt="attempt-1")
+            by, _, _ = self.built(log)
+            return "shadow_mismatch" in by[r]["flags"].split(";")
+
+        for variant, said, did, why, differs in (
+            ("steps60", "check_steps", "hold", "step_check", False),
+            ("hybrid", "check_steps", "skip", "brand_cooldown", False),            # no alert could go out: no hold either
+            ("steps60", "check_steps", "alert", None, True),
+            ("steps60", "check_steps", "hold", "speed_above_threshold", True),
+            ("activity", "hold:activity_vehicle", "hold", "activity_vehicle", False),
+            ("steps60", "hold:speed_above_threshold", "hold", "speed_above_threshold", False),
+            ("hybrid", "hold:hold", "hold", "hold", False),                         # a hold without a reason of its own
+            ("activity", "hold:activity_vehicle", "hold", "speed_above_threshold", True),
+            ("activity", "hold:activity_vehicle", "alert", None, True),             # what a target that was not found looks like
+            ("steps60", "hold:speed_above_threshold", "skip", "daily_cap", True),
+            ("activity", "alert_now", "alert", None, False),
+            ("activity-poll", "alert_now", "suppressed", "daily_cap", False),       # stopped by a limit: still "alert now"
+            ("activity", "alert_now", "hold", "activity_vehicle", True),
+            ("steps60", "alert_now", "skip", "daily_cap", True),
+            ("activity", "alert_now", "nothing", None, False),                      # no record of what the app did
+            ("activity", "perhaps", "alert", None, False),                          # an outcome this tool does not know
+            ("activity", None, "alert", None, False),
+        ):
+            with self.subTest(variant=variant, said=said, did=did, why=why):
+                self.assertEqual(differs, flagged(variant, said, did, why))
+        # only the line of the version that ran is compared: the others may say anything
+        self.assertFalse(flagged("activity", None, "alert", lines=WALK))
+        self.assertFalse(flagged("steps60", None, "hold", "step_check", lines=WALK))
+        # no line of that version, a version that is not on the list, or no version on the record: nothing to compare
+        self.assertFalse(flagged("activity", None, "hold", "activity_vehicle", lines={"steps60": WALK["steps60"]}))
+        self.assertFalse(flagged("newest", None, "hold", "activity_vehicle", lines=WALK))
+        self.assertFalse(flagged(None, None, "hold", "activity_vehicle", lines=WALK))
+        self.assertTrue(flagged("newest", None, "alert", lines={**WALK, "newest": ("hold:activity_vehicle", "none")}))
+        # the plain rules
+        self.assertFalse(A.shadow_differs("check_steps", "HOLD_ALERT", "step_check"))
+        self.assertFalse(A.shadow_differs("check_steps", "HOLD_SKIPPED", None))
+        self.assertTrue(A.shadow_differs("check_steps", "ALERT_NOW", None))
+        self.assertFalse(A.shadow_differs("hold:x", "HOLD_OPEN", "x"))
+        self.assertTrue(A.shadow_differs("hold:x", "HOLD_OPEN", "y"))
+        self.assertTrue(A.shadow_differs("alert_now", "HOLD_DISCARD", "x"))
+        self.assertFalse(A.shadow_differs("alert_now", "ALERT_NOW", None))
+
+    def test_a_mismatch_is_written_next_to_the_other_flags(self):
+        log = Log()
+        r = region("b1", 1)
+        log.received("e1", r, 0).shadow("e1", 0.3, WALK)  # no worker start in this log
+        log.request("e1", r, 0.4, variant="steps60", motion="steps=100;counting=0s", attempt="attempt-1").result("e1", r, 0.5)
+        self.run_all(log)
+        row = self.csv_rows("out/entries.csv")[0]
+        self.assertEqual(("no_worker_start;shadow_mismatch", "ALERT_NOW", "check_steps"), (row["flags"], row["decision_path"], row["shadow_steps60"]))
+
+    def test_the_step_line_of_an_os_event_is_on_each_of_its_entries(self):
+        log = Log()
+        a, b, cut, twice, none = (region(f"b{i}", 1) for i in range(1, 6))
+        log.received("e1", a, 0).received("e1", b, 0).step_check("e1", 60.4, "few", "counted=3;window=60s;counting=61s;rate=3.0")
+        log.received("e2", cut, 100).step_check("e2", 130, "interrupted")
+        # the service was stopped and started again within the minute: the later line
+        log.received("e3", twice, 200).step_check("e3", 230, "interrupted").step_check("e3", 290, "walking", "counted=95;window=60s;counting=61s;rate=95.0")
+        log.received("e4", none, 300)
+        log.step_check(None, 400, "walking", STEP_CHECK)  # a line without an event id reaches no entry
+        by, _, _ = self.built(log)
+        self.assertEqual([("few", 3.0), ("few", 3.0), ("interrupted", None), ("walking", 95.0), (None, None)],
+                         [(by[r]["step60_outcome"], by[r]["step60_per_min"]) for r in (a, b, cut, twice, none)])
+        self.assertEqual({None}, {by[r][c] for r in by for c in SHADOW_CELLS[:13]})  # a step line fills only its two columns
+
+    def sample(self):
+        """What the app did at four entries (a step check that alerted, an alert at once, a skipped step check, a hold on a
+        bus), and the lines a build that records every version would have written next to them."""
+        log = Log()
+        a, b, c, d = (region(f"b{i}", 1) for i in range(1, 5))
+        riding = "steps=48213;counting=61s;" + RIDING
+        log.registered(-10, [a, b, c, d])
+        log.received("e1", a, 0).start("e1", 0.2).hold("e1", a, 0.5, motion="steps=100;counting=0s", attempt="attempt-1")
+        log.recheck("e1", a, 61.5, "alert", motion="steps=180;counting=61s")
+        log.request("e1", a, 61.6, variant="steps60").result("e1", a, 61.7).settled("e1", a, 61.8)
+        log.received("e2", b, 100).start("e2", 100.2)
+        log.request("e2", b, 100.5, motion="activity=walking;age=30s;prev=still;since=40s", attempt="attempt-1").result("e2", b, 100.6)
+        log.received("e3", c, 200).start("e3", 200.2)
+        log.add("hold_skipped", 200.4, "daily_cap", eventId="e3", regionId=c, reason="geofence", variant="steps60", motion="steps=0;counting=0s",
+                attemptId="attempt-1")
+        log.suppressed("e3", c, 200.5, "daily_cap", variant="steps60", motion="steps=0;counting=0s", limit=LIMIT, attempt="attempt-1")
+        log.received("e4", d, 300).start("e4", 300.2).hold("e4", d, 300.5, variant="hybrid", motion=riding, reason="activity_vehicle", attempt="attempt-1")
+        log.add("motion_register", 350, "registered", reason="transitions").add("motion_register", 350.1, "registered", reason="poll")
+        log.add("motion_report", 351, "vehicle", reason="transition").add("motion_report", 400, "vehicle", reason="poll")
+        log.add("step_probe", 500, "counted", reason="debug", motion="counted=42;window=30s;counting=31s")
+        log.add("motion_report", 5000, "still", reason="transition")  # the log goes on after the last line added below
+        plain = Log()
+        plain.events = list(log.events)
+        zero = {"steps60": ("check_steps", "steps=0;counting=0s"), "activity": ("alert_now", "none"),
+                "activity-poll": ("alert_now", "none"), "hybrid": ("check_steps", "steps=0;counting=0s")}
+        log.shadow("e1", 0.3, WALK).step_check("e1", 60.4, "walking", "counted=80;window=60s;counting=61s;rate=80.0")
+        log.shadow("e2", 100.3, WALK).step_check("e2", 160.4, "few", "counted=2;window=60s;counting=61s;rate=2.0")
+        log.shadow("e3", 200.3, zero).step_check("e3", 230, "interrupted")
+        log.shadow("e4", 300.3, BUNDLE, attempt="attempt-1").shadow("e4", 300.4, BUNDLE, attempt="attempt-2")
+        log.step_check("e4", 360.4, "unknown", "window=60s")
+        return plain, log, (a, b, c, d)
+
+    def test_what_the_app_did_is_counted_as_before(self):
+        plain, log, regions = self.sample()
+        before, episodes_before, extras_before = self.built(plain)
+        after, episodes_after, extras_after = self.built(log)
+        rest = [c for c in A.ENTRY_COLUMNS if c not in SHADOW_CELLS]
+        for rid in regions:
+            self.assertEqual([before[rid][c] for c in rest], [after[rid][c] for c in rest])   # flags, version and motion among them
+        self.assertEqual(["steps60", "activity", "steps60", "hybrid"], [after[r]["variant"] for r in regions])
+        self.assertEqual([(ep["label"], ep["path"], ep["steps_per_min"], ep["steps_trusted"]) for ep in episodes_before],
+                         [(ep["label"], ep["path"], ep["steps_per_min"], ep["steps_trusted"]) for ep in episodes_after])
+        self.assertEqual(extras_before, extras_after)
+        self.assertEqual(A.alert_attempts(list(before.values()), episodes_before), A.alert_attempts(list(after.values()), episodes_after))
+
+        def outputs(one):
+            root = Path(tempfile.mkdtemp(prefix="analyze-test-"))
+            self.addCleanup(shutil.rmtree, root, True)
+            write_pull(root, "20270115-170000", one.lines())
+            with contextlib.redirect_stdout(io.StringIO()):
+                A.merge(root)
+                self.assertEqual(0, A.classify(root))
+            return {rel: (root / rel).read_text(encoding="utf-8-sig") for rel in ("out/summary.md", "out/motion_reports.csv", "labels.csv")}
+
+        def what_the_app_did(summary):
+            """The summary without the sub-section on these lines and without the three places that count lines of the log."""
+            head, tail = summary.split("### 판단 방식 동시 기록\n", 1)
+            lines = (head + tail[tail.index("## 8. 전달"):]).split("\n")
+            return [x for x in lines if not x.startswith(("- 이벤트 ", "| 20270115-170000 |")) and "| shadow_" not in x]
+
+        without, with_lines = outputs(plain), outputs(log)
+        self.assertEqual(without["out/motion_reports.csv"], with_lines["out/motion_reports.csv"])
+        self.assertEqual(without["labels.csv"], with_lines["labels.csv"])
+        self.assertEqual(what_the_app_did(without["out/summary.md"]), what_the_app_did(with_lines["out/summary.md"]))
+        for summary in (without["out/summary.md"], with_lines["out/summary.md"]):
+            # the steps the app read: two holds, a recheck, and a skipped check with its suppressed alert. Not one line more.
+            self.assertIn("- 로그 전체에서 steps 값이 적힌 읽기 5건 중 양수 3건, 0 2건 (진입·재확인 이벤트 모두)", summary)
+            self.assertIn("| steps60 | 2 | 1 | 0 | 1 | 0 |", summary)  # entries by version and delivery: no line became an entry
+            self.assertNotIn("variant_changed", summary)
+            self.assertNotIn("버전 값이 없는 진입", summary)
+        self.assertIn("- 이벤트 25건, 읽지 못한 줄 0건", without["out/summary.md"])
+        self.assertIn("- 이벤트 49건, 읽지 못한 줄 0건", with_lines["out/summary.md"])  # 20 lines and 4 step lines more
+
+    def test_the_summary_counts_decisions_per_os_event(self):
+        log = Log()
+        a, b, c, d, e, f = (region(f"b{i}", 1) for i in range(1, 7))
+        riding = "steps=48213;counting=61s;" + RIDING
+        # two rows and two workers: the last bundle is the one counted. One of its rows alerted although its line says hold.
+        log.received("e1", a, 0).received("e1", b, 0).shadow("e1", 0.3, WALK, attempt="attempt-1").shadow("e1", 0.4, BUNDLE, attempt="attempt-2")
+        log.hold("e1", a, 0.5, variant="hybrid", motion=riding, reason="activity_vehicle", attempt="attempt-2")
+        log.request("e1", b, 0.6, variant="hybrid", motion=riding, attempt="attempt-2").result("e1", b, 0.7)
+        log.step_check("e1", 60.4, "walking", STEP_CHECK)
+        log.received("e2", c, 100).shadow("e2", 100.3, WALK).hold("e2", c, 100.5, variant="hybrid", motion="steps=100;counting=0s", attempt="attempt-1")
+        log.step_check("e2", 160.4, "few", "counted=2;window=60s;counting=61s;rate=2.0")
+        # every version said the same
+        log.received("e3", d, 200).shadow("e3", 200.3, {v: ("alert_now", "none") for v in WALK})
+        log.request("e3", d, 200.5, variant="hybrid", attempt="attempt-1").result("e3", d, 200.6)
+        log.step_check("e3", 230, "interrupted").step_check("e3", 231, "interrupted")
+        # a bundle short of two lines, and an entry with nothing recorded next to it
+        log.received("e4", e, 300).shadow("e4", 300.3, {"steps60": WALK["steps60"], "hybrid": WALK["hybrid"]})
+        log.received("e5", f, 400).request("e5", f, 400.5, variant="hybrid").result("e5", f, 400.6)
+        # lines of an OS event whose entry is not in this log
+        log.shadow("gone", 500, WALK).step_check("gone", 560, "few", "counted=2;window=60s;counting=61s;rate=2.0")
+        self.run_all(log)
+        summary = (self.root / "out" / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("- 동시 기록이 있는 OS 이벤트: 4건 (진입 OS 이벤트 5건 중)", summary)
+        self.assertIn("- 진입 줄이 없는 OS 이벤트의 동시 기록 5줄은 세지 않음", summary)
+        self.assertIn("| 방식 | alert_now | check_steps | hold:activity_vehicle | hold:speed_above_threshold |\n|---|---|---|---|---|\n"
+                      "| steps60 | 1 | 2 | 0 | 1 |\n| activity | 2 | 0 | 1 | 0 |\n| activity-poll | 2 | 0 | 0 | 1 |\n| hybrid | 1 | 2 | 1 | 0 |\n", summary)
+        self.assertIn("- 네 방식의 판단이 모두 같았던 이벤트 1건, 달랐던 이벤트 2건, 네 방식의 줄이 다 있지는 않은 이벤트 1건\n", summary)
+        self.assertIn("- 1분 뒤 걸음(`shadow_step_check`): few 1건, interrupted 1건, walking 1건 (", summary)
+        self.assertIn("- 실제 방식의 줄과 실제 동작이 다른 진입(`shadow_mismatch`): 1건 (", summary)
+        self.assertIn("보류 뒤의 결말(재확인)은 실제 방식 것만 있다.", summary)
+        self.assertIn("| 동시 기록 | shadow_entry | 22 |", summary)  # the table of types counts lines
+        self.assertIn("| 동시 기록 | shadow_step_check | 5 |", summary)
+        self.assertIn("모르는 type: 없음", summary)
+        self.assertIn("모르는 outcome: 없음", summary)
+        # a sub-section of its own at the end of section 7; the ones around it keep their place
+        marks = [summary.index(h) for h in ("### 진입 뒤 GPS 속도 기록", "- 속도 기다림:", "### 판단 방식 동시 기록",
+                                            "- 동시 기록이 있는 OS 이벤트", "## 8. 전달")]
+        self.assertEqual(sorted(marks), marks)
+        rows = self.csv_rows("out/entries.csv")
+        self.assertEqual([False, True, False, False, False, False], ["shadow_mismatch" in r["flags"].split(";") for r in rows])
+        # counts and nothing else: no share, no score, no ranking of the versions
+        section = summary[summary.index("### 판단 방식 동시 기록"):summary.index("## 8. 전달")]
+        for word in ("%", "정확", "우수", "점수", "순위", "더 좋"):
+            self.assertNotIn(word, section)
+
+    def test_the_summary_says_so_when_nothing_was_recorded_side_by_side(self):
+        log = Log()
+        r = region("b1", 1)
+        log.received("e1", r, 0).start("e1", 0.1).request("e1", r, 0.2).result("e1", r, 0.3)
+        self.run_all(log)
+        summary = (self.root / "out" / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("\n### 판단 방식 동시 기록\n\n- 동시 기록 없음\n\n## 8. 전달\n", summary)
+        self.assertNotIn("shadow_", summary)
+
+    def test_all_versions_agreeing_and_no_step_line(self):
+        log = Log()
+        r = region("b1", 1)
+        log.received("e1", r, 0).shadow("e1", 0.3, {v: ("hold:speed_above_threshold", "speed=6.14") for v in WALK})
+        self.run_all(log)
+        summary = (self.root / "out" / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("| 방식 | alert_now | check_steps | hold:speed_above_threshold |\n|---|---|---|---|\n| steps60 | 0 | 0 | 1 |\n", summary)
+        self.assertIn("- 네 방식의 판단이 모두 같았던 이벤트 1건, 달랐던 이벤트 0건\n", summary)
+        self.assertIn("- 1분 뒤 걸음(`shadow_step_check`): 기록 없음 (", summary)
+        self.assertIn("(`shadow_mismatch`): 0건", summary)
+        self.assertNotIn("세지 않음", summary)
+
+    def test_outcomes_and_versions_the_tool_does_not_know_are_listed_not_dropped(self):
+        self.assertEqual({"walking", "few", "unknown", "interrupted"}, A.KNOWN_OUTCOMES["shadow_step_check"])
+        self.assertNotIn("shadow_entry", A.KNOWN_OUTCOMES)  # hold:<reason> is an open set
+        self.assertEqual(("동시 기록", "동시 기록"), (A.CATEGORY["shadow_entry"], A.CATEGORY["shadow_step_check"]))
+        log = Log()
+        r = region("b1", 1)
+        lines = {**WALK, "activity": ("hold:something_new", "none"), "hybrid": ("wait_and_see", "none"), "newest": ("alert_now", "none")}
+        log.received("e1", r, 0).shadow("e1", 0.3, lines).step_check("e1", 60.4, "paused", STEP_CHECK)
+        self.run_all(log)
+        summary = (self.root / "out" / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("모르는 outcome: shadow_step_check=paused(1)", summary)
+        self.assertIn("모르는 type: 없음", summary)
+        self.assertIn("| 방식 | alert_now | check_steps | hold:something_new | wait_and_see |\n|---|---|---|---|---|\n"
+                      "| steps60 | 0 | 1 | 0 | 0 |\n| activity | 0 | 0 | 1 | 0 |\n| activity-poll | 1 | 0 | 0 | 0 |\n"
+                      "| hybrid | 0 | 0 | 0 | 1 |\n| newest | 1 | 0 | 0 | 0 |\n", summary)
+        self.assertIn("- 1분 뒤 걸음(`shadow_step_check`): paused 1건 (", summary)
+        row = self.csv_rows("out/entries.csv")[0]
+        self.assertEqual(("hold:something_new", "wait_and_see", "paused", "12.0"),
+                         (row["shadow_activity"], row["shadow_hybrid"], row["step60_outcome"], row["step60_per_min"]))  # shown as written
+
+    def test_the_columns_come_before_the_flags_and_stay_out_of_the_label_sheet(self):
+        i = A.ENTRY_COLUMNS.index("flags")
+        self.assertEqual(["limit_region_h"] + SHADOW_CELLS, A.ENTRY_COLUMNS[i - 16:i])
+        self.assertEqual(["flags", "scenario", "alight_ms", "note"], A.ENTRY_COLUMNS[i:])
+        self.assertEqual(len(A.ENTRY_COLUMNS), len(set(A.ENTRY_COLUMNS)))
+        self.assertEqual(SHADOW_CELLS[:4], list(A.SHADOW_COLUMNS.values()))
+        self.assertEqual(list(A.VARIANT_READS), list(A.SHADOW_COLUMNS))  # a column for every version, in the app's order
+        self.assertEqual([], [c for c in A.LABEL_COLUMNS if c in SHADOW_CELLS or "shadow" in c])
+        log = Log()
+        r = region("b1", 1)
+        log.received("e1", r, 0).shadow("e1", 0.3).step_check("e1", 60.4, "few", "counted=2;window=60s;counting=61s;rate=2.5")
+        self.run_all(log)
+        self.assertEqual(A.LABEL_COLUMNS, list(self.csv_rows("labels.csv")[0]))
+        sheet = (self.root / "labels.csv").read_text(encoding="utf-8-sig")
+        for hidden in ("shadow", "hold:", "vehicle", "6.14", "2.03", "48213", "few", "2.5"):
+            self.assertNotIn(hidden, sheet)  # the sheet stays blind to what any version would have done
+
+
+class MotionReports(Case):
+    """motion_report: both kinds of OS report can be registered at once, and each kind has its own rhythm."""
+
+    def test_the_gap_is_to_the_previous_report_of_the_same_kind(self):
+        log = Log()
+        log.add("motion_register", 0, "registered", reason="transitions").add("motion_register", 0.1, "registered", reason="poll")
+        log.add("motion_report", 1, "still", reason="transition")
+        log.add("motion_report", 30, "still", reason="poll")
+        log.add("motion_report", 90, "still", reason="poll")
+        log.add("motion_report", 100, "walking", reason="transition")
+        log.add("motion_report", 150, "walking", reason="poll")
+        log.add("motion_report", 160, "vehicle")                        # a line that does not say its kind: a kind of its own
+        log.add("motion_report", 400, "vehicle", reason="transition")
+        log.add("motion_report", 410, "vehicle")
+        path = self.root / "one.jsonl"
+        path.write_text("".join(x + "\n" for x in log.lines()), encoding="utf-8")
+        rows = A.build_motion_reports(A.load_events(path)[0])
+        self.assertEqual([("transition", None), ("poll", None), ("poll", 60), ("transition", 99), ("poll", 60), (None, None),
+                          ("transition", 300), (None, 250)], [(r["reason"], r["gap_s"]) for r in rows])
+        self.assertEqual([True] + [False] * 7, [r["after_register"] for r in rows])  # as before: whichever kind was registered
+        self.run_all(log)
+        written = self.csv_rows("out/motion_reports.csv")
+        self.assertEqual(["", "", "60", "99", "60", "", "300", "250"], [r["gap_s"] for r in written])
+        self.assertEqual(["received_ms", "received_local", "state", "reason", "gap_s", "after_register"], list(written[0]))
+
+    def test_one_kind_alone_is_as_it_was(self):
+        log = Log()
+        for at in (0, 60, 125, 1000):
+            log.add("motion_report", at, "still", reason="poll")
+        path = self.root / "one.jsonl"
+        path.write_text("".join(x + "\n" for x in log.lines()), encoding="utf-8")
+        self.assertEqual([None, 60, 65, 875], [r["gap_s"] for r in A.build_motion_reports(A.load_events(path)[0])])
+
+
+class PhoneState(Case):
+    """The summary's lines on the state the OS last reported: one file per kind of report in builds that ask for both."""
+
+    def summary_with(self, **store):
+        log = Log()
+        r = region("b1", 1)
+        log.received("e1", r, 0).start("e1", 0.1).request("e1", r, 0.2).result("e1", r, 0.3)
+        write_pull(self.root, "20270115-170000", log.lines())
+        folder = self.root / "20270115-170000" / "raw" / "files" / "store"
+        folder.mkdir()
+        for name, state in store.items():
+            (folder / (name + ".json")).write_text(json.dumps(state), encoding="utf-8")
+        self.run_all()
+        return (self.root / "out" / "summary.md").read_text(encoding="utf-8")
+
+    def test_both_files(self):
+        summary = self.summary_with(
+            motion_activity={"state": "VEHICLE", "sinceMs": T0, "seenMs": T0 + 60_000, "previous": "STILL", "source": "os"},
+            motion_activity_poll={"state": "WALKING", "sinceMs": T0 + 5_000, "seenMs": T0 + 65_000, "previous": None, "source": "os"})
+        self.assertIn("- OS가 마지막으로 알려 준 상태(전환용, motion_activity.json): VEHICLE, 시작 2027-01-15 17:00:00, 마지막 확인 2027-01-15 17:01:00\n"
+                      "- OS가 마지막으로 알려 준 상태(주기용, motion_activity_poll.json): WALKING, 시작 2027-01-15 17:00:05, 마지막 확인 2027-01-15 17:01:05\n",
+                      summary)
+
+    def test_without_the_poll_file_the_line_is_as_it_was(self):
+        summary = self.summary_with(motion_activity={"state": "VEHICLE", "sinceMs": T0, "seenMs": T0 + 60_000})
+        self.assertIn("- OS가 마지막으로 알려 준 상태(motion_activity.json): VEHICLE, 시작 2027-01-15 17:00:00, 마지막 확인 2027-01-15 17:01:00\n", summary)
+        self.assertEqual(1, summary.count("OS가 마지막으로 알려 준 상태"))
+        self.assertNotIn("주기용", summary)
+
+    def test_the_poll_file_alone(self):
+        summary = self.summary_with(motion_activity_poll={"state": "STILL", "sinceMs": T0, "seenMs": T0})
+        self.assertIn("- OS가 마지막으로 알려 준 상태(주기용, motion_activity_poll.json): STILL, 시작 2027-01-15 17:00:00", summary)
+        self.assertEqual(1, summary.count("OS가 마지막으로 알려 준 상태"))
+
+
 class Merge(Case):
     def test_overlapping_pulls_keep_each_line_once(self):
         log = Log()
@@ -1006,7 +1530,9 @@ class Labels(Case):
 class Pull(unittest.TestCase):
     def test_every_adb_command_only_reads(self):
         cmds = A.read_commands(A.PACKAGE)
-        self.assertEqual(11, len(cmds))
+        self.assertEqual(12, len(cmds))
+        self.assertEqual(["files/store/settings.json", "files/store/motion_activity.json", "files/store/motion_activity_poll.json"],
+                         [args[4] for args in cmds.values() if args[1] == "run-as" and args[3] == "cat"])  # one file each, and both state files
         for name, args in cmds.items():
             self.assertEqual("exec-out", args[0], name)  # adb itself never installs, pushes or forwards
             text = " ".join(args[1:])
@@ -1020,6 +1546,46 @@ class Pull(unittest.TestCase):
                 unquoted = re.sub(r"'[^']*'", "''", text)  # the grep pattern has | of its own
                 for part in unquoted.split("|"):  # the program at the head of each pipe stage
                     self.assertIn(part.split()[0], ("date", "getprop", "dumpsys", "grep"), f"{name}: {text}")
+
+    def pulled(self, store):
+        """Runs pull() against a made-up phone whose files/store holds `store` (name -> bytes). Returns (folder, info, asked)."""
+        root = Path(tempfile.mkdtemp(prefix="analyze-pull-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as tf:
+            tf.addfile(tarfile.TarInfo("files/geofence-debug/events.jsonl"), io.BytesIO(b""))
+        asked = []
+
+        def adb_read(adb, serial, name, pkg=A.PACKAGE):
+            asked.append(name)
+            args = A.read_commands(pkg)[name]
+            if name == "log":
+                return 0, buf.getvalue(), b""
+            if args[1] == "run-as" and args[3] == "cat":
+                body = store.get(args[4].rsplit("/", 1)[-1])
+                # a missing file: the error text comes back where the data would be
+                return 0, body if body is not None else f"cat: {args[4]}: No such file or directory\n".encode(), b""
+            return 0, b"1800000100\n" if name == "clock" else b"", b""
+
+        with mock.patch.object(A, "adb_read", adb_read), mock.patch.object(A, "find_adb", lambda explicit=None: Path("adb")):
+            out, info = A.pull("SERIAL", root)
+        return out, info, asked
+
+    def test_the_state_kept_from_each_kind_of_report_is_pulled(self):
+        transitions = json.dumps({"state": "VEHICLE", "sinceMs": T0, "seenMs": T0 + 60_000}).encode()
+        poll = json.dumps({"state": "WALKING", "sinceMs": T0 + 5_000, "seenMs": T0 + 65_000}).encode()
+        out, info, asked = self.pulled({"settings.json": b"{}", "motion_activity.json": transitions, "motion_activity_poll.json": poll})
+        store = out / "raw" / "files" / "store"
+        self.assertEqual((transitions, poll), ((store / "motion_activity.json").read_bytes(), (store / "motion_activity_poll.json").read_bytes()))
+        self.assertEqual([], info["absent"])
+        self.assertEqual(1, asked.count("activity_poll"))
+        self.assertIn("raw/files/store/motion_activity_poll.json", info["files"])
+
+    def test_a_phone_without_the_poll_state_file_is_pulled_as_before(self):
+        out, info, _ = self.pulled({"settings.json": b"{}", "motion_activity.json": b'{"state":"STILL","sinceMs":1,"seenMs":2}'})
+        store = out / "raw" / "files" / "store"
+        self.assertEqual(["motion_activity.json", "settings.json"], sorted(p.name for p in store.iterdir()))
+        self.assertEqual(["motion_activity_poll.json"], info["absent"])  # said, and the error text is not kept as data
 
     def test_only_named_commands_run_and_a_serial_is_required(self):
         with self.assertRaises(KeyError):

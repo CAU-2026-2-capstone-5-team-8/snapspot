@@ -88,7 +88,8 @@ data class MotionVariantInfo(val id: String, val label: String, val note: String
 const val MOTION_VARIANT_DEFAULT = "steps60"
 
 /**
- * The list of variants. **Adding or removing a variant starts here**, then `location/motion/MotionVariants.kt`.
+ * The list of variants. **Adding or removing a variant starts here**, then the two tables in `Shadow.kt` (what a
+ * variant reads and which rules it decides by), then `location/motion/MotionVariants.kt`.
  */
 val MOTION_VARIANTS = listOf(
     MotionVariantInfo("steps60", "걸음 수 60초 확인 (현재 방식)", "들어온 순간 걸음 수를 읽고 60초 뒤 다시 읽어 분당 걸음을 계산"),

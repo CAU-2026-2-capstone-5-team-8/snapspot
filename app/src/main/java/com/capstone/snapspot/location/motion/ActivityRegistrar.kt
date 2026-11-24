@@ -14,16 +14,20 @@ import com.google.android.gms.location.ActivityTransition
 import com.google.android.gms.location.ActivityTransitionRequest
 import com.google.android.gms.location.DetectedActivity
 
-/** How the app asks the OS for activity reports. */
-enum class ActivityMode { NONE, TRANSITIONS, POLL }
+/**
+ * How the app asks the OS for activity reports. `BOTH`: transitions and the one-minute reports at once, for recording
+ * what every variant would have decided (core/motion/Shadow.kt); each kind is kept in a file of its own.
+ */
+enum class ActivityMode { NONE, TRANSITIONS, POLL, BOTH }
 
 /** Periodic reports every minute: short enough to be fresh, long enough to be gentle on the battery. Tuned by measuring. */
 const val ACTIVITY_POLL_MS = 60_000L
 
 /**
- * Registers for exactly the reports the chosen variant reads and removes the other kind. Registering again with the
- * same PendingIntent replaces the earlier request, so it is safe to call at every start, after a reboot, and when a
- * variant is picked. Does nothing without the activity recognition permission (Android 10+).
+ * Registers for exactly the reports the mode asks for and removes a kind it does not ask for. Registering again with
+ * the same PendingIntent replaces the earlier request, so it is safe to call at every start, after a reboot, and when
+ * a variant is picked. The two kinds have a PendingIntent each (different request codes), so asking for both keeps
+ * both. Does nothing without the activity recognition permission (Android 10+).
  */
 class ActivityRegistrar(private val ctx: Context, private val history: EventHistory) {
     private val client get() = ActivityRecognition.getClient(ctx)
@@ -49,8 +53,9 @@ class ActivityRegistrar(private val ctx: Context, private val history: EventHist
                 history.record("motion_register", Trace(reason = mode.name.lowercase()), "permission_missing")
                 return
             }
-            if (mode == ActivityMode.TRANSITIONS) {
-                client.removeActivityUpdates(intent(POLL_CODE))
+            val wantsTransitions = mode == ActivityMode.TRANSITIONS || mode == ActivityMode.BOTH
+            val wantsPoll = mode == ActivityMode.POLL || mode == ActivityMode.BOTH
+            if (wantsTransitions) {
                 val transitions = listOf(
                     DetectedActivity.IN_VEHICLE, DetectedActivity.WALKING, DetectedActivity.RUNNING, DetectedActivity.STILL,
                 ).map {
@@ -62,9 +67,13 @@ class ActivityRegistrar(private val ctx: Context, private val history: EventHist
                     .addOnFailureListener { history.record("motion_register", Trace(reason = "transitions"), "failed") }
             } else {
                 client.removeActivityTransitionUpdates(intent(TRANSITIONS_CODE))
+            }
+            if (wantsPoll) {
                 client.requestActivityUpdates(ACTIVITY_POLL_MS, intent(POLL_CODE))
                     .addOnSuccessListener { history.record("motion_register", Trace(reason = "poll"), "registered") }
                     .addOnFailureListener { history.record("motion_register", Trace(reason = "poll"), "failed") }
+            } else {
+                client.removeActivityUpdates(intent(POLL_CODE))
             }
         } catch (_: Exception) {
             history.record("motion_register", Trace(reason = mode.name.lowercase()), "exception")

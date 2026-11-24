@@ -50,4 +50,38 @@ class SettingsMotionVariantTest {
         SettingsStore(dir).setSpeedInJudgment(false)
         assertEquals(false, SettingsStore(dir).state.value.speedInJudgment)
     }
+
+    @Test fun `recording all four variants is on until it is switched off, and that survives a restart`() = runTest {
+        assertEquals(true, SettingsStore(dir).state.value.shadowVariants)
+        SettingsStore(dir).setShadowVariants(false)
+        assertEquals(false, SettingsStore(dir).state.value.shadowVariants)
+    }
+
+    @Test fun `an old settings file without the switch for all four variants reads it as on`() {
+        File(dir, "settings.json").writeText("""{"regionHours":9,"introSeen":true,"motionVariant":"hybrid","speedProbe":false}""")
+        val s = SettingsStore(dir).state.value
+        assertEquals(true, s.shadowVariants)
+        assertEquals("hybrid", s.motionVariant)
+        assertEquals(false, s.speedProbe)
+    }
+
+    @Test fun `the switch for all four variants and the other debug switches do not move each other`() = runTest {
+        val store = SettingsStore(dir)
+        store.setShadowVariants(false)
+        store.setSpeedProbe(false)
+        store.setMotionVariant("activity-poll")
+        var s = SettingsStore(dir).state.value
+        assertEquals(false, s.shadowVariants)
+        assertEquals(false, s.speedProbe)
+        assertEquals(true, s.speedInJudgment)
+        assertEquals(true, s.stepCheckWhenBlocked)
+        assertEquals("activity-poll", s.motionVariant)
+
+        store.setShadowVariants(true)
+        assertEquals(true, store.state.value.shadowVariants) // the running app sees it at once
+        s = SettingsStore(dir).state.value
+        assertEquals(true, s.shadowVariants)
+        assertEquals(false, s.speedProbe)
+        assertEquals("activity-poll", s.motionVariant)
+    }
 }

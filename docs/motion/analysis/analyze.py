@@ -59,7 +59,8 @@ LABEL_COLUMNS = ["entry_key", "local_time", "kind", "region", "siblings", "since
 REG_BINS = (("10초 이내", 10), ("60초 이내", 60), ("5분 이내", 300), ("30분 이내", 1800))
 REG_BIN_ORDER = [name for name, _ in REG_BINS] + ["30분 넘음", "등록 기록 없음"]
 
-# What each version reads (core/motion/Motion.kt MOTION_VARIANTS, location/motion/MotionVariants.kt).
+# What each version reads (core/motion/Motion.kt MOTION_VARIANTS, location/motion/MotionVariants.kt; the lines recorded
+# side by side say the same per version: core/motion/Shadow.kt readingFor()).
 VARIANT_READS = {
     "steps60": {"steps"},
     "activity": {"activity"},
@@ -75,13 +76,14 @@ CATEGORY = {
     "notification_request": "전달", "notification_suppressed": "전달", "notification_result": "전달",
     "motion_report": "OS 활동 보고", "motion_register": "OS 활동 보고",
     "step_probe": "진단", "step_service": "진단", "speed_probe": "진단", "speed_wait": "진단",
+    "shadow_entry": "동시 기록", "shadow_step_check": "동시 기록",
     "plan_created": "등록·인프라", "registration_attempt": "등록·인프라", "registration_result": "등록·인프라",
     "remove_request": "등록·인프라", "remove_result": "등록·인프라", "add_request": "등록·인프라",
     "registration_invalidated": "등록·인프라", "refresh_no_fix": "등록·인프라", "branch_search_failed": "등록·인프라",
 }
 
 # Closed sets of `outcome` per type; a value outside the set is listed, never dropped. Types with open sets
-# (hold reasons, suppress reasons, errors) are absent on purpose.
+# (hold reasons, suppress reasons, errors; shadow_entry for its `hold:<reason>`) are absent on purpose.
 KNOWN_OUTCOMES = {
     "geofence_received": {"enter", "exit", "other"},
     "vehicle_recheck": {"alert", "recheck", "drop"},
@@ -95,6 +97,7 @@ KNOWN_OUTCOMES = {
     "step_service": {"started", "refused", "finished", "failed", "timeout"},
     "speed_probe": {"started", "finished", "no_fix", "interrupted", "refused"},
     "speed_wait": {"got", "timeout"},
+    "shadow_step_check": {"walking", "few", "unknown", "interrupted"},
     "worker_start": {"geofence", "recheck", "resync"},
     "worker_result": {"success", "retry", "failure", "cancelled"},
 }
@@ -117,7 +120,11 @@ ENTRY_COLUMNS = [
     "decision_path", "hold_reason", "fold", "episode", "episode_holds", "episode_rechecks",
     "first_check_s", "first_check_by", "steps_per_min", "steps_trusted",
     "decided_ms", "decided_local", "decision_delay_s", "delivery", "delivery_reason",
-    "limit_daily_cap", "limit_gap_h", "limit_region_h", "flags", "scenario", "alight_ms", "note",
+    "limit_daily_cap", "limit_gap_h", "limit_region_h",
+    "shadow_steps60", "shadow_activity", "shadow_activity_poll", "shadow_hybrid", "judged_speed_mps", "trail_speed_mps",
+    "shadow_step_count", "trans_activity", "trans_age_s", "trans_prev_activity", "trans_since_s", "poll_activity", "poll_age_s",
+    "step60_outcome", "step60_per_min",
+    "flags", "scenario", "alight_ms", "note",
 ]
 
 # speed_probe (core/SpeedProbe.kt describe()): the outcomes that close a window, and the column each number of its
@@ -135,6 +142,14 @@ PROBE_SECONDS = {"first", "first_speed", "fast", "span"}    # written with a tra
 # speed as the GPS gave it and `sacc` the error the GPS gives for it; what the decision got is `speed - sacc`, never
 # below zero, or `speed` itself without a `sacc` (atLeast()). That value is not a column: it follows from these two.
 WAIT_COLUMNS = {"waited": "wait_s", "speed": "wait_speed_mps", "sacc": "wait_speed_acc_mps"}
+
+# The decisions recorded side by side (core/motion/Shadow.kt). A debug build writes, at every entry, one shadow_entry
+# line per version (`trace.variant`: whose decision the line is, not the version that ran for real) and, a minute
+# later, one shadow_step_check line for the OS event. They are kept out of every count of what the app really did.
+# The versions and the column each one's decision goes to: keep in step with MOTION_VARIANTS and Shadow.kt's tables.
+SHADOW_TYPES = ("shadow_entry", "shadow_step_check")
+SHADOW_COLUMNS = {"steps60": "shadow_steps60", "activity": "shadow_activity", "activity-poll": "shadow_activity_poll",
+                  "hybrid": "shadow_hybrid"}
 
 
 # ----------------------------------------------------------------------------------------------- small helpers
@@ -203,6 +218,7 @@ def read_commands(pkg):
         "log": ("exec-out", "run-as", pkg, "tar", "-cf", "-", "files/geofence-debug"),
         "settings": ("exec-out", "run-as", pkg, "cat", "files/store/settings.json"),
         "activity": ("exec-out", "run-as", pkg, "cat", "files/store/motion_activity.json"),
+        "activity_poll": ("exec-out", "run-as", pkg, "cat", "files/store/motion_activity_poll.json"),
         "listing": ("exec-out", "run-as", pkg, "ls", "-l", "--full-time", "files/geofence-debug", "files/store"),
         "clock": ("exec-out", "date", "+%s"),
         "package": ("exec-out", f"dumpsys package {pkg} | grep -E 'versionName=|versionCode=|firstInstallTime=|"
@@ -279,7 +295,8 @@ def pull(serial, root, out=None, adb=None, pkg=PACKAGE):
     store = raw / "files" / "store"
     store.mkdir(parents=True, exist_ok=True)
     absent = []
-    for cmd, name in (("settings", "settings.json"), ("activity", "motion_activity.json")):
+    for cmd, name in (("settings", "settings.json"), ("activity", "motion_activity.json"),
+                      ("activity_poll", "motion_activity_poll.json")):
         rc, body, _ = adb_read(adb, serial, cmd, pkg)
         try:
             if rc != 0:
@@ -537,6 +554,116 @@ def wait_of(records):
     return records[-1].get("outcome"), parse_wait(tr(records[-1]).get("motion")) or {}
 
 
+def parse_shadow(s):
+    """A shadow_entry's trace.motion (core/motion/Shadow.kt shadowInputLine()) -> dict. None (no field) -> None.
+    'steps=48213;counting=61s;activity=vehicle;age=12s;prev=still;since=300s;speed=6.14;trail=2.03': what the line's
+    version read, as MotionReading.describe() writes it, then this moment's speed and the average speed its decision
+    was given. `steps`, `counting`, `age` and `since` are ints (seconds lose their 's'), `speed` and `trail` floats,
+    `activity` and `prev` state names. 'none' -> {}. A key the app left out is absent (whatever the version does not
+    read; a speed there was none of). A value that does not read is left out without an error, and so is a key this
+    tool does not know."""
+    if not isinstance(s, str):
+        return None
+    d = {}
+    for part in s.split(";"):
+        k, _, v = part.partition("=")
+        if k in ("speed", "trail"):
+            value = probe_number(v, False)
+        elif k == "steps":
+            value = probe_number(v, True)
+        elif k in ("counting", "age", "since"):
+            value = probe_number(v[:-1] if v.endswith("s") else v, True)
+        elif k in ("activity", "prev"):
+            value = v if re.fullmatch(r"[a-z_]{1,24}", v) else None
+        else:
+            value = None
+        if value is not None:
+            d[k] = value
+    return d
+
+
+def shadow_bundle(records, attempt=None):
+    """The shadow_entry lines of one OS event (in time order) that belong together -> {version id: its line}.
+    A bundle is what one worker wrote, one line per version: the lines of one registration attempt (trace.attemptId).
+    An OS event worked on by several workers has several. `attempt` says whose is wanted; when it is unknown, or no
+    bundle is that attempt's, the event's last bundle is taken (the one its latest line belongs to). A version written
+    more than once in a bundle (a worker that ran again) counts by its last line. A line without a version is left out."""
+    if not records:
+        return {}
+    attempts = [tr(e).get("attemptId") for e in records]
+    pick = attempt if attempt is not None and attempt in attempts else attempts[-1]
+    return {tr(e)["variant"]: e for e, a in zip(records, attempts) if a == pick and tr(e).get("variant")}
+
+
+def shadow_values(bundle):
+    """The entries.csv cells one bundle fills. `shadow_<version>`: that version's outcome as written. The two speeds
+    are the same on every line, so the first line that has one gives it. The step count is the steps60 line's, the
+    state kept from transition reports the activity line's (the hybrid line reads both, and stands in when the other
+    line is not there); the state kept from the one-minute reports is the activity-poll line's. A line that is not
+    there, or a value that does not read, is an empty cell."""
+    read = {v: parse_shadow(tr(e).get("motion")) or {} for v, e in bundle.items()}
+
+    def anywhere(key):
+        return next((m[key] for m in read.values() if key in m), None)
+
+    steps = read["steps60"] if "steps60" in read else read.get("hybrid", {})
+    trans = read["activity"] if "activity" in read else read.get("hybrid", {})
+    poll = read.get("activity-poll", {})
+    cells = {col: (bundle[v].get("outcome") if v in bundle else None) for v, col in SHADOW_COLUMNS.items()}
+    cells.update(judged_speed_mps=anywhere("speed"), trail_speed_mps=anywhere("trail"), shadow_step_count=steps.get("steps"),
+                 trans_activity=trans.get("activity"), trans_age_s=trans.get("age"), trans_prev_activity=trans.get("prev"),
+                 trans_since_s=trans.get("since"), poll_activity=poll.get("activity"), poll_age_s=poll.get("age"))
+    return cells
+
+
+def shadow_differs(outcome, decision_path, hold_reason):
+    """Whether a shadow_entry line (`outcome`) says something else than what the app did at that entry. Asked only
+    of the line of the version that ran for real, which decided on the same inputs: it should never differ.
+    `alert_now` is an entry that alerted at once; `check_steps` a hold for the step check (`step_check`) or a step
+    check skipped because no alert could go out (HOLD_SKIPPED); `hold:X` a hold with reason X. An outcome this tool
+    does not know is not compared. An entry whose target was not found is not held and alerts instead, so it can
+    look different without anything being wrong."""
+    if outcome == "alert_now":
+        return decision_path != "ALERT_NOW"
+    if outcome == "check_steps":
+        return not (hold_reason == "step_check" or decision_path == "HOLD_SKIPPED")
+    if isinstance(outcome, str) and outcome.startswith("hold:"):
+        return hold_reason != outcome[len("hold:"):]
+    return False
+
+
+def parse_step_check(s):
+    """A shadow_step_check's trace.motion (core/motion/Shadow.kt shadowStepCheck()) -> dict. None (no field: the
+    line of a minute that was cut short) -> None. 'counted=12;window=60s;counting=61s;rate=12.0': the steps counted,
+    over how long, for how long the counter had been kept on (ints, seconds without their 's') and the steps a
+    minute (float). A key the app left out is absent. A value that does not read is left out without an error, and
+    so is a key this tool does not know."""
+    if not isinstance(s, str):
+        return None
+    d = {}
+    for part in s.split(";"):
+        k, _, v = part.partition("=")
+        if k == "rate":
+            value = probe_number(v, False)
+        elif k == "counted":
+            value = probe_number(v, True)
+        elif k in ("window", "counting"):
+            value = probe_number(v[:-1] if v.endswith("s") else v, True)
+        else:
+            value = None
+        if value is not None:
+            d[k] = value
+    return d
+
+
+def step_check_of(records):
+    """What the shadow_step_check lines of one OS event (in time order) come to: (outcome, numbers), both from the
+    last line. The line belongs to the OS event, not to a worker: it carries no attempt id."""
+    if not records:
+        return None, {}
+    return records[-1].get("outcome"), parse_step_check(tr(records[-1]).get("motion")) or {}
+
+
 def reading_classes(variant, motion):
     """(steps_class, activity_class). A reading the version does not use is 'n/a'; no motion field at all is 'no_field'."""
     if motion is None:
@@ -668,6 +795,8 @@ def build_entries(events, offset_h=9):
     worker_start = {}
     probes = defaultdict(list)  # OS event id -> its speed_probe records, in time order
     waits = defaultdict(list)   # OS event id -> its speed_wait records, in time order
+    shadows = defaultdict(list)      # OS event id -> its shadow_entry lines, in time order
+    step_checks = defaultdict(list)  # OS event id -> its shadow_step_check lines, in time order
     chain = defaultdict(list)
     reg_times, reg_reasons = defaultdict(list), defaultdict(list)  # region id -> its successful registrations, in time order
     enters, other_received = [], Counter()
@@ -688,12 +817,17 @@ def build_entries(events, offset_h=9):
             probes[trc["eventId"]].append(e)
         elif t == "speed_wait" and trc.get("eventId"):
             waits[trc["eventId"]].append(e)
+        elif t == "shadow_entry" and trc.get("eventId"):
+            shadows[trc["eventId"]].append(e)
+        elif t == "shadow_step_check" and trc.get("eventId"):
+            step_checks[trc["eventId"]].append(e)
         elif t in ("vehicle_hold", "vehicle_recheck", "vehicle_settled", "vehicle_discarded", "hold_skipped",
                    "notification_request", "notification_suppressed", "notification_result"):
             chain[key_of(e)].append(e)
 
     probe_by_event = {eid: probe_of(records) for eid, records in probes.items()}
     wait_by_event = {eid: wait_of(records) for eid, records in waits.items()}
+    step_check_by_event = {eid: step_check_of(records) for eid, records in step_checks.items()}
     episodes, stray = build_episodes(events)
     ep_of_hold = {}
     for i, ep in enumerate(episodes, 1):
@@ -770,6 +904,16 @@ def build_entries(events, offset_h=9):
         # The GPS speed this OS event's decision waited for (speed_wait): one per OS event as well, on each of its regions.
         wait_outcome, wait = wait_by_event.get(eid, (None, {}))
         row.update(wait_outcome=wait_outcome, **{col: wait.get(k) for k, col in WAIT_COLUMNS.items()})
+        # What every version would have done at this entry (shadow_entry): the bundle of the worker that handled this
+        # region (the attempt id on the region's own hold, skip or notification records), or else the OS event's last
+        # one. A decision does not depend on the region, so every region a worker handled shows the same bundle.
+        attempt = next((tr(x).get("attemptId") for x in ([src] if src else []) + holds + skipped + notifs
+                        if tr(x).get("attemptId")), None)
+        shadow = shadow_bundle(shadows.get(eid, []), attempt)
+        row.update(shadow_values(shadow))
+        # The steps counted in the minute after this OS event (shadow_step_check): one line per OS event, its last.
+        check_outcome, check = step_check_by_event.get(eid, (None, {}))
+        row.update(step60_outcome=check_outcome, step60_per_min=check.get("rate"))
         times = reg_times.get(rid, [])
         i = bisect.bisect_right(times, e["timeMs"])
         if i:
@@ -831,6 +975,12 @@ def build_entries(events, offset_h=9):
             row.update(limit_daily_cap=lim.get("dailyCap"), limit_gap_h=lim.get("minGapHours"), limit_region_h=lim.get("regionLimitHours"))
         if row["decided_ms"] is not None:
             row["decision_delay_s"] = round((row["decided_ms"] - (row["worker_start_ms"] or row["received_ms"])) / 1000, 1)
+        # The line of the version that ran for real against what the app did. Not for an entry without a record,
+        # without a known version, or without that version's line.
+        own = shadow.get(variant) if variant else None
+        if (own is not None and row["decision_path"] != "NO_RECORD"
+                and shadow_differs(own.get("outcome"), row["decision_path"], row["hold_reason"])):
+            flags.append("shadow_mismatch")
         row["flags"] = ";".join(flags)
         entries.append(row)
 
@@ -990,22 +1140,27 @@ def label_window(root, start, end, scenario, alight=None, note=None, overwrite=F
 # ---------------------------------------------------------------------------------------------- motion reports
 
 def build_motion_reports(events, offset_h=9):
-    rows, last_report, last_registered = [], None, None
+    """One row per OS activity report. `gap_s`: the seconds since the previous report of the same kind (trace.reason:
+    `transition` or `poll`). Both kinds can be registered at once (the decisions recorded side by side need both),
+    and the time between a report of one kind and one of the other says nothing about either."""
+    rows, last_report, last_registered = [], {}, None
     for e in events:
         if e["type"] == "motion_register" and e.get("outcome") == "registered":
             last_registered = e["timeMs"]
         elif e["type"] == "motion_report":
-            gap = None if last_report is None else round((e["timeMs"] - last_report) / 1000)
+            kind = tr(e).get("reason")
+            gap = round((e["timeMs"] - last_report[kind]) / 1000) if kind in last_report else None
             after = last_registered is not None and 0 <= e["timeMs"] - last_registered <= AFTER_REGISTER_MS
             rows.append({"received_ms": e["timeMs"], "received_local": local_str(e["timeMs"], offset_h),
-                         "state": e.get("outcome"), "reason": tr(e).get("reason"), "gap_s": gap, "after_register": after})
-            last_report = e["timeMs"]
+                         "state": e.get("outcome"), "reason": kind, "gap_s": gap, "after_register": after})
+            last_report[kind] = e["timeMs"]
     return rows
 
 
 # ------------------------------------------------------------------------------------------------------ summary
 
-def summarize(events, bad, entries, episodes, extras, motion_rows, merge_info, device, settings, activity, labels_info, offset_h):
+def summarize(events, bad, entries, episodes, extras, motion_rows, merge_info, device, settings, activity, labels_info, offset_h,
+              activity_poll=None):
     L = []
     add = L.append
     add("# 기기 기록 개수표 (추출·분류)")
@@ -1051,9 +1206,14 @@ def summarize(events, bad, entries, episodes, extras, motion_rows, merge_info, d
     if settings:
         add(f"- 선택된 판단 버전(settings.json): {settings.get('motionVariant', '?')}, 한도: 하루 {settings.get('dailyCap', '?')}개, "
             f"간격 {settings.get('gapHours', '?')}시간, 같은 지역 {settings.get('regionHours', '?')}시간")
-    if activity:
-        add(f"- OS가 마지막으로 알려 준 상태(motion_activity.json): {activity.get('state')}, 시작 "
-            f"{local_str(activity.get('sinceMs'), offset_h)}, 마지막 확인 {local_str(activity.get('seenMs'), offset_h)}")
+    # The state kept from transition reports and, in builds that keep it apart, the one kept from the one-minute
+    # reports. A pull without the second file is from a build that wrote both kinds into the first (or from a phone
+    # that never got a one-minute report): then the first line stays as it always was.
+    kinds = ("전환용, ", "주기용, ") if activity_poll else ("", "")
+    for kind, name, state in zip(kinds, ("motion_activity.json", "motion_activity_poll.json"), (activity, activity_poll)):
+        if state:
+            add(f"- OS가 마지막으로 알려 준 상태({kind}{name}): {state.get('state')}, 시작 "
+                f"{local_str(state.get('sinceMs'), offset_h)}, 마지막 확인 {local_str(state.get('seenMs'), offset_h)}")
     add("")
 
     # 3. event types
@@ -1152,7 +1312,9 @@ def summarize(events, bad, entries, episodes, extras, motion_rows, merge_info, d
         ac = Counter(e["activity_class"] for e in sub)
         rows.append([v, len(sub), ", ".join(f"{k} {n}" for k, n in sorted(sc.items())), ", ".join(f"{k} {n}" for k, n in sorted(ac.items()))])
     add(md_table(["버전", "진입", "걸음 수(steps)", "활동 인식 상태"], rows))
-    reads = [(parse_motion(tr(e).get("motion")), tr(e).get("variant")) for e in events if tr(e).get("motion") is not None]
+    # Readings the app really took. The lines recorded side by side repeat one reading once per version: left out.
+    reads = [(parse_motion(tr(e).get("motion")), tr(e).get("variant")) for e in events
+             if tr(e).get("motion") is not None and e["type"] not in SHADOW_TYPES]
     step_reads = [m for m, _ in reads if m is not None and "steps" in m]
     add("")
     add(f"- 로그 전체에서 steps 값이 적힌 읽기 {len(step_reads)}건 중 양수 {sum(1 for m in step_reads if m['steps'] > 0)}건, 0 {sum(1 for m in step_reads if m['steps'] == 0)}건 (진입·재확인 이벤트 모두)")
@@ -1238,6 +1400,57 @@ def summarize(events, bad, entries, episodes, extras, motion_rows, merge_info, d
         wait_line += (". `got`의 `waited`(진입을 받고 속도를 얻기까지 걸린 시간) 중앙값: "
                       + (f"{round(median(got), 2)}초({len(got)}번)" if got else "없음") + f", `timeout`: {wait_outcomes['timeout']}번")
     add(wait_line)
+    add("")
+
+    # 7-3. the decisions recorded side by side: what every version would have done at an entry (shadow_entry) and the
+    # steps counted in the minute after it (shadow_step_check). Counted per OS event (the entry rows repeat an OS
+    # event once per region), by the event's last bundle and its last step line. Counts only: nothing is judged here.
+    add("### 판단 방식 동시 기록")
+    add("")
+    shadow_records, check_records = defaultdict(list), defaultdict(list)
+    for e in events:
+        if e["type"] in SHADOW_TYPES:
+            (shadow_records if e["type"] == "shadow_entry" else check_records)[tr(e).get("eventId")].append(e)
+    if not shadow_records and not check_records:
+        add("- 동시 기록 없음")
+    else:
+        add('디버그 빌드는 개발자 설정의 "네 방식 판단 함께 기록"이 켜져 있으면 진입마다 네 방식의 진입 판단을 방식마다 한 줄씩 남긴다(`shadow_entry`). '
+            f"약 {SPEED_PROBE_WINDOW_MS // 1000}초 뒤에는 그동안 센 걸음을 한 줄 남긴다(`shadow_step_check`). 실제 알림은 고른 방식 하나만 보낸다. "
+            "여기서는 OS 이벤트 단위로 센다(지점 행 단위가 아니다). 한 이벤트에 묶음이 여럿이면 마지막 묶음만, 걸음 줄이 여럿이면 마지막 줄만 센다. "
+            "보류 뒤의 결말(재확인)은 실제 방식 것만 있다.")
+        add("")
+        entry_events = list(dict.fromkeys(e["_eid"] for e in entries))  # every OS event with an entry row, once
+        bundles = [shadow_bundle(shadow_records[eid]) for eid in entry_events if eid in shadow_records]
+        add(f"- 동시 기록이 있는 OS 이벤트: {len(bundles)}건 (진입 OS 이벤트 {len(entry_events)}건 중)")
+        known = set(entry_events)
+        loose = sum(len(records) for by_event in (shadow_records, check_records)
+                    for eid, records in by_event.items() if eid not in known)
+        if loose:
+            add(f"- 진입 줄이 없는 OS 이벤트의 동시 기록 {loose}줄은 세지 않음")
+        decided = Counter((v, str(line.get("outcome"))) for bundle in bundles for v, line in bundle.items())
+        if decided:
+            versions = ([v for v in SHADOW_COLUMNS if any(k[0] == v for k in decided)]
+                        + sorted({k[0] for k in decided} - set(SHADOW_COLUMNS)))
+            first = ["alert_now", "check_steps"]
+            held = sorted({k[1] for k in decided if k[1].startswith("hold:")})
+            others = sorted({k[1] for k in decided} - set(first) - set(held))
+            add("")
+            add("방식 × 진입 판단 (OS 이벤트 수). `alert_now` 바로 알림, `check_steps` 1분 뒤 걸음 확인을 위해 보류, `hold:<이유>` 보류.")
+            add("")
+            add(md_table(["방식"] + first + held + others,
+                         [[v] + [decided[(v, o)] for o in first + held + others] for v in versions]))
+            add("")
+        whole = [b for b in bundles if all(v in b for v in SHADOW_COLUMNS)]
+        same = sum(1 for b in whole if len({b[v].get("outcome") for v in SHADOW_COLUMNS}) == 1)
+        add(f"- 네 방식의 판단이 모두 같았던 이벤트 {same}건, 달랐던 이벤트 {len(whole) - same}건"
+            + (f", 네 방식의 줄이 다 있지는 않은 이벤트 {len(bundles) - len(whole)}건" if len(bundles) != len(whole) else ""))
+        checks = Counter(step_check_of(check_records[eid])[0] for eid in entry_events if eid in check_records)
+        add("- 1분 뒤 걸음(`shadow_step_check`): "
+            + (", ".join(f"{o} {c}건" for o, c in sorted(checks.items(), key=str)) if checks else "기록 없음")
+            + f" (`walking` 분당 {STEP_WALK_PER_MIN}보 이상, `few` 그보다 적음, `unknown` 알 수 없음, `interrupted` 1분을 채우기 전에 끊김)")
+        mismatched = sum(1 for e in entries if "shadow_mismatch" in (e["flags"] or ""))
+        add(f"- 실제 방식의 줄과 실제 동작이 다른 진입(`shadow_mismatch`): {mismatched}건 "
+            "(지점 행 단위. 대상 지점을 찾지 못해 보류가 되지 않은 진입은 다르게 보일 수 있다)")
     add("")
 
     # 8. delivery
@@ -1386,15 +1599,16 @@ def classify(root, offset_h=9, labels_path=None):
 
     merge_info = read_json_file(root / "merged" / "merge.json")
     pulls = find_pulls(root)
-    device = settings = activity = None
+    device = settings = activity = activity_poll = None
     if pulls:
         latest = pulls[-1]
         dev = latest / "device.txt"
         device = parse_device(dev.read_text(encoding="utf-8", errors="replace")) if dev.exists() else None
         settings = read_json_file(latest / "raw" / "files" / "store" / "settings.json")
         activity = read_json_file(latest / "raw" / "files" / "store" / "motion_activity.json")
+        activity_poll = read_json_file(latest / "raw" / "files" / "store" / "motion_activity_poll.json")
     summary = summarize(events, bad, entries, episodes, extras, motion_rows, merge_info, device, settings, activity,
-                        labels_path.name + (f", 새 행 {added}개" if added else ""), offset_h)
+                        labels_path.name + (f", 새 행 {added}개" if added else ""), offset_h, activity_poll)
     (out / "summary.md").write_text(summary, encoding="utf-8")
     print(f"진입 {len(entries)}건, 보류 묶음 {len(episodes)}개, OS 보고 {len(motion_rows)}건 → {out}")
     return 0
