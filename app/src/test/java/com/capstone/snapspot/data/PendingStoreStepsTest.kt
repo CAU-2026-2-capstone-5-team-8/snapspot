@@ -20,6 +20,13 @@ class PendingStoreStepsTest {
         assertEquals("p1", p.regionId)
         assertNull(p.stepBase)
         assertNull(p.stepAt)
+        assertNull(p.stepCheckAt)
+    }
+
+    @Test
+    fun `a first step check that is waiting survives a restart`() = runTest {
+        PendingStore(dir).add(PendingAlert("p1", "p1", 37.0, 127.0, NOW, stepBase = 100, stepAt = NOW, stepCheckAt = NOW + 60_000))
+        assertEquals(NOW + 60_000, PendingStore(dir).all().single().stepCheckAt)
     }
 
     @Test

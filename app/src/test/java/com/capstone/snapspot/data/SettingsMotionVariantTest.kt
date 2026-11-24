@@ -28,5 +28,26 @@ class SettingsMotionVariantTest {
         val s = SettingsStore(dir).state.value
         assertEquals(9, s.regionHours)
         assertEquals(MOTION_VARIANT_DEFAULT, s.motionVariant)
+        assertEquals(true, s.stepCheckWhenBlocked)
+        assertEquals(true, s.speedProbe)
+        assertEquals(true, s.speedInJudgment)
+    }
+
+    @Test fun `measuring every arrival is on until it is switched off, and that survives a restart`() = runTest {
+        assertEquals(true, SettingsStore(dir).state.value.stepCheckWhenBlocked)
+        SettingsStore(dir).setStepCheckWhenBlocked(false)
+        assertEquals(false, SettingsStore(dir).state.value.stepCheckWhenBlocked)
+    }
+
+    @Test fun `recording the speed after an arrival is on until it is switched off, and that survives a restart`() = runTest {
+        assertEquals(true, SettingsStore(dir).state.value.speedProbe)
+        SettingsStore(dir).setSpeedProbe(false)
+        assertEquals(false, SettingsStore(dir).state.value.speedProbe)
+    }
+
+    @Test fun `using the GPS speed in the decision is on until it is switched off, and that survives a restart`() = runTest {
+        assertEquals(true, SettingsStore(dir).state.value.speedInJudgment)
+        SettingsStore(dir).setSpeedInJudgment(false)
+        assertEquals(false, SettingsStore(dir).state.value.speedInJudgment)
     }
 }

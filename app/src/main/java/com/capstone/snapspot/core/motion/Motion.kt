@@ -63,7 +63,13 @@ interface MotionSource {
 data class EntryDecision(val action: EntryAction, val reason: String? = null)
 
 interface MotionPolicy {
-    /** `speed`: this event's speed (GPS, else the average since the previous event); `trailSpeed`: that average. */
+    /**
+     * `speed`: what the phone was moving at in that moment, from the GPS: the speed of the fix that came with the
+     * entry as it is or, when that fix carried none, the first one the GPS gave within a few seconds, less the error
+     * the GPS states for it (`core/GpsSpeed.kt`); null when there is no such speed.
+     * `trailSpeed`: the average since the previous geofence event, which is not this moment's speed (someone who just
+     * got off a bus still has a fast one). A policy that lets the average stand in for a missing speed says so itself.
+     */
     fun entry(speed: Float?, trailSpeed: Float?, m: MotionReading): EntryDecision
 
     /** A held alert is rechecked; `fix` is null when no position was asked for or none arrived. */

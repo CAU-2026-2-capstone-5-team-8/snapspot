@@ -6,33 +6,48 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.capstone.snapspot.AppContainer
 import com.capstone.snapspot.SnapSpotApp
 import com.capstone.snapspot.core.RECHECK_DELAY_MS
+import com.capstone.snapspot.core.nextRecheckDelayMs
+import com.capstone.snapspot.core.readyForRecheck
 import com.capstone.snapspot.diagnostics.Trace
 import com.capstone.snapspot.location.currentFix
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.TimeUnit
 
-/** Every 3 minutes, for at most the held alert's 30-minute lifetime. */
+/**
+ * Looks once at the held alerts that are ready ([readyForRecheck]): reads motion, asks for a position only when it
+ * can matter, decides. [RecheckWorker] and [StepCheckService] both come through here, one at a time, so a hold is
+ * never decided twice.
+ */
+suspend fun recheckHeld(ctx: Context, c: AppContainer, trace: Trace) = c.recheckLock.withLock {
+    c.repo.reload()
+    if (c.pending.all().none { readyForRecheck(it, System.currentTimeMillis()) }) return@withLock
+    // Motion first: while it says "still sitting" or "riding" no position is needed, which spares the GPS.
+    val variant = c.motion.current()
+    val motion = variant.source.read()
+    val readAt = System.currentTimeMillis()
+    val ready = c.pending.all().filter { readyForRecheck(it, readAt) }
+    val fix = if (ready.any { variant.policy.needsPosition(it, readAt, motion) }) currentFix(ctx, needSpeed = true) else null
+    PendingRecheck(c.pending, c.alerts, c.history, onScreen = { c.onScreen }, policy = variant.policy, variantId = variant.id)
+        .check(fix, trace, motion = motion, readAt = readAt)
+}
+
+/**
+ * Every 3 minutes, for at most the held alert's 30-minute lifetime; sooner when a first step check is waiting that
+ * [StepCheckService] could not take (Android may still run it late: that is what the service is for).
+ */
 class RecheckWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
         val c = (applicationContext as SnapSpotApp).container
         val trace = Trace(reason = "vehicle_recheck", retry = runAttemptCount, workerId = id.toString())
         c.history.record("worker_start", trace, "recheck")
         try {
-            c.repo.reload()
-            val held = c.pending.all()
-            if (held.isNotEmpty()) {
-                // Motion first: while it says "still sitting" or "riding" no position is needed, which spares the GPS.
-                val variant = c.motion.current()
-                val motion = variant.source.read()
-                val now = System.currentTimeMillis()
-                val needFix = held.any { variant.policy.needsPosition(it, now, motion) }
-                val fix = if (needFix) currentFix(applicationContext, needSpeed = true) else null
-                PendingRecheck(c.pending, c.alerts, c.history, onScreen = { c.onScreen }, policy = variant.policy, variantId = variant.id)
-                    .check(fix, trace, motion = motion)
-            }
-            if (c.pending.all().isNotEmpty()) schedule(applicationContext, ExistingWorkPolicy.APPEND_OR_REPLACE)
+            recheckHeld(applicationContext, c, trace)
+            nextRecheckDelayMs(c.pending.all(), System.currentTimeMillis())
+                ?.let { schedule(applicationContext, ExistingWorkPolicy.APPEND_OR_REPLACE, it) }
             return workResult(c.history, trace, WorkOutcome.SUCCESS)
         } catch (e: CancellationException) {
             c.history.record("worker_result", trace, "cancelled")

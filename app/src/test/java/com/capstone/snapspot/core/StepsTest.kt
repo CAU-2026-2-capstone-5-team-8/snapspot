@@ -1,7 +1,9 @@
 package com.capstone.snapspot.core
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class StepsTest {
@@ -108,6 +110,85 @@ class StepsTest {
         assertEquals(NOW, merged.since)
         assertEquals(1000L, merged.stepBase)
         assertEquals(NOW, merged.stepAt)
+    }
+
+    /** A slow arrival at `at`: its step window starts there and its first check is due a minute later. */
+    private fun slowArrival(at: Long, steps: Long) = PendingAlert("p1", "p1", target.latitude, target.longitude,
+        since = at, stepBase = steps, stepAt = at, stepCheckAt = at + STEP_CHECK_DELAY_MS)
+
+    @Test
+    fun `a second slow arrival while the first check is still waiting keeps that check`() {
+        val merged = mergePending(listOf(slowArrival(NOW, 1000)), slowArrival(NOW + 40_000, 1040)).single()
+        assertEquals(NOW, merged.since)
+        assertEquals(1000L, merged.stepBase)
+        assertEquals(NOW, merged.stepAt)
+        assertEquals(NOW + STEP_CHECK_DELAY_MS, merged.stepCheckAt)
+    }
+
+    @Test
+    fun `a slow arrival into a hold whose first check is over starts its own minute`() {
+        // Checked a minute in ("sitting"), so the window moved forward and nothing is waiting any more.
+        val checked = slowArrival(NOW, 1000).copy(stepBase = 1002, stepAt = NOW + min, stepCheckAt = null)
+        val merged = mergePending(listOf(checked), slowArrival(NOW + 5 * min, 1400)).single()
+        assertEquals(NOW, merged.since) // still the same hold: its 30 minutes run from the first arrival
+        assertEquals(1400L, merged.stepBase)
+        assertEquals(NOW + 5 * min, merged.stepAt)
+        assertEquals(NOW + 6 * min, merged.stepCheckAt)
+    }
+
+    @Test
+    fun `a fast arrival into a hold waiting for its first check leaves that check waiting`() {
+        val fast = PendingAlert("p1", "p1", target.latitude, target.longitude, since = NOW + 20_000, stepBase = 1001, stepAt = NOW + 20_000)
+        val merged = mergePending(listOf(slowArrival(NOW, 1000)), fast).single()
+        assertEquals(1000L, merged.stepBase)
+        assertEquals(NOW + STEP_CHECK_DELAY_MS, merged.stepCheckAt)
+    }
+
+    @Test
+    fun `a first step check waits for its own minute`() {
+        val p = slowArrival(NOW, 1000)
+        assertFalse(readyForRecheck(p, NOW + 20_000))
+        assertFalse(readyForRecheck(p, NOW + STEP_CHECK_DELAY_MS - 1))
+        assertTrue(readyForRecheck(p, NOW + STEP_CHECK_DELAY_MS))
+    }
+
+    @Test
+    fun `after its first check a hold is not looked at again before its step window says something`() {
+        val checked = slowArrival(NOW, 1000).copy(stepBase = 1002, stepAt = NOW + min, stepCheckAt = null)
+        assertFalse(readyForRecheck(checked, NOW + min + 1_000))
+        assertTrue(readyForRecheck(checked, NOW + min + STEP_MIN_WINDOW_MS))
+    }
+
+    @Test
+    fun `a hold without a step window, or past its 30 minutes, is always looked at`() {
+        assertTrue(readyForRecheck(PendingAlert("p1", "p1", target.latitude, target.longitude, since = NOW), NOW + 1))
+        // Its minute is not over, but its 30 minutes are (left behind while the phone was off): it must be dropped.
+        val stale = slowArrival(NOW, 1000).copy(stepCheckAt = NOW + PENDING_MAX_MS + 2 * min)
+        assertTrue(readyForRecheck(stale, NOW + PENDING_MAX_MS + 1))
+    }
+
+    @Test
+    fun `the next look is at the earliest waiting first check, else in three minutes`() {
+        assertNull(nextRecheckDelayMs(emptyList(), NOW))
+        val cycle = PendingAlert("p2", "p2", target.latitude, target.longitude, since = NOW)
+        assertEquals(RECHECK_DELAY_MS, nextRecheckDelayMs(listOf(cycle), NOW + 10_000))
+        assertEquals(50_000L, nextRecheckDelayMs(listOf(cycle, slowArrival(NOW, 1000)), NOW + 10_000))
+        assertEquals(0L, nextRecheckDelayMs(listOf(slowArrival(NOW, 1000)), NOW + 5 * min)) // overdue: at once
+        assertEquals(RECHECK_DELAY_MS, nextRecheckDelayMs(listOf(slowArrival(NOW + 10 * min, 1000)), NOW)) // never longer
+    }
+
+    @Test
+    fun `a step check that cannot end in an alert is skipped, unless every arrival is measured`() {
+        assertEquals(StepCheckPlan.HOLD_AWAKE, stepCheckPlan(null, evenIfBlocked = false))
+        assertEquals(StepCheckPlan.SKIP, stepCheckPlan("brand_cooldown", evenIfBlocked = false))
+        assertEquals(StepCheckPlan.SKIP, stepCheckPlan("daily_cap", evenIfBlocked = false))
+        assertEquals(StepCheckPlan.HOLD_AWAKE, stepCheckPlan("daily_cap", evenIfBlocked = true))
+    }
+
+    @Test
+    fun `while the app is open the alert is held for after it closes, and nothing has to keep the app awake`() {
+        assertEquals(StepCheckPlan.HOLD, stepCheckPlan(BLOCKED_ON_SCREEN, evenIfBlocked = false))
+        assertEquals(StepCheckPlan.HOLD, stepCheckPlan(BLOCKED_ON_SCREEN, evenIfBlocked = true))
     }
 
     @Test

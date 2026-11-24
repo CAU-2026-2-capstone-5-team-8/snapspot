@@ -152,6 +152,61 @@ class PendingRecheckTest {
         assertTrue(pending.all().isEmpty())
     }
 
+    /** Held 20 seconds ago on a slow arrival: counter at 1000, first step check due 40 seconds from now. */
+    private fun waiting() = held().copy(since = NOW - 20_000, stepBase = 1000, stepAt = NOW - 20_000, stepCheckAt = NOW + 40_000)
+
+    private suspend fun setup(p: PendingAlert, clock: () -> Long = { NOW }): Triple<PendingStore, FakeNotifier, PendingRecheck> {
+        val repo = Repository(dir)
+        repo.upsertCoupon(coupon(id = "c", expiresAt = "2026-12-31"))
+        val pending = PendingStore(dir)
+        pending.add(p)
+        val notifier = FakeNotifier()
+        return Triple(pending, notifier, PendingRecheck(pending, AlertService(repo, notifier) { NOW }, clock = clock))
+    }
+
+    @Test fun `a hold whose minute is not over is left alone, whatever the position says`() = runTest {
+        val (pending, notifier, recheck) = setup(waiting())
+        // Another hold's check comes by: a slow fix right at the place. Twenty seconds of steps say nothing yet.
+        recheck.check(fix, Trace(), steps = 1000)
+        assertTrue(notifier.shown.isEmpty())
+        assertEquals(waiting(), pending.all().single())
+    }
+
+    @Test fun `once its minute is over, sitting keeps it held and its first check is done`() = runTest {
+        val (pending, notifier, recheck) = setup(waiting()) { NOW + 40_000 }
+        recheck.check(null, Trace(), steps = 1003) // 3 steps in the minute
+        assertTrue(notifier.shown.isEmpty())
+        val still = pending.all().single()
+        assertNull(still.stepCheckAt)
+        assertEquals(1003L, still.stepBase)
+        assertEquals(NOW + 40_000, still.stepAt)
+    }
+
+    @Test fun `once its minute is over, walking steps near the place alert`() = runTest {
+        val (pending, notifier, recheck) = setup(waiting()) { NOW + 40_000 }
+        recheck.check(fix, Trace(), steps = 1100) // 100 steps in the minute
+        assertEquals(1, notifier.shown.size)
+        assertTrue(pending.all().isEmpty())
+    }
+
+    @Test fun `a hold looked at a moment ago is not looked at again by a second check right behind`() = runTest {
+        val (pending, notifier, recheck) = setup(waiting()) { NOW + 40_000 }
+        recheck.check(null, Trace(), steps = 1003)
+        val afterFirst = pending.all().single()
+        // The worker fires just after the service did its check: a two-second step window must not hand the decision to the position.
+        PendingRecheck(pending, AlertService(Repository(dir), notifier) { NOW }) { NOW + 42_000 }.check(fix, Trace(), steps = 1003)
+        assertTrue(notifier.shown.isEmpty())
+        assertEquals(afterFirst, pending.all().single())
+    }
+
+    @Test fun `steps are counted up to when they were read, not up to when the position arrived`() = runTest {
+        // 12 steps in the minute are walking. The fix took 25 more seconds; over 85 seconds they would read as 8.5 a minute: sitting.
+        val (pending, notifier, recheck) = setup(waiting()) { NOW + 65_000 }
+        recheck.check(fix, Trace(), motion = MotionReading(steps = 1012, stepsSinceMs = NOW - 30_000), readAt = NOW + 40_000)
+        assertEquals(1, notifier.shown.size)
+        assertTrue(pending.all().isEmpty())
+    }
+
     @Test fun `a hold that never had a step window gets one when steps become readable`() = runTest {
         val repo = Repository(dir)
         repo.upsertCoupon(coupon(id = "c", expiresAt = "2026-12-31"))

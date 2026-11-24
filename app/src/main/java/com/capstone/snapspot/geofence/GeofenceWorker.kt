@@ -1,6 +1,7 @@
 package com.capstone.snapspot.geofence
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -14,11 +15,19 @@ import com.capstone.snapspot.core.EntryAction
 import com.capstone.snapspot.core.PendingAlert
 import com.capstone.snapspot.core.RECHECK_DELAY_MS
 import com.capstone.snapspot.core.REFRESH_ID
+import com.capstone.snapspot.core.SPEED_WAIT_EVENT
 import com.capstone.snapspot.core.STEP_CHECK_DELAY_MS
+import com.capstone.snapspot.core.StepCheckPlan
 import com.capstone.snapspot.core.TimedPos
+import com.capstone.snapspot.core.atLeast
 import com.capstone.snapspot.core.averageSpeed
 import com.capstone.snapspot.core.brandKeyOfRegion
+import com.capstone.snapspot.core.forEntry
 import com.capstone.snapspot.core.isBranchRegion
+import com.capstone.snapspot.core.speedWaitLine
+import com.capstone.snapspot.core.speedWaitOutcome
+import com.capstone.snapspot.core.stepCheckPlan
+import com.capstone.snapspot.core.waitsForGpsSpeed
 import com.capstone.snapspot.core.motion.MotionPolicy
 import com.capstone.snapspot.core.motion.MotionReading
 import com.capstone.snapspot.diagnostics.Trace
@@ -44,13 +53,22 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             c.repo.reload()
             val ids = inputData.getStringArray(IDS).orEmpty()
             val transition = inputData.getInt(TRANSITION, -1)
-            // Wi-Fi and cell fixes carry no speed: use the average since the previous event instead.
+            // The average speed since the previous event. It is not this moment's speed, so the policy gets it on its
+            // own and says itself when it may stand in for a missing one. Taken before any waiting below: it also
+            // stores this event's position, which must happen in the order the events came.
             val trailSpeed = speedFromTrail(c, trace)
-            val speed = inputData.getFloat(SPEED, -1f).takeIf { it >= 0f } ?: trailSpeed
-            // What the current motion variant reads (steps since boot, the OS's walking/vehicle/still state, or both),
-            // once per entering event. The variant and what it read go into the diagnostic record for comparing variants.
-            val variant = c.motion.current()
             val entering = transition == Geofence.GEOFENCE_TRANSITION_ENTER
+            // This moment's speed: the one the entry's own fix carried (a Wi-Fi or cell fix carries none), or else the
+            // first one the GPS gives in the seconds after, waited for when the speed probe was started for this entry
+            // (debug builds). Null when there is neither: the average is not filled in here.
+            val fixSpeed = inputData.getFloat(SPEED, -1f).takeIf { it >= 0f }
+            val waits = waitsForGpsSpeed(entering, hasTarget = ids.any { it != REFRESH_ID }, fixSpeed = fixSpeed,
+                probing = inputData.getBoolean(PROBE, false), enabled = c.gpsSpeedInJudgment())
+            val speed = fixSpeed ?: if (waits) gpsSpeedOfEntry(c, trace) else null
+            // What the current motion variant reads (steps since boot, the OS's walking/vehicle/still state, or both),
+            // once per entering event, and only after the wait: the decision is about now, and a step check counts from
+            // the steps read here. The variant and what it read go into the diagnostic record for comparing variants.
+            val variant = c.motion.current()
             val motion = if (entering) variant.source.read() else MotionReading()
             if (entering) trace = trace.copy(variant = variant.id, motion = motion.describe(System.currentTimeMillis()))
             var outcome = WorkOutcome.SUCCESS
@@ -92,11 +110,31 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         c: AppContainer, id: String, trace: Trace, speed: Float?, trailSpeed: Float?, motion: MotionReading, policy: MotionPolicy,
     ) {
         val decision = policy.entry(speed, trailSpeed, motion)
-        if (decision.action != EntryAction.ALERT_NOW) {
-            val delay = if (decision.action == EntryAction.HOLD_AND_CHECK_STEPS) STEP_CHECK_DELAY_MS else RECHECK_DELAY_MS
-            if (hold(c, id, trace, motion.steps, delay, decision.reason ?: "hold")) return
+        val held = when (decision.action) {
+            EntryAction.ALERT_NOW -> false
+            EntryAction.HOLD -> hold(c, id, trace, motion.steps, RECHECK_DELAY_MS, decision.reason ?: "hold", stepCheck = false)
+            EntryAction.HOLD_AND_CHECK_STEPS -> holdForStepCheck(c, id, trace, motion.steps, decision.reason ?: "hold")
         }
+        if (held) return
         if (isBranchRegion(id)) c.alerts.onBranchEnter(id, trace = trace) else c.alerts.onPlaceEnter(id, trace = trace)
+    }
+
+    /**
+     * A slow arrival waits a minute for its step check, with [StepCheckService] keeping the app awake so that the
+     * check runs on time and the counter keeps counting. Not when no alert could go out anyway (a limit, a cooldown):
+     * then nothing is held and the entry is recorded as suppressed at once, like any other. False when it was not held.
+     */
+    private suspend fun holdForStepCheck(c: AppContainer, id: String, trace: Trace, steps: Long?, reason: String): Boolean {
+        val blocked = c.alerts.blockedReason(id)
+        val plan = stepCheckPlan(blocked, c.stepCheckEvenIfBlocked())
+        if (plan == StepCheckPlan.SKIP) {
+            c.history.record("hold_skipped", trace, blocked)
+            return false
+        }
+        if (!hold(c, id, trace, steps, STEP_CHECK_DELAY_MS, reason, stepCheck = true)) return false
+        // Refused by Android: the recheck that `hold` scheduled does the check, late or not, as before the service existed.
+        if (plan == StepCheckPlan.HOLD_AWAKE) StepCheckService.start(applicationContext, c.history, trace.eventId)
+        return true
     }
 
     /**
@@ -112,20 +150,59 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
     }
 
     /**
-     * Passing by in a vehicle (or arriving slowly, to check steps): keep the alert for when the user gets off
-     * nearby. `steps` starts the step window the recheck compares against. False if the target is unknown.
+     * This moment's speed for an entry whose own fix carried none: waits for the first speed the GPS gives the speed
+     * probe ([SpeedProbeService], which the receiver started for this entry). It comes a few seconds after the entry
+     * and says how fast the phone moves now, which the average since the previous event does not.
+     *
+     * The wait ends ten seconds (`ENTRY_SPEED_WAIT_MS`) after the app received the entry, not after this worker
+     * began: a worker that starts late, or runs again, waits little or not at all, and a speed measured after those
+     * ten seconds is not taken for the entry's. A wait that fails does not keep the entry from being decided; it is
+     * then decided without this speed, as before. Only a cancelled worker stops here.
+     *
+     * Every wait leaves one line in the diagnostic record (`speed_wait`: the speed as measured and how long after the
+     * entry it came, or `timeout`), without the entry's position. The decision is given the speed less the error the
+     * GPS states for it ([atLeast]), so that a rough first fix does not turn a walker into a vehicle.
      */
-    private suspend fun hold(c: AppContainer, id: String, trace: Trace, steps: Long?, delayMs: Long, reason: String): Boolean {
+    private suspend fun gpsSpeedOfEntry(c: AppContainer, trace: Trace): Float? {
+        val began = SystemClock.elapsedRealtime()
+        val received = inputData.getLong(RECEIVED_ELAPSED, -1L)
+        val got = try {
+            c.speedFeed.forEntry(received, began)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        // How long after the entry was received; counted from here when the work carries no usable time for that.
+        val from = if (received in 0L..began) received else began
+        // `retry`: a worker that runs again leaves a line of its own, and that one says so.
+        c.history.record(SPEED_WAIT_EVENT,
+            Trace(attemptId = trace.attemptId, eventId = trace.eventId, reason = "geofence",
+                retry = runAttemptCount, workerId = id.toString(),
+                motion = speedWaitLine(got, SystemClock.elapsedRealtime() - from)),
+            speedWaitOutcome(got))
+        return got?.atLeast()
+    }
+
+    /**
+     * Passing by in a vehicle (or arriving slowly, to check steps): keep the alert for when the user gets off
+     * nearby. `steps` starts the step window the recheck compares against; `stepCheck`: that window's first check is
+     * due in `delayMs`, and not before. False if the target is unknown.
+     */
+    private suspend fun hold(
+        c: AppContainer, id: String, trace: Trace, steps: Long?, delayMs: Long, reason: String, stepCheck: Boolean,
+    ): Boolean {
         val now = System.currentTimeMillis()
         val stepAt = if (steps != null) now else null
+        val checkAt = if (stepCheck) now + delayMs else null
         val p = if (isBranchRegion(id)) {
             val b = listOfNotNull(c.registration.state.value.latest, c.registration.state.value.previous)
                 .firstOrNull { it.id == trace.attemptId }?.window?.branches?.get(id)
                 ?: c.repo.window.value?.branches?.get(id) ?: return false
-            PendingAlert(id, brandKeyOfRegion(id), b.latitude, b.longitude, now, stepBase = steps, stepAt = stepAt)
+            PendingAlert(id, brandKeyOfRegion(id), b.latitude, b.longitude, now, stepBase = steps, stepAt = stepAt, stepCheckAt = checkAt)
         } else {
             val place = c.repo.places.value.firstOrNull { it.id == id } ?: return false
-            PendingAlert(id, id, place.latitude, place.longitude, now, stepBase = steps, stepAt = stepAt)
+            PendingAlert(id, id, place.latitude, place.longitude, now, stepBase = steps, stepAt = stepAt, stepCheckAt = checkAt)
         }
         c.pending.add(p.copy(trace = trace.copy(location = null)))
         c.history.record("vehicle_hold", trace, reason)
@@ -153,5 +230,11 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         const val IDS = "ids"
         const val TRANSITION = "transition"
         const val SPEED = "speed"
+
+        /** Whether the receiver started the speed probe for this event: only then is there a GPS speed to wait for. */
+        const val PROBE = "probe"
+
+        /** When the app received the event (`elapsedRealtime`, ms): the wait for a GPS speed is counted from then. */
+        const val RECEIVED_ELAPSED = "received_elapsed"
     }
 }

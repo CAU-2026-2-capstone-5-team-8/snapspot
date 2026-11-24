@@ -13,7 +13,12 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
-/** Every row of the PDF table (page 3) for the activity policy, the step policy's unchanged rules, and the hybrid choice. */
+/**
+ * The activity policy's rules, the step policy's unchanged ones, and the hybrid choice. The activity policy follows the
+ * PDF table (page 3) in all but its runner row: whoever is fast in that moment is held, even when the OS says walking.
+ * `speed` is that moment's speed alone (null when there is none) and `trailSpeed` the average since the previous event;
+ * each policy says itself where the average may stand in for a missing speed.
+ */
 class MotionPoliciesTest {
     private val now = 10_000_000L
     private val place = Coords(37.5, 127.0)
@@ -25,10 +30,13 @@ class MotionPoliciesTest {
     private fun act(state: MotionState, ageS: Long = 5, prev: MotionState? = null, sinceS: Long = 600) =
         MotionReading(activity = state, activityAgeMs = ageS * 1000, previousActivity = prev, sinceChangeMs = sinceS * 1000)
 
-    // ---- activity: entry, the PDF table ----
+    // ---- activity: entry (the PDF table, but for its runner row: fast in that moment is held) ----
 
-    @Test fun `fast and on foot is a runner and alerts at once`() =
-        assertEquals(EntryAction.ALERT_NOW, ActivityPolicy.entry(fast, null, act(MotionState.WALKING)).action)
+    @Test fun `fast in that moment is held even when the OS says walking`() {
+        val d = ActivityPolicy.entry(fast, null, act(MotionState.WALKING))
+        assertEquals(EntryAction.HOLD, d.action)
+        assertEquals("speed_above_threshold", d.reason)
+    }
 
     @Test fun `fast and in a vehicle is held`() {
         val d = ActivityPolicy.entry(fast, null, act(MotionState.VEHICLE))
@@ -38,6 +46,18 @@ class MotionPoliciesTest {
 
     @Test fun `slow and on foot alerts at once, not after a minute`() =
         assertEquals(EntryAction.ALERT_NOW, ActivityPolicy.entry(slow, null, act(MotionState.WALKING)).action)
+
+    @Test fun `walking without a speed alerts at once`() =
+        assertEquals(EntryAction.ALERT_NOW, ActivityPolicy.entry(null, null, act(MotionState.WALKING)).action)
+
+    @Test fun `walking with no speed but a fast trail speed is someone who just got off and alerts at once`() {
+        assertEquals(EntryAction.ALERT_NOW, ActivityPolicy.entry(null, trailSpeed = fast, m = act(MotionState.WALKING)).action)
+        val gotOff = act(MotionState.WALKING, prev = MotionState.VEHICLE, sinceS = 30)
+        assertEquals(EntryAction.ALERT_NOW, ActivityPolicy.entry(null, trailSpeed = fast, m = gotOff).action)
+    }
+
+    @Test fun `walking slowly in that moment alerts at once however fast the trail speed was`() =
+        assertEquals(EntryAction.ALERT_NOW, ActivityPolicy.entry(slow, trailSpeed = fast, m = act(MotionState.WALKING)).action)
 
     @Test fun `slow but the OS says vehicle is a jam and is held`() =
         assertEquals(EntryAction.HOLD, ActivityPolicy.entry(slow, null, act(MotionState.VEHICLE)).action)
@@ -50,6 +70,12 @@ class MotionPoliciesTest {
 
     @Test fun `still after a fast trail speed is held too`() =
         assertEquals(EntryAction.HOLD, ActivityPolicy.entry(slow, trailSpeed = fast, m = act(MotionState.STILL)).action)
+
+    @Test fun `still at a fast speed in that moment is held, under the same reason`() {
+        val d = ActivityPolicy.entry(fast, null, act(MotionState.STILL, prev = MotionState.WALKING))
+        assertEquals(EntryAction.HOLD, d.action)
+        assertEquals("activity_still_after_vehicle", d.reason)
+    }
 
     @Test fun `still and slow before is a person standing there and alerts`() =
         assertEquals(EntryAction.ALERT_NOW, ActivityPolicy.entry(slow, 1f, act(MotionState.STILL, prev = MotionState.WALKING)).action)
@@ -66,6 +92,19 @@ class MotionPoliciesTest {
             assertEquals(EntryAction.ALERT_NOW, ActivityPolicy.entry(slow, null, m).action)
             assertEquals(EntryAction.ALERT_NOW, ActivityPolicy.entry(null, null, m).action)
             assertEquals(EntryAction.HOLD, ActivityPolicy.entry(fast, null, m).action)
+        }
+    }
+
+    @Test fun `no fresh state takes the trail speed only when that moment has no speed`() {
+        val none = MotionReading()
+        val stale = act(MotionState.WALKING, ageS = 20 * 60)
+        val unknown = act(MotionState.UNKNOWN)
+        for (m in listOf(none, stale, unknown)) {
+            val d = ActivityPolicy.entry(null, trailSpeed = fast, m = m)
+            assertEquals(EntryAction.HOLD, d.action)
+            assertEquals("speed_above_threshold", d.reason)
+            // A speed measured in that moment decides alone: the average is not looked at.
+            assertEquals(EntryAction.ALERT_NOW, ActivityPolicy.entry(slow, trailSpeed = fast, m = m).action)
         }
     }
 
@@ -88,8 +127,11 @@ class MotionPoliciesTest {
         assertEquals(PendingDecision.RECHECK, ActivityPolicy.recheck(held, nearFix, now, true, m))
     }
 
-    @Test fun `walking on a fast fix is not a vehicle`() =
-        assertEquals(PendingDecision.ALERT, ActivityPolicy.recheck(held, Fix(place, fast), now, false, act(MotionState.WALKING)))
+    @Test fun `walking on a fast fix keeps waiting`() =
+        assertEquals(PendingDecision.RECHECK, ActivityPolicy.recheck(held, Fix(place, fast), now, false, act(MotionState.WALKING)))
+
+    @Test fun `walking on a fix without a speed alerts near the held place`() =
+        assertEquals(PendingDecision.ALERT, ActivityPolicy.recheck(held, Fix(place, null), now, false, act(MotionState.WALKING)))
 
     @Test fun `without a fresh state the position decides, and a fast fix still waits`() {
         val m = MotionReading()
@@ -111,6 +153,15 @@ class MotionPoliciesTest {
         assertEquals("step_check", StepsPolicy.entry(slow, null, MotionReading(steps = 1)).reason)
         assertEquals("speed_above_threshold", StepsPolicy.entry(fast, null, MotionReading(steps = 1)).reason)
         assertTrue(STEP_CHECK_DELAY_MS > 0)
+    }
+
+    @Test fun `steps policy takes the trail speed only when that moment has no speed`() {
+        val d = StepsPolicy.entry(null, trailSpeed = fast, m = MotionReading(steps = 100))
+        assertEquals(EntryAction.HOLD, d.action)
+        assertEquals("speed_above_threshold", d.reason)
+        assertEquals(EntryAction.HOLD, StepsPolicy.entry(null, trailSpeed = fast, m = MotionReading()).action)
+        assertEquals(EntryAction.HOLD_AND_CHECK_STEPS, StepsPolicy.entry(slow, trailSpeed = fast, m = MotionReading(steps = 100)).action)
+        assertEquals(EntryAction.ALERT_NOW, StepsPolicy.entry(slow, trailSpeed = fast, m = MotionReading()).action)
     }
 
     @Test fun `steps policy ignores the OS state`() =
@@ -171,9 +222,108 @@ class MotionPoliciesTest {
         assertEquals(EntryAction.ALERT_NOW, HybridPolicy.entry(slow, null, MotionReading()).action)
     }
 
+    @Test fun `hybrid holds a fresh walking state at a fast speed in that moment`() {
+        val walking = act(MotionState.WALKING).copy(steps = 5)
+        val d = HybridPolicy.entry(fast, null, walking)
+        assertEquals(EntryAction.HOLD, d.action)
+        assertEquals("speed_above_threshold", d.reason)
+        // Slow in that moment, the OS state alerts at once: no step check, and the trail speed is not looked at.
+        assertEquals(EntryAction.ALERT_NOW, HybridPolicy.entry(slow, trailSpeed = fast, m = walking).action)
+    }
+
     @Test fun `hybrid keeps the step window moving even when the OS state decided`() {
         val m = act(MotionState.STILL).copy(steps = 900)
         assertEquals(900L, HybridPolicy.afterRecheck(held, now, m).stepBase)
+    }
+
+    // ---- entry: every cell of the table ----
+
+    @Test fun `the whole entry table holds, and only walking at a fast speed in that moment differs from before`() {
+        // What the table calls fast: 2.8 m/s (10 km/h) or more. Written out here, not taken from the code under test.
+        fun quick(v: Float?) = v != null && v >= 2.8f
+
+        // A state the table is walked with. `fresh`: what the OS says when that is fresh, null when there is none.
+        // `afterVehicle`: the OS said vehicle two minutes before.
+        class Os(val name: String, val fresh: MotionState?, val afterVehicle: Boolean, val m: MotionReading)
+
+        // The rules, row by row. `o`: that moment's speed. `t`: the trail's average. `counter`: steps can be read.
+        fun activityRule(os: Os, o: Float?, t: Float?) = when (os.fresh) {
+            MotionState.VEHICLE -> EntryAction.HOLD
+            MotionState.WALKING -> if (quick(o)) EntryAction.HOLD else EntryAction.ALERT_NOW // the average is not looked at
+            MotionState.STILL -> if (os.afterVehicle || quick(t) || quick(o)) EntryAction.HOLD else EntryAction.ALERT_NOW
+            else -> if (quick(o ?: t)) EntryAction.HOLD else EntryAction.ALERT_NOW
+        }
+        fun stepsRule(o: Float?, t: Float?, counter: Boolean) = when {
+            quick(o ?: t) -> EntryAction.HOLD
+            counter -> EntryAction.HOLD_AND_CHECK_STEPS
+            else -> EntryAction.ALERT_NOW
+        }
+        fun hybridRule(os: Os, o: Float?, t: Float?, counter: Boolean) =
+            if (os.fresh != null) activityRule(os, o, t) else stepsRule(o, t, counter)
+
+        // The activity rule before: the caller put the average in for a missing speed, and walking always alerted at once.
+        fun activityRuleBefore(os: Os, o: Float?, t: Float?): EntryAction {
+            val speed = o ?: t
+            return when (os.fresh) {
+                MotionState.VEHICLE -> EntryAction.HOLD
+                MotionState.WALKING -> EntryAction.ALERT_NOW
+                MotionState.STILL -> if (os.afterVehicle || quick(t) || quick(speed)) EntryAction.HOLD else EntryAction.ALERT_NOW
+                else -> if (quick(speed)) EntryAction.HOLD else EntryAction.ALERT_NOW
+            }
+        }
+        // The step rule before: the same rule, on the speed the caller had filled in.
+        fun stepsRuleBefore(o: Float?, t: Float?, counter: Boolean): EntryAction {
+            val speed = o ?: t
+            return when {
+                quick(speed) -> EntryAction.HOLD
+                counter -> EntryAction.HOLD_AND_CHECK_STEPS
+                else -> EntryAction.ALERT_NOW
+            }
+        }
+        fun hybridRuleBefore(os: Os, o: Float?, t: Float?, counter: Boolean) =
+            if (os.fresh != null) activityRuleBefore(os, o, t) else stepsRuleBefore(o, t, counter)
+
+        val states = listOf(
+            Os("vehicle", MotionState.VEHICLE, false, act(MotionState.VEHICLE)),
+            Os("walking", MotionState.WALKING, false, act(MotionState.WALKING)),
+            Os("still after a vehicle", MotionState.STILL, true, act(MotionState.STILL, prev = MotionState.VEHICLE, sinceS = 120)),
+            Os("still, no vehicle before", MotionState.STILL, false, act(MotionState.STILL, prev = MotionState.WALKING)),
+            Os("no fresh state", null, false, MotionReading()),
+        )
+        val speeds = listOf("none" to null, "slow" to slow, "fast" to fast)
+        val wrong = mutableListOf<String>()
+        val changed = mutableListOf<String>()
+        val stepsChanged = mutableListOf<String>()
+        val hybridChanged = mutableListOf<String>()
+        val walkingFast = mutableListOf<String>()
+        var cells = 0
+        for (os in states) for ((oName, o) in speeds) for ((tName, t) in speeds) for (counter in listOf(true, false)) {
+            val cell = "${os.name}, speed $oName, trail speed $tName, ${if (counter) "a step counter" else "no step counter"}"
+            val m = if (counter) os.m.copy(steps = 5) else os.m
+            fun check(policy: String, want: EntryAction, got: EntryAction) {
+                if (got != want) wrong += "$policy [$cell]: expected $want but was $got"
+            }
+            val activity = ActivityPolicy.entry(o, t, m).action
+            val steps = StepsPolicy.entry(o, t, m).action
+            val hybrid = HybridPolicy.entry(o, t, m).action
+            check("activity", activityRule(os, o, t), activity)
+            check("steps", stepsRule(o, t, counter), steps)
+            check("hybrid", hybridRule(os, o, t, counter), hybrid)
+            if (activity != activityRuleBefore(os, o, t)) changed += cell
+            if (steps != stepsRuleBefore(o, t, counter)) stepsChanged += cell
+            if (hybrid != hybridRuleBefore(os, o, t, counter)) hybridChanged += cell
+            if (os.fresh == MotionState.WALKING && quick(o)) walkingFast += cell
+            cells++
+        }
+        assertEquals(5 * 3 * 3 * 2, cells)
+        assertTrue(wrong.isEmpty()) { "${wrong.size} decisions differ from the table:\n" + wrong.joinToString("\n") }
+        // The one cell that changed is walking at a fast speed in that moment, whatever the trail speed and with a step
+        // counter or without: 3 x 2 cases, and no other. The step method decides every cell as before, and the hybrid
+        // changes where the activity rule does.
+        assertEquals(walkingFast, changed, "cells the activity policy decides differently from before")
+        assertEquals(6, changed.size)
+        assertEquals(emptyList<String>(), stepsChanged, "cells the step policy decides differently from before")
+        assertEquals(walkingFast, hybridChanged, "cells the hybrid policy decides differently from before")
     }
 
     // ---- the reading itself ----

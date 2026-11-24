@@ -5,6 +5,7 @@ import com.capstone.snapspot.core.PENDING_MAX_MS
 import com.capstone.snapspot.core.PendingAlert
 import com.capstone.snapspot.core.PendingDecision
 import com.capstone.snapspot.core.isBranchRegion
+import com.capstone.snapspot.core.readyForRecheck
 import com.capstone.snapspot.core.motion.MotionPolicy
 import com.capstone.snapspot.core.motion.MotionReading
 import com.capstone.snapspot.core.motion.StepsPolicy
@@ -30,15 +31,18 @@ class PendingRecheck(
      * `motion`: what the variant read just now. `steps` is the shorthand for a step-counter reading (steps since
      * boot, or null when it cannot be read) from a counter that has been kept on all along. While motion says the
      * user is still sitting or riding, `fix` is not needed (and may be null); a hold that stays held lets the policy
-     * move its window forward.
+     * move its window forward. `readAt`: when `motion` was read. Step windows are counted up to then, not up to the
+     * moment a position arrived, and a hold that was not ready then ([readyForRecheck]) is left for its own time.
      */
     suspend fun check(
         fix: Fix?, workerTrace: Trace, steps: Long? = null,
         motion: MotionReading = MotionReading(steps = steps, stepsSinceMs = steps?.let { 0L }),
+        readAt: Long = clock(),
     ) {
-        val now = clock()
+        val now = readAt
         val settled = mutableListOf<PendingAlert>()
         for (p in pending.all()) {
+            if (!readyForRecheck(p, now)) continue
             val trace = (p.trace ?: Trace(regionId = p.regionId)).copy(reason = "vehicle_recheck",
                 retry = workerTrace.retry, workerId = workerTrace.workerId,
                 variant = variantId, motion = motion.describe(now),
@@ -56,8 +60,9 @@ class PendingRecheck(
                     history.record("vehicle_discarded", trace, if (now - p.since > PENDING_MAX_MS) "expired" else "outside_recheck_range")
                     settled += p
                 }
-                // Still held: the policy may move its window forward (a step check starts from this reading).
-                PendingDecision.RECHECK -> policy.afterRecheck(p, now, motion).let { if (it != p) pending.replace(p, it) }
+                // Still held: its first step check is done, and the policy may move its window forward (the next
+                // step check starts from this reading).
+                PendingDecision.RECHECK -> policy.afterRecheck(p, now, motion).copy(stepCheckAt = null).let { if (it != p) pending.replace(p, it) }
             }
         }
         pending.remove(settled)

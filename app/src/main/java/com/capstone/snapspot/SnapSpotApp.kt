@@ -8,6 +8,8 @@ import com.capstone.snapspot.diagnostics.EventHistory
 import com.capstone.snapspot.diagnostics.EventSink
 import com.capstone.snapspot.diagnostics.JsonlEventSink
 import com.capstone.snapspot.geofence.RegistrationStore
+import com.capstone.snapspot.core.SpeedFeed
+import com.capstone.snapspot.core.StepProbe
 import com.capstone.snapspot.core.fallbackBundleName
 import com.capstone.snapspot.core.clampDailyCap
 import com.capstone.snapspot.core.minGapMs
@@ -46,6 +48,8 @@ import com.kakao.vectormap.KakaoMapSdk
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.sync.Mutex
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -85,6 +89,24 @@ class AppContainer(ctx: Context) {
 
     /** Asks the OS for the reports the current variant reads (and stops the others). Safe to call any time. */
     fun applyMotionMode() = activityRegistrar.apply(motion.current().mode)
+
+    /** Whether a slow arrival is held for its step check even where no alert could go out: only a debug build that asks for it. */
+    fun stepCheckEvenIfBlocked(): Boolean = BuildConfig.DEBUG && settings.state.value.stepCheckWhenBlocked
+
+    /** Whether a geofence entry starts the one-minute GPS speed probe: only a debug build that asks for it. */
+    fun speedProbeOn(): Boolean = BuildConfig.DEBUG && settings.state.value.speedProbe
+
+    /** The probe's GPS speeds, for the entry decision that waits for one (core/GpsSpeed.kt). In memory only. */
+    val speedFeed = SpeedFeed()
+
+    /** Whether an entry's decision waits for the probe's GPS speed: only with the probe on, and the switch for it. */
+    fun gpsSpeedInJudgment(): Boolean = speedProbeOn() && settings.state.value.speedInJudgment
+
+    /** One look at the held alerts at a time, whether the recheck worker or the step check service does it. */
+    val recheckLock = Mutex()
+
+    /** What the debug screen's one-minute service test found last (null before the first one); lost with the process. */
+    val stepServiceProbe = MutableStateFlow<StepProbe?>(null)
     val regionNames = RegionNames(dir)
     /** Kakao category paths of saved places, for taste suggestions (worked out on the phone, no AI). */
     val tasteCategories = TasteCategories(dir)

@@ -74,6 +74,12 @@ class Log:
     def result(self, eid, rid, at, outcome="request_accepted"):
         return self.add("notification_result", at, outcome, eventId=eid, regionId=rid)
 
+    def probe(self, eid, at, outcome, motion=None, reason="geofence"):
+        return self.add("speed_probe", at, outcome, eventId=eid, reason=reason, motion=motion)
+
+    def wait(self, eid, at, outcome, motion=None, attempt="attempt-1"):
+        return self.add("speed_wait", at, outcome, eventId=eid, attemptId=attempt, reason="geofence", motion=motion)
+
     def registered(self, at, ids, reason="ui_change", outcome="succeeded"):
         self.add("registration_result", at, outcome, reason=reason)
         self.events[-1]["regionIds"] = list(ids)
@@ -377,6 +383,398 @@ class StepCounting(Case):
         self.assertIn("걸음 센서 시험(개발자 설정): counted 1번, unreadable 1번. 센 걸음/구간: 42걸음/30초", summary)
         self.assertIn("| 진단 | step_probe | 2 |", summary)
         self.assertIn("모르는 type: 없음", summary)
+
+    def test_a_first_check_is_timed_and_says_whether_the_service_or_the_worker_did_it(self):
+        log = Log()
+        on_time, late = region("b1", 1), region("b2", 1)
+        # the one-minute service looked a minute after the hold
+        log.received("e1", on_time, 0).hold("e1", on_time, 0.5, motion="steps=100;counting=0s")
+        log.add("vehicle_recheck", 60.6, "alert", eventId="e1", regionId=on_time, reason="vehicle_recheck", variant="steps60",
+                motion="steps=210;counting=60s", workerId=A.STEP_SERVICE_ID)
+        log.settled("e1", on_time, 60.7)
+        # the scheduled work looked four minutes after the hold
+        log.received("e2", late, 1000).hold("e2", late, 1000.5, motion="steps=300;counting=0s")
+        log.add("vehicle_recheck", 1245.5, "recheck", eventId="e2", regionId=late, reason="vehicle_recheck", variant="steps60",
+                motion="steps=300;counting=245s", workerId="6f1c0f2e-0000-4000-8000-000000000000")
+        by, _, _ = self.built(log)
+        self.assertEqual((60.1, "service"), (by[on_time]["first_check_s"], by[on_time]["first_check_by"]))
+        self.assertEqual((245.0, "worker"), (by[late]["first_check_s"], by[late]["first_check_by"]))
+
+    def test_a_step_check_skipped_because_no_alert_could_go_out_is_its_own_path(self):
+        log = Log()
+        r, plain = region("b1", 1), region("b2", 1)
+        log.received("e1", r, 0).start("e1", 0.1)
+        log.add("hold_skipped", 0.2, "brand_cooldown", eventId="e1", regionId=r, reason="geofence", variant="steps60", motion="steps=100;counting=0s")
+        log.suppressed("e1", r, 0.3, "brand_cooldown", variant="steps60", motion="steps=100;counting=0s")
+        # an entry that alerted at once is not mistaken for one
+        log.received("e2", plain, 10).start("e2", 10.1).suppressed("e2", plain, 10.2, "daily_cap", limit=LIMIT)
+        by, episodes, _ = self.built(log)
+        self.assertEqual(("HOLD_SKIPPED", "suppressed", "brand_cooldown", "steps60", 100),
+                         (by[r]["decision_path"], by[r]["delivery"], by[r]["delivery_reason"], by[r]["variant"], by[r]["steps"]))
+        self.assertEqual("ALERT_NOW", by[plain]["decision_path"])
+        self.assertEqual([], episodes)
+        # it never judged motion, so it is not an alert attempt either
+        self.assertEqual(1, len(A.alert_attempts(list(by.values()), episodes)))
+
+    def test_the_summary_lists_the_one_minute_service_and_its_test(self):
+        log = Log()
+        r, skipped = region("b1", 1), region("b2", 1)
+        log.received("e1", r, 0).hold("e1", r, 0.5, motion="steps=100;counting=0s")
+        log.add("step_service", 0.6, "started", eventId="e1", reason="hold")
+        log.add("vehicle_recheck", 60.6, "alert", eventId="e1", regionId=r, reason="vehicle_recheck", variant="steps60",
+                motion="steps=210;counting=60s", workerId=A.STEP_SERVICE_ID)
+        log.settled("e1", r, 60.7)
+        log.add("step_service", 61, "finished", reason="end")
+        log.add("step_service", 300, "refused", reason="start")
+        log.received("e2", skipped, 400)
+        log.add("hold_skipped", 400.2, "daily_cap", eventId="e2", regionId=skipped, reason="geofence", variant="steps60", motion="steps=300;counting=0s")
+        log.suppressed("e2", skipped, 400.3, "daily_cap", variant="steps60", motion="steps=300;counting=0s")
+        log.add("step_probe", 500, "counted", reason="service", motion="counted=104;window=60s;counting=61s")
+        log.add("step_probe", 700, "unreadable", reason="service", motion="window=60s")
+        self.run_all(log)
+        summary = (self.root / "out" / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("| service | 1 | 1 | 60.1 | 60.1 | 60.1 |", summary)
+        self.assertIn("1분 확인 서비스: finished 1번, refused 1번, started 1번", summary)
+        self.assertIn("알림이 나갈 수 없어 걸음 확인을 생략한 진입: daily_cap 1건", summary)
+        self.assertIn("1분 확인 시험(개발자 설정): counted 1번, unreadable 1번. 확인까지 걸린 시간/센 걸음: 60초/104걸음, 60초/-걸음", summary)
+        self.assertIn("HOLD_SKIPPED (걸음 확인 생략(알림이 나갈 수 없음))", summary)
+        self.assertNotIn("걸음 센서 시험(개발자 설정)", summary)  # the service's test is not counted as the in-app one
+        self.assertIn("모르는 type: 없음", summary)
+        self.assertIn("모르는 outcome: 없음", summary)
+        rows = {row["decision_path"]: row for row in self.csv_rows("out/entries.csv")}
+        self.assertEqual(("60.1", "service"), (rows["HOLD_ALERT"]["first_check_s"], rows["HOLD_ALERT"]["first_check_by"]))
+
+
+# A minute of GPS after an entry as the app writes it (core/SpeedProbe.kt describe()): 58 fixes, 56 of them with a speed.
+SPEEDS = ["-", "-", "0.3", "1.2"] + ["2.0"] * 23 + ["6.1"] * 30 + ["9.8", "-", "-"]
+PROBE = ("fixes=58;first=1.2s;first_speed=2.3s;speed_n=56;median=6.1;max=9.8;fast=31s;acc=5.4;sacc=0.4;dist=312;span=57s;speeds="
+         + ",".join(SPEEDS))
+NO_FIX = "fixes=0;speed_n=0;fast=0s;speeds=" + ",".join(["-"] * 60)
+CUT = "fixes=3;first=0.8s;first_speed=0.8s;speed_n=3;median=1.1;max=1.4;fast=0s;acc=8.0;dist=4;span=2s;speeds=1.0,1.1,1.4"  # after 3 s
+PROBE_NUMBERS = ["probe_fixes", "probe_first_s", "probe_first_speed_s", "probe_speed_n", "probe_median_mps", "probe_max_mps",
+                 "probe_fast_s", "probe_acc_m", "probe_speed_acc_mps", "probe_dist_m", "probe_span_s"]
+# A wait for a GPS speed as the app writes it (core/GpsSpeed.kt speedWaitLine()): one that got a speed, one that got none.
+GOT = "speed=6.14;sacc=0.42;waited=3.2s"
+TIMEOUT = "waited=10.0s"
+WAIT_COLUMNS = ["wait_outcome", "wait_s", "wait_speed_mps", "wait_speed_acc_mps"]
+
+
+class SpeedProbe(Case):
+    """speed_probe: what the GPS gave in the minute after an entry. One window per OS event, shown on each of its rows."""
+
+    def test_a_finished_window_is_on_every_entry_of_its_os_event(self):
+        log = Log()
+        a, b, other = region("brandA", 1), region("brandB", 1), region("brandC", 1)
+        log.received("ev", a, 0).received("ev", b, 0).start("ev", 0.2).probe("ev", 0.3, "started")
+        log.request("ev", a, 0.4).result("ev", a, 0.5).hold("ev", b, 0.6)
+        log.probe("ev", 60.4, "finished", PROBE)
+        log.received("ev2", other, 100).start("ev2", 100.2).request("ev2", other, 100.3).result("ev2", other, 100.4)  # no window
+        by, _, _ = self.built(log)
+        numbers = dict(zip(PROBE_NUMBERS, (58, 1.2, 2.3, 56, 6.1, 9.8, 31, 5.4, 0.4, 312, 57)))
+        for rid in (a, b):
+            self.assertEqual("finished", by[rid]["probe_outcome"])
+            self.assertEqual(numbers, {c: by[rid][c] for c in PROBE_NUMBERS})
+        self.assertEqual({None}, {by[other][c] for c in ["probe_outcome"] + PROBE_NUMBERS})
+        # the records fill only their own columns: every other one is what it is without them
+        plain = Log()
+        plain.events = [e for e in log.events if e["type"] != "speed_probe"]
+        without, _, _ = self.built(plain)
+        rest = [c for c in A.ENTRY_COLUMNS if not c.startswith("probe_")]
+        for rid in (a, b, other):
+            self.assertEqual([without[rid][c] for c in rest], [by[rid][c] for c in rest])
+        self.run_all(log)
+        rows = self.csv_rows("out/entries.csv")
+        self.assertEqual([("finished", "58", "1.2", "57"), ("finished", "58", "1.2", "57"), ("", "", "", "")],
+                         [(r["probe_outcome"], r["probe_fixes"], r["probe_first_s"], r["probe_span_s"]) for r in rows])
+        text = (self.root / "out" / "entries.csv").read_text(encoding="utf-8-sig")
+        self.assertNotIn("speeds", text)  # the per-second list stays in the log
+        self.assertNotIn("0.3,1.2,2.0", text)
+
+    def test_a_refused_window_has_an_outcome_and_no_numbers(self):
+        log = Log()
+        r = region("b1", 1)
+        log.received("e1", r, 0).start("e1", 0.2).probe("e1", 0.3, "refused", reason="permission")
+        by, _, _ = self.built(log)
+        self.assertEqual("refused", by[r]["probe_outcome"])
+        self.assertEqual({None}, {by[r][c] for c in PROBE_NUMBERS})
+
+    def test_a_window_that_never_reported_back_stays_started(self):
+        log = Log()
+        r = region("b1", 1)
+        log.received("e1", r, 0).start("e1", 0.2).probe("e1", 0.3, "started")  # the process died within the minute
+        by, _, _ = self.built(log)
+        self.assertEqual("started", by[r]["probe_outcome"])
+        self.assertEqual({None}, {by[r][c] for c in PROBE_NUMBERS})
+
+    def test_an_entry_without_a_record_has_empty_columns(self):
+        log = Log()
+        r, other = region("b1", 1), region("b2", 1)
+        log.received("e1", r, 0).start("e1", 0.2).request("e1", r, 0.3).result("e1", r, 0.4)  # switched off, or an older build
+        log.received("e2", other, 10).probe("e2", 10.1, "started").probe("e2", 70.2, "finished", PROBE)
+        by, _, _ = self.built(log)
+        self.assertEqual({None}, {by[r][c] for c in ["probe_outcome"] + PROBE_NUMBERS})
+        self.run_all(log)
+        row = self.csv_rows("out/entries.csv")[0]
+        self.assertEqual({""}, {row[c] for c in ["probe_outcome"] + PROBE_NUMBERS})
+
+    def test_the_last_end_record_is_the_one_used(self):
+        log = Log()
+        r = region("b1", 1)
+        log.received("e1", r, 0).probe("e1", 0.1, "started").probe("e1", 3.0, "interrupted", CUT)
+        log.probe("e1", 3.5, "started").probe("e1", 63.6, "finished", PROBE)
+        log.probe("e1", 70, "started")  # a later start does not hide the window that was measured
+        by, _, _ = self.built(log)
+        self.assertEqual(("finished", 58, 57), (by[r]["probe_outcome"], by[r]["probe_fixes"], by[r]["probe_span_s"]))
+
+    def test_probe_strings(self):
+        p = A.parse_probe(PROBE)
+        self.assertEqual({"fixes": 58, "first": 1.2, "first_speed": 2.3, "speed_n": 56, "median": 6.1, "max": 9.8, "fast": 31,
+                          "acc": 5.4, "sacc": 0.4, "dist": 312, "span": 57}, {k: v for k, v in p.items() if k != "speeds"})
+        self.assertEqual([int, float, float, int, float, float, int, float, float, int, int],
+                         [type(p[k]) for k in ("fixes", "first", "first_speed", "speed_n", "median", "max", "fast", "acc", "sacc", "dist", "span")])
+        self.assertEqual(60, len(p["speeds"]))
+        self.assertEqual([None, None, 0.3, 1.2, 2.0], p["speeds"][:5])
+        self.assertEqual([9.8, None, None], p["speeds"][-3:])
+        self.assertEqual(56, sum(1 for s in p["speeds"] if s is not None))
+        # not one fix in the minute: the counts and sixty seconds without a speed
+        self.assertEqual({"fixes": 0, "speed_n": 0, "fast": 0, "speeds": [None] * 60}, A.parse_probe(NO_FIX))
+        # a value that does not read is dropped by itself, never an error
+        broken = ("fixes=many;first=1.2;first_speed=soon;speed_n=;median=6,1;max=NaN;fast=31;acc=-5.4;sacc=.4;dist=3e2;span=57s;"
+                  "junk;odd=1;speeds=0.3,x,-")
+        self.assertEqual({"first": 1.2, "fast": 31, "span": 57}, A.parse_probe(broken))
+        self.assertEqual({"fixes": 3}, A.parse_probe("fixes=3;dist=" + "9" * 5000 + ";median=" + "9" * 400))
+        self.assertEqual({"fixes": 3, "speeds": []}, A.parse_probe("fixes=3;speeds="))  # cut short before its first second
+        self.assertEqual({}, A.parse_probe(""))
+        self.assertEqual({}, A.parse_probe("none"))
+        self.assertIsNone(A.parse_probe(None))
+        self.assertIsNone(A.parse_probe(58))
+        self.assertEqual({"steps": 7}, A.parse_motion("steps=7"))  # the other parser is as it was
+
+    def test_an_interrupted_window_has_a_shorter_list(self):
+        self.assertEqual([1.0, 1.1, 1.4], A.parse_probe(CUT)["speeds"])
+        log = Log()
+        r = region("b1", 1)
+        log.received("e1", r, 0).start("e1", 0.2).probe("e1", 0.3, "started").probe("e1", 3.1, "interrupted", CUT)
+        by, _, _ = self.built(log)
+        # no speed accuracy in this one: a key the record does not have is an empty cell
+        self.assertEqual(("interrupted", 3, 0.8, 0.8, 3, 1.1, 1.4, 0, 8.0, None, 4, 2),
+                         tuple(by[r][c] for c in ["probe_outcome"] + PROBE_NUMBERS))
+
+    def test_the_summary_counts_records_not_entry_rows(self):
+        log = Log()
+        a, b, c, d, e, f = (region(f"b{i}", 1) for i in range(1, 7))
+        log.received("e1", a, 0).received("e1", b, 0).probe("e1", 0.1, "started").probe("e1", 60.2, "finished", PROBE)  # two rows, one window
+        log.received("e2", c, 100).probe("e2", 100.1, "started").probe("e2", 160.2, "no_fix", NO_FIX)
+        log.received("e3", d, 200).probe("e3", 200.1, "started").probe("e3", 203.0, "interrupted", CUT)
+        log.received("e4", e, 300).probe("e4", 300.1, "refused", reason="permission")
+        log.received("e5", f, 400).probe("e5", 400.1, "started")  # never reported back
+        self.run_all(log)
+        summary = (self.root / "out" / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("- 속도 기록: finished 1번, interrupted 1번, no_fix 1번, refused 1번, started 4번 (", summary)
+        self.assertIn("이 없는 `started`: 1번", summary)
+        self.assertIn("끝 기록 3개 중 속도가 한 번이라도 있던 창: 2개", summary)
+        self.assertIn("첫 위치까지 걸린 시간의 중앙값: 1.0초(창 2개), 속도가 있는 첫 위치까지: 1.55초(창 2개)", summary)
+        self.assertIn("| 진단 | speed_probe | 8 |", summary)
+        self.assertIn("모르는 type: 없음", summary)
+        self.assertIn("모르는 outcome: 없음", summary)
+        # a new sub-section at the end of section 7; the sections around it keep their place
+        marks = [summary.index(h) for h in ("### 1분 걸음 확인", "### 진입 뒤 GPS 속도 기록", "## 8. 전달")]
+        self.assertEqual(sorted(marks), marks)
+
+    def test_the_summary_says_so_when_there_is_no_speed_record(self):
+        log = Log()
+        r = region("b1", 1)
+        log.received("e1", r, 0).start("e1", 0.1).request("e1", r, 0.2).result("e1", r, 0.3)
+        self.run_all(log)
+        summary = (self.root / "out" / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("- 속도 기록: 기록 없음 (", summary)
+        self.assertNotIn("속도가 한 번이라도 있던 창", summary)
+        self.assertNotIn("| speed_probe |", summary)
+
+    def test_an_outcome_the_tool_does_not_know_is_listed_not_dropped(self):
+        self.assertEqual({"started", "finished", "no_fix", "interrupted", "refused"}, A.KNOWN_OUTCOMES["speed_probe"])
+        log = Log()
+        r = region("b1", 1)
+        log.received("e1", r, 0).probe("e1", 0.1, "started").probe("e1", 60.2, "paused", PROBE)
+        self.run_all(log)
+        summary = (self.root / "out" / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("모르는 outcome: speed_probe=paused(1)", summary)
+        self.assertIn("- 속도 기록: paused 1번, started 1번 (", summary)
+        self.assertIn("이 없는 `started`: 1번", summary)
+        row = self.csv_rows("out/entries.csv")[0]
+        self.assertEqual(("paused", ""), (row["probe_outcome"], row["probe_fixes"]))  # not an end record: no numbers taken from it
+
+    def test_the_columns_follow_accuracy_and_stay_out_of_the_label_sheet(self):
+        i = A.ENTRY_COLUMNS.index("accuracy_m")
+        self.assertEqual(["probe_outcome"] + PROBE_NUMBERS + WAIT_COLUMNS + ["motion"], A.ENTRY_COLUMNS[i + 1:i + 18])
+        self.assertEqual(sorted(PROBE_NUMBERS), sorted(A.PROBE_COLUMNS.values()))
+        self.assertEqual(len(A.ENTRY_COLUMNS), len(set(A.ENTRY_COLUMNS)))
+        self.assertEqual([], [c for c in A.LABEL_COLUMNS if "probe" in c or "wait" in c])
+        log = Log()
+        r = region("b1", 1)
+        log.received("e1", r, 0).probe("e1", 0.1, "started").wait("e1", 3.3, "got", GOT).probe("e1", 60.2, "finished", PROBE)
+        self.run_all(log)
+        self.assertEqual(A.LABEL_COLUMNS, list(self.csv_rows("labels.csv")[0]))
+        sheet = (self.root / "labels.csv").read_text(encoding="utf-8-sig")
+        for hidden in ("probe", "finished", "6.1", "wait", "got", "0.42", "3.2"):
+            self.assertNotIn(hidden, sheet)  # the sheet stays blind to what the app measured and waited for
+
+
+class SpeedWait(Case):
+    """speed_wait: the GPS speed an entry's decision waited for. One per OS event (its last line), shown on each of its rows."""
+
+    def test_a_speed_that_came_is_on_every_entry_of_its_os_event(self):
+        log = Log()
+        a, b, other = region("brandA", 1), region("brandB", 1), region("brandC", 1)
+        log.received("ev", a, 0).received("ev", b, 0).probe("ev", 0.1, "started").start("ev", 0.2)
+        log.wait("ev", 3.4, "got", GOT).request("ev", a, 3.5).result("ev", a, 3.6).hold("ev", b, 3.7)
+        log.received("ev2", other, 100).start("ev2", 100.2).request("ev2", other, 100.3).result("ev2", other, 100.4)  # no wait
+        by, _, _ = self.built(log)
+        for rid in (a, b):
+            self.assertEqual(("got", 3.2, 6.14, 0.42), tuple(by[rid][c] for c in WAIT_COLUMNS))
+        self.assertEqual({None}, {by[other][c] for c in WAIT_COLUMNS})
+        # the record fills only its own columns: every other one is what it is without it
+        plain = Log()
+        plain.events = [e for e in log.events if e["type"] != "speed_wait"]
+        without, _, _ = self.built(plain)
+        rest = [c for c in A.ENTRY_COLUMNS if not c.startswith("wait_")]
+        for rid in (a, b, other):
+            self.assertEqual([without[rid][c] for c in rest], [by[rid][c] for c in rest])
+        self.run_all(log)
+        rows = self.csv_rows("out/entries.csv")
+        self.assertEqual([("got", "3.2", "6.14", "0.42")] * 2 + [("", "", "", "")], [tuple(r[c] for c in WAIT_COLUMNS) for r in rows])
+
+    def test_a_wait_that_timed_out_has_its_length_and_no_speed(self):
+        log = Log()
+        r = region("b1", 1)
+        log.received("e1", r, 0).probe("e1", 0.1, "started").start("e1", 0.2).wait("e1", 10.1, "timeout", TIMEOUT).hold("e1", r, 10.2)
+        by, _, _ = self.built(log)
+        self.assertEqual(("timeout", 10.0, None, None), tuple(by[r][c] for c in WAIT_COLUMNS))
+        self.run_all(log)
+        row = self.csv_rows("out/entries.csv")[0]
+        self.assertEqual(("timeout", "10.0", "", ""), tuple(row[c] for c in WAIT_COLUMNS))
+
+    def test_a_speed_without_its_error_leaves_that_cell_empty(self):
+        log = Log()
+        r = region("b1", 1)
+        log.received("e1", r, 0).start("e1", 0.2).wait("e1", 0.7, "got", "speed=1.20;waited=0.4s").request("e1", r, 0.8)
+        by, _, _ = self.built(log)
+        self.assertEqual(("got", 0.4, 1.2, None), tuple(by[r][c] for c in WAIT_COLUMNS))
+        self.run_all(log)
+        row = self.csv_rows("out/entries.csv")[0]
+        self.assertEqual(("got", "0.4", "1.2", ""), tuple(row[c] for c in WAIT_COLUMNS))
+
+    def test_the_last_line_of_an_os_event_is_the_one_used(self):
+        log = Log()
+        a, b, third = region("b1", 1), region("b2", 1), region("b3", 1)
+        # one OS event worked on by two workers (two registration attempts): each of them waited and wrote a line
+        log.received("e1", a, 0).received("e1", b, 0)
+        log.wait("e1", 3.4, "got", GOT, attempt="attempt-1").wait("e1", 10.1, "timeout", TIMEOUT, attempt="attempt-2")
+        # the other way round, and written in the same millisecond: the later line
+        log.received("e2", third, 100)
+        log.wait("e2", 110.1, "timeout", TIMEOUT, attempt="attempt-1").wait("e2", 110.1, "got", "speed=2.50;waited=10.0s", attempt="attempt-2")
+        by, _, _ = self.built(log)
+        for rid in (a, b):
+            self.assertEqual(("timeout", 10.0, None, None), tuple(by[rid][c] for c in WAIT_COLUMNS))
+        self.assertEqual(("got", 10.0, 2.5, None), tuple(by[third][c] for c in WAIT_COLUMNS))
+
+    def test_an_entry_without_a_wait_has_empty_columns(self):
+        log = Log()
+        r, other = region("b1", 1), region("b2", 1)
+        # the fix carried a speed, the switch was off, or an older build: nothing waited and nothing was written
+        log.received("e1", r, 0, speed=4.2).start("e1", 0.2).request("e1", r, 0.3).result("e1", r, 0.4)
+        log.received("e2", other, 10).wait("e2", 13.3, "got", GOT)
+        by, _, _ = self.built(log)
+        self.assertEqual({None}, {by[r][c] for c in WAIT_COLUMNS})
+        self.assertEqual(4.2, by[r]["speed_mps"])  # the speed of the OS fix keeps its own column
+        self.run_all(log)
+        row = self.csv_rows("out/entries.csv")[0]
+        self.assertEqual({""}, {row[c] for c in WAIT_COLUMNS})
+
+    def test_wait_strings(self):
+        w = A.parse_wait(GOT)
+        self.assertEqual({"speed": 6.14, "sacc": 0.42, "waited": 3.2}, w)
+        self.assertEqual([float, float, float], [type(w[k]) for k in ("speed", "sacc", "waited")])
+        self.assertEqual({"waited": 10.0}, A.parse_wait(TIMEOUT))
+        self.assertEqual({"speed": 0.0, "waited": 0.0}, A.parse_wait("speed=0.00;waited=0.0s"))
+        # a value that does not read is dropped by itself, never an error
+        self.assertEqual({"waited": 3.2}, A.parse_wait("speed=fast;sacc=-0.42;waited=3.2s;junk;odd=1"))
+        self.assertEqual({"speed": 6.14}, A.parse_wait("speed=6.14;sacc=NaN;waited=soon"))
+        self.assertEqual({"sacc": 0.42}, A.parse_wait("speed=6,14;sacc=0.42;waited=s"))
+        self.assertEqual({"waited": 3.0}, A.parse_wait("waited=3;speed=" + "9" * 5000))
+        self.assertEqual({}, A.parse_wait(""))
+        self.assertEqual({}, A.parse_wait("none"))
+        self.assertIsNone(A.parse_wait(None))
+        self.assertIsNone(A.parse_wait(3.2))
+        # the other parsers are as they were
+        self.assertEqual({"steps": 7}, A.parse_motion("steps=7"))
+        self.assertEqual({"fixes": 3}, A.parse_probe("fixes=3;waited=3.2s"))
+
+    def test_the_summary_counts_waits_per_os_event(self):
+        log = Log()
+        a, b, c, d = (region(f"b{i}", 1) for i in range(1, 5))
+        # two rows and two workers, one wait: the first worker gave up, the second started late and found a speed
+        log.received("e1", a, 0).received("e1", b, 0)
+        log.wait("e1", 10.1, "timeout", TIMEOUT, attempt="attempt-1").wait("e1", 12.1, "got", "speed=5.80;sacc=0.40;waited=12.0s", attempt="attempt-2")
+        log.received("e2", c, 100).wait("e2", 103.3, "got", GOT)
+        log.received("e3", d, 200).wait("e3", 210.1, "timeout", TIMEOUT)
+        self.run_all(log)
+        summary = (self.root / "out" / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("- 속도 기다림: got 2번, timeout 1번 (", summary)
+        self.assertIn("중앙값: 7.6초(2번), `timeout`: 1번", summary)
+        self.assertIn("| 진단 | speed_wait | 4 |", summary)  # the table of types counts lines
+        self.assertIn("모르는 type: 없음", summary)
+        self.assertIn("모르는 outcome: 없음", summary)
+        # the heading no longer says the speed is kept out of the decision, and the text says where it is used
+        self.assertIn("\n### 진입 뒤 GPS 속도 기록\n", summary)
+        self.assertNotIn("판단에 쓰지 않음", summary)
+        self.assertIn('센다. 개발자 설정의 "GPS 속도로 판단"이 켜져 있으면 진입 판단이 이 속도를 최대 10초 기다렸다가 쓴다(`speed_wait`).\n', summary)
+        # one line at the end of the sub-section; the sections around it keep their place
+        marks = [summary.index(h) for h in ("### 1분 걸음 확인", "### 진입 뒤 GPS 속도 기록", "- 속도 기록:", "- 속도 기다림:", "## 8. 전달")]
+        self.assertEqual(sorted(marks), marks)
+
+    def test_the_summary_says_so_when_there_is_no_wait(self):
+        log = Log()
+        r = region("b1", 1)
+        log.received("e1", r, 0).probe("e1", 0.1, "started").start("e1", 0.2).request("e1", r, 0.3).result("e1", r, 0.4)
+        log.probe("e1", 60.2, "finished", PROBE)  # the window was recorded, with the decision not waiting for it
+        self.run_all(log)
+        summary = (self.root / "out" / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("- 속도 기다림: 기록 없음 (", summary)
+        self.assertNotIn("`waited`", summary)
+        self.assertNotIn("| speed_wait |", summary)
+
+    def test_a_wait_outcome_the_tool_does_not_know_is_listed_not_dropped(self):
+        self.assertEqual({"got", "timeout"}, A.KNOWN_OUTCOMES["speed_wait"])
+        self.assertEqual("진단", A.CATEGORY["speed_wait"])
+        log = Log()
+        r = region("b1", 1)
+        log.received("e1", r, 0).wait("e1", 4.1, "late", "speed=6.14;waited=4.0s")
+        self.run_all(log)
+        summary = (self.root / "out" / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("모르는 outcome: speed_wait=late(1)", summary)
+        self.assertIn("모르는 type: 없음", summary)
+        self.assertIn("- 속도 기다림: late 1번 (", summary)
+        self.assertIn("중앙값: 없음, `timeout`: 0번", summary)
+        row = self.csv_rows("out/entries.csv")[0]
+        self.assertEqual(("late", "4.0", "6.14", ""), tuple(row[c] for c in WAIT_COLUMNS))  # shown as written
+
+    def test_a_line_without_an_event_id_reaches_no_entry_and_is_counted_by_itself(self):
+        log = Log()
+        r = region("b1", 1)
+        log.received("e1", r, 0).wait("e1", 3.3, "got", GOT).wait(None, 50, "timeout", TIMEOUT).wait(None, 60, "timeout", TIMEOUT)
+        by, _, _ = self.built(log)
+        self.assertEqual(("got", 3.2), (by[r]["wait_outcome"], by[r]["wait_s"]))
+        self.run_all(log)
+        summary = (self.root / "out" / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("- 속도 기다림: got 1번, timeout 2번 (", summary)
+
+    def test_the_columns_follow_the_probe_and_stay_out_of_the_label_sheet(self):
+        i = A.ENTRY_COLUMNS.index("probe_span_s")
+        self.assertEqual(WAIT_COLUMNS + ["motion"], A.ENTRY_COLUMNS[i + 1:i + 6])
+        self.assertEqual(sorted(WAIT_COLUMNS[1:]), sorted(A.WAIT_COLUMNS.values()))
+        self.assertEqual([], [c for c in WAIT_COLUMNS if c in A.LABEL_COLUMNS])
+        self.assertEqual([], [c for c in A.LABEL_COLUMNS if "wait" in c])
 
 
 class Merge(Case):

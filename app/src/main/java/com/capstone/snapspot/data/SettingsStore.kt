@@ -28,6 +28,24 @@ data class Settings(
     val introSeen: Boolean = false,
     /** Debug builds only: which way of telling walking from a vehicle runs (core/motion). Release builds ignore it. */
     val motionVariant: String = MOTION_VARIANT_DEFAULT,
+    /**
+     * Debug builds only: hold a slow arrival for its step check even where no alert could go out (a limit, a
+     * cooldown), so that every arrival is measured. Release builds ignore it and always skip such a check.
+     */
+    val stepCheckWhenBlocked: Boolean = true,
+    /**
+     * Debug builds only: after a geofence entry, watch the GPS for a minute and record what speed it gave
+     * (geofence/SpeedProbeService.kt). With [speedInJudgment] the entry's decision uses that speed as well. Either
+     * way the GPS it turns on also reaches a recheck in that minute, so runs with it on and off are not compared
+     * with each other. Release builds ignore it.
+     */
+    val speedProbe: Boolean = true,
+    /**
+     * Debug builds only, and only with [speedProbe] on: an entry whose fix carried no speed waits a few seconds for
+     * the probe's first GPS speed before it is decided (core/GpsSpeed.kt). Off: the probe records and the decision
+     * is made as before. Release builds ignore it.
+     */
+    val speedInJudgment: Boolean = true,
     val alertsPausedUntil: Long? = null,
     /** The map's "tap again to open the gifticon" hint was shown once. */
     val spreadHintSeen: Boolean = false,
@@ -79,6 +97,12 @@ class SettingsStore(dir: File) {
     suspend fun markIntroSeen() = update { it.copy(introSeen = true) }
 
     suspend fun setMotionVariant(id: String) = update { it.copy(motionVariant = id) }
+
+    suspend fun setStepCheckWhenBlocked(on: Boolean) = update { it.copy(stepCheckWhenBlocked = on) }
+
+    suspend fun setSpeedProbe(on: Boolean) = update { it.copy(speedProbe = on) }
+
+    suspend fun setSpeedInJudgment(on: Boolean) = update { it.copy(speedInJudgment = on) }
 
     /** Pauses alerts until [until]; null turns them back on. */
     suspend fun setAlertsPausedUntil(until: Long?) = update { it.copy(alertsPausedUntil = until) }

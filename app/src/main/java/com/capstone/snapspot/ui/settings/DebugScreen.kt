@@ -16,6 +16,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -24,6 +26,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -32,9 +36,11 @@ import com.capstone.snapspot.SnapSpotApp
 import com.capstone.snapspot.core.motion.MOTION_VARIANTS
 import com.capstone.snapspot.core.motion.MotionState
 import com.capstone.snapspot.core.motion.effectiveVariantId
+import com.capstone.snapspot.core.StepProbe
 import com.capstone.snapspot.core.stepProbe
 import com.capstone.snapspot.data.ActivityState
 import com.capstone.snapspot.diagnostics.Trace
+import com.capstone.snapspot.geofence.StepCheckService
 import com.capstone.snapspot.ui.components.BigTitle
 import com.capstone.snapspot.ui.components.Card
 import com.capstone.snapspot.ui.components.IconTap
@@ -76,6 +82,33 @@ class DebugViewModel(app: Application) : AndroidViewModel(app) {
 
     fun register() = c.applyMotionMode()
 
+    /** Whether a slow arrival is held for its step check even where no alert could go out (measuring every arrival). */
+    fun setStepCheckWhenBlocked(on: Boolean) {
+        viewModelScope.launch { c.settings.setStepCheckWhenBlocked(on) }
+    }
+
+    /** Whether a geofence entry starts the one-minute GPS speed probe (geofence/SpeedProbeService.kt). */
+    fun setSpeedProbe(on: Boolean) {
+        viewModelScope.launch { c.settings.setSpeedProbe(on) }
+    }
+
+    /** Whether an entry without a speed waits for the probe's GPS speed before it is decided (core/GpsSpeed.kt). */
+    fun setSpeedInJudgment(on: Boolean) {
+        viewModelScope.launch { c.settings.setSpeedInJudgment(on) }
+    }
+
+    /** What the one-minute service test found last. */
+    val serviceProbe: StateFlow<StepProbe?> = c.stepServiceProbe
+
+    /**
+     * The same minute a held alert waits, without a geofence: the step check service counts steps for a minute and
+     * says when it got to look. Turning the screen off meanwhile shows whether the check still runs on time.
+     */
+    fun probeService() {
+        if (c.stepServiceProbe.value?.outcome == "running") return
+        if (!StepCheckService.start(getApplication(), c.history, probe = true)) c.stepServiceProbe.value = StepProbe("refused")
+    }
+
     private val _probe = MutableStateFlow<String?>(null)
     /** What the step sensor test says: running, its last result, or null before the first one. */
     val probe: StateFlow<String?> = _probe
@@ -116,6 +149,19 @@ class DebugViewModel(app: Application) : AndroidViewModel(app) {
 /** How long the step sensor test waits between its two readings. */
 private const val STEP_PROBE_MS = 30_000L
 
+/** What the one-minute service test says on the screen. */
+internal fun serviceProbeText(r: StepProbe): String {
+    val seconds = (r.windowMs ?: 0) / 1000
+    val late = if (seconds > 65) " 예정보다 ${seconds - 60}초 늦었어요." else ""
+    return when (r.outcome) {
+        "running" -> "재는 중이에요. 1분 동안 걸어 보세요. 화면을 꺼도 돼요."
+        "counted" -> "${seconds}초 뒤에 확인했고, 그동안 ${r.steps}걸음을 셌어요.$late"
+        "interrupted" -> "${seconds}초 뒤에 확인했지만, 재는 동안 센서가 꺼졌어요.$late"
+        "refused" -> "서비스를 시작하지 못했어요."
+        else -> "걸음 센서를 읽을 수 없어요." + if (seconds > 0) " 확인은 ${seconds}초 뒤에 했어요.$late" else ""
+    }
+}
+
 private fun MotionState.label() = when (this) {
     MotionState.WALKING -> "걷기"
     MotionState.VEHICLE -> "차량"
@@ -129,6 +175,7 @@ fun DebugScreen(vm: DebugViewModel, onBack: () -> Unit) {
     val settings by vm.settings.collectAsState()
     val state by vm.state.collectAsState()
     val probe by vm.probe.collectAsState()
+    val serviceProbe by vm.serviceProbe.collectAsState()
     LaunchedEffect(Unit) {
         while (true) {
             vm.refresh()
@@ -163,6 +210,73 @@ fun DebugScreen(vm: DebugViewModel, onBack: () -> Unit) {
             }
             Card {
                 Column(Modifier.padding(SnapSpace.card), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("한도에 걸려도 걸음 확인", style = SnapType.title, modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = settings.stepCheckWhenBlocked,
+                            onCheckedChange = vm::setStepCheckWhenBlocked,
+                            modifier = Modifier.semantics { contentDescription = "한도에 걸려도 걸음 확인" },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = SnapColors.lime, checkedTrackColor = SnapColors.ink, checkedBorderColor = SnapColors.ink,
+                                uncheckedThumbColor = SnapColors.surface, uncheckedTrackColor = SnapColors.line, uncheckedBorderColor = SnapColors.line,
+                            ),
+                        )
+                    }
+                    Text(
+                        "켜면 알림이 나갈 수 없는 진입(하루 상한, 같은 브랜드 간격 등)도 1분 걸음 확인을 해서 기록을 남겨요. 측정할 때 켜 두세요. " +
+                            "끄면 그런 진입은 확인을 건너뛰어요. 실제 사용자 앱은 항상 건너뛰어요.",
+                        style = SnapType.meta,
+                    )
+                }
+            }
+            Card {
+                Column(Modifier.padding(SnapSpace.card), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("진입 때 GPS 속도 기록", style = SnapType.title, modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = settings.speedProbe,
+                            onCheckedChange = vm::setSpeedProbe,
+                            modifier = Modifier.semantics { contentDescription = "진입 때 GPS 속도 기록" },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = SnapColors.lime, checkedTrackColor = SnapColors.ink, checkedBorderColor = SnapColors.ink,
+                                uncheckedThumbColor = SnapColors.surface, uncheckedTrackColor = SnapColors.line, uncheckedBorderColor = SnapColors.line,
+                            ),
+                        )
+                    }
+                    Text(
+                        "켜면 근처에 들어온 직후 1분 동안 GPS를 켜서 이동 속도를 기록해요. 아래 'GPS 속도로 판단'도 켜져 있으면 그 속도를 알림 판단에 써요. " +
+                            "그 1분 동안은 GPS가 켜져 있어서 다시 확인할 때 받는 위치도 달라질 수 있어요. 실제 사용자 앱에서는 동작하지 않아요.",
+                        style = SnapType.meta,
+                    )
+                }
+            }
+            Card {
+                Column(Modifier.padding(SnapSpace.card), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("GPS 속도로 판단", style = SnapType.title, modifier = Modifier.weight(1f))
+                        Switch(
+                            // Without the record above no GPS speed comes in: this one then shows off and cannot be
+                            // switched, whatever is stored for it.
+                            checked = settings.speedProbe && settings.speedInJudgment,
+                            onCheckedChange = vm::setSpeedInJudgment,
+                            enabled = settings.speedProbe,
+                            modifier = Modifier.semantics { contentDescription = "GPS 속도로 판단" },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = SnapColors.lime, checkedTrackColor = SnapColors.ink, checkedBorderColor = SnapColors.ink,
+                                uncheckedThumbColor = SnapColors.surface, uncheckedTrackColor = SnapColors.line, uncheckedBorderColor = SnapColors.line,
+                            ),
+                        )
+                    }
+                    Text(
+                        "켜면 근처에 들어왔을 때 속도를 모르는 경우 GPS 속도를 최대 10초 기다렸다가 판단해요. 빠르면 차량으로 보고 알림을 미뤄요. " +
+                            "그만큼 알림이 늦어질 수 있어요. 위의 속도 기록이 켜져 있어야 동작해요. " +
+                            "판단 방식끼리 비교할 때는 두 스위치를 같은 상태로 두세요.",
+                        style = SnapType.meta,
+                    )
+                }
+            }
+            Card {
+                Column(Modifier.padding(SnapSpace.card), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("OS가 마지막으로 알려 준 상태", style = SnapType.title)
                     val s = state
                     val now = System.currentTimeMillis()
@@ -191,6 +305,13 @@ fun DebugScreen(vm: DebugViewModel, onBack: () -> Unit) {
                     )
                     probe?.let { Text(it, style = SnapType.body) }
                     QuietButton("걸음 수 재기", vm::probeSteps)
+                    Text(
+                        "아래는 보류된 알림이 기다리는 1분을 그대로 재요. 누른 뒤 화면을 끄고 걸으면, 1분 뒤에 제때 확인하는지와 " +
+                            "그동안 걸음을 세는지 볼 수 있어요. 재는 동안 '근처 알림 확인 중' 알림이 떠요.",
+                        style = SnapType.meta,
+                    )
+                    serviceProbe?.let { Text(serviceProbeText(it), style = SnapType.body) }
+                    QuietButton("1분 확인 시험", vm::probeService)
                 }
             }
         }

@@ -12,10 +12,11 @@ import com.capstone.snapspot.core.stepRateOf
 /**
  * `steps60`, the step-counter method as first built: speed first, and a slow or unknown arrival waits for a step
  * check (the counter is read at the hold and a minute later). Moved here unchanged; the rules stay in `core/Pending.kt`.
+ * The speed is this moment's, or the trail speed (the average since the previous geofence event) when there is none.
  */
 object StepsPolicy : MotionPolicy {
     override fun entry(speed: Float?, trailSpeed: Float?, m: MotionReading): EntryDecision {
-        val action = entryAction(speed, stepsReadable = m.steps != null)
+        val action = entryAction(speed ?: trailSpeed, stepsReadable = m.steps != null)
         val reason = when (action) {
             EntryAction.HOLD -> "speed_above_threshold"
             EntryAction.HOLD_AND_CHECK_STEPS -> "step_check"

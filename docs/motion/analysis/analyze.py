@@ -40,6 +40,10 @@ PENDING_MAX_MS = 30 * 60_000    # core/Pending.kt
 STEP_MIN_WINDOW_MS = 30_000     # core/Pending.kt
 STEP_MAX_WINDOW_MS = 120_000    # core/Pending.kt
 STEP_WALK_PER_MIN = 10          # core/Pending.kt
+STEP_CHECK_DELAY_MS = 60_000    # core/Pending.kt
+STEP_SERVICE_ID = "step-service"  # geofence/StepCheckService.kt WORKER_ID: the rechecks the service did
+SPEED_PROBE_WINDOW_MS = 60_000  # core/SpeedProbe.kt: how long the GPS is watched after an entry
+ENTRY_SPEED_WAIT_MS = 10_000    # core/GpsSpeed.kt: the longest an entry's decision waits for a GPS speed
 ACTIVITY_MAX_AGE_S = 600        # core/motion/Motion.kt (ACTIVITY_MAX_AGE_MS)
 AFTER_REGISTER_MS = 5_000       # an OS report this soon after a registration is the state it started from
 
@@ -67,9 +71,10 @@ CATEGORY = {
     "geofence_received": "진입 수신", "geofence_error": "진입 수신",
     "worker_start": "워커", "worker_result": "워커", "worker_retry": "워커", "worker_failure": "워커",
     "vehicle_hold": "판단", "vehicle_recheck": "판단", "vehicle_settled": "판단", "vehicle_discarded": "판단",
+    "hold_skipped": "판단",
     "notification_request": "전달", "notification_suppressed": "전달", "notification_result": "전달",
     "motion_report": "OS 활동 보고", "motion_register": "OS 활동 보고",
-    "step_probe": "진단",
+    "step_probe": "진단", "step_service": "진단", "speed_probe": "진단", "speed_wait": "진단",
     "plan_created": "등록·인프라", "registration_attempt": "등록·인프라", "registration_result": "등록·인프라",
     "remove_request": "등록·인프라", "remove_result": "등록·인프라", "add_request": "등록·인프라",
     "registration_invalidated": "등록·인프라", "refresh_no_fix": "등록·인프라", "branch_search_failed": "등록·인프라",
@@ -87,12 +92,16 @@ KNOWN_OUTCOMES = {
     "motion_register": {"registered", "failed", "permission_missing", "exception"},
     "motion_report": {"walking", "vehicle", "still"},
     "step_probe": {"counted", "unreadable", "interrupted"},
+    "step_service": {"started", "refused", "finished", "failed", "timeout"},
+    "speed_probe": {"started", "finished", "no_fix", "interrupted", "refused"},
+    "speed_wait": {"got", "timeout"},
     "worker_start": {"geofence", "recheck", "resync"},
     "worker_result": {"success", "retry", "failure", "cancelled"},
 }
 
 PATH_KO = {
-    "ALERT_NOW": "즉시 알림 결정", "HOLD_ALERT": "보류 후 알림 결정", "HOLD_DISCARD": "보류 후 폐기",
+    "ALERT_NOW": "즉시 알림 결정", "HOLD_SKIPPED": "걸음 확인 생략(알림이 나갈 수 없음)",
+    "HOLD_ALERT": "보류 후 알림 결정", "HOLD_DISCARD": "보류 후 폐기",
     "HOLD_OPEN": "보류 중(기록 끝)", "HOLD_LOST": "보류 후 결말 없음", "NO_RECORD": "무기록",
 }
 PATH_ORDER = list(PATH_KO)
@@ -101,11 +110,31 @@ ENTRY_COLUMNS = [
     "entry_key", "os_event", "region", "group", "kind", "siblings", "group_siblings",
     "since_registration_s", "registration_reason", "prev_same_region_s", "variant",
     "received_ms", "received_local", "fix_ms", "os_delay_s", "worker_start_ms", "speed_mps", "accuracy_m",
+    "probe_outcome", "probe_fixes", "probe_first_s", "probe_first_speed_s", "probe_speed_n", "probe_median_mps",
+    "probe_max_mps", "probe_fast_s", "probe_acc_m", "probe_speed_acc_mps", "probe_dist_m", "probe_span_s",
+    "wait_outcome", "wait_s", "wait_speed_mps", "wait_speed_acc_mps",
     "motion", "steps", "steps_counting_s", "steps_class", "activity", "activity_age_s", "activity_class", "prev_activity", "since_s",
-    "decision_path", "hold_reason", "fold", "episode", "episode_holds", "episode_rechecks", "steps_per_min", "steps_trusted",
+    "decision_path", "hold_reason", "fold", "episode", "episode_holds", "episode_rechecks",
+    "first_check_s", "first_check_by", "steps_per_min", "steps_trusted",
     "decided_ms", "decided_local", "decision_delay_s", "delivery", "delivery_reason",
     "limit_daily_cap", "limit_gap_h", "limit_region_h", "flags", "scenario", "alight_ms", "note",
 ]
+
+# speed_probe (core/SpeedProbe.kt describe()): the outcomes that close a window, and the column each number of its
+# trace.motion goes to. The per-second list (`speeds`) is parsed as well but stays out of the table.
+PROBE_ENDS = ("finished", "no_fix", "interrupted")
+PROBE_COLUMNS = {
+    "fixes": "probe_fixes", "first": "probe_first_s", "first_speed": "probe_first_speed_s", "speed_n": "probe_speed_n",
+    "median": "probe_median_mps", "max": "probe_max_mps", "fast": "probe_fast_s", "acc": "probe_acc_m",
+    "sacc": "probe_speed_acc_mps", "dist": "probe_dist_m", "span": "probe_span_s",
+}
+PROBE_WHOLE = {"fixes", "speed_n", "fast", "dist", "span"}  # written without decimals; the others have one
+PROBE_SECONDS = {"first", "first_speed", "fast", "span"}    # written with a trailing "s"
+
+# speed_wait (core/GpsSpeed.kt speedWaitLine()): the column each number of its trace.motion goes to. `speed` is the
+# speed as the GPS gave it and `sacc` the error the GPS gives for it; what the decision got is `speed - sacc`, never
+# below zero, or `speed` itself without a `sacc` (atLeast()). That value is not a column: it follows from these two.
+WAIT_COLUMNS = {"waited": "wait_s", "speed": "wait_speed_mps", "sacc": "wait_speed_acc_mps"}
 
 
 # ----------------------------------------------------------------------------------------------- small helpers
@@ -150,6 +179,15 @@ def registration_bin(seconds):
 
 def tr(event):
     return event.get("trace") or {}
+
+
+def median(values):
+    """The middle value (the mean of the two middle ones for an even count), or None for nothing."""
+    s = sorted(values)
+    if not s:
+        return None
+    mid = len(s) // 2
+    return s[mid] if len(s) % 2 else (s[mid - 1] + s[mid]) / 2
 
 
 # ------------------------------------------------------------------------------------------------- adb (pull)
@@ -431,6 +469,74 @@ def steps_in(event):
     return m.get("steps") if m else None
 
 
+def probe_number(text, whole):
+    """A number as the app writes it ('58', '6.1'; nine digits at most before the point) -> int or float.
+    Anything else (a word, a sign, 'NaN', nothing) -> None, never an error."""
+    if not re.fullmatch(r"[0-9]{1,9}" if whole else r"[0-9]{1,9}([.][0-9]+)?", text):
+        return None
+    return int(text) if whole else float(text)
+
+
+def parse_probe(s):
+    """A speed_probe's trace.motion (core/SpeedProbe.kt describe()) -> dict. None (no field) -> None.
+    'fixes=58;first=1.2s;first_speed=2.3s;speed_n=56;median=6.1;max=9.8;fast=31s;acc=5.4;sacc=0.4;dist=312;span=57s;speeds=-,0.3,1.2'
+    `fixes`, `speed_n`, `fast`, `dist` and `span` are ints, the rest floats (seconds lose their 's'); `speeds` is the
+    per-second list, None for a second without a speed ('-'). A key the app left out is absent. A value that does
+    not read is left out without an error (for `speeds`: the whole list), and so is a key this tool does not know."""
+    if not isinstance(s, str):
+        return None
+    d = {}
+    for part in s.split(";"):
+        k, _, v = part.partition("=")
+        if k == "speeds":
+            cells = v.split(",") if v else []  # a window cut short at once covers no second: an empty list
+            speeds = [None if c == "-" else probe_number(c, False) for c in cells]
+            if all(c == "-" or x is not None for c, x in zip(cells, speeds)):
+                d[k] = speeds
+        elif k in PROBE_COLUMNS:
+            number = probe_number(v[:-1] if k in PROBE_SECONDS and v.endswith("s") else v, k in PROBE_WHOLE)
+            if number is not None:
+                d[k] = number
+    return d
+
+
+def probe_of(records):
+    """What the speed_probe records of one OS event (in time order) come to: (outcome, numbers). The record that
+    closed the window (finished / no_fix / interrupted; the last one, should there be several) gives both. Without
+    one the outcome is the latest record's (`refused`, or `started` for a window that never reported back) and
+    there are no numbers."""
+    ends = [e for e in records if e.get("outcome") in PROBE_ENDS]
+    if ends:
+        return ends[-1].get("outcome"), parse_probe(tr(ends[-1]).get("motion")) or {}
+    return (records[-1].get("outcome") if records else None), {}
+
+
+def parse_wait(s):
+    """A speed_wait's trace.motion (core/GpsSpeed.kt speedWaitLine()) -> dict. None (no field) -> None.
+    'speed=6.14;sacc=0.42;waited=3.2s' when a speed came, 'waited=10.0s' when none did in time: all floats, `waited`
+    (seconds) without its 's'. A key the app left out is absent (`sacc` when the GPS gave no error, `speed` and `sacc`
+    after a timeout). A value that does not read is left out without an error, and so is a key this tool does not know."""
+    if not isinstance(s, str):
+        return None
+    d = {}
+    for part in s.split(";"):
+        k, _, v = part.partition("=")
+        if k in WAIT_COLUMNS:
+            number = probe_number(v[:-1] if k == "waited" and v.endswith("s") else v, False)
+            if number is not None:
+                d[k] = number
+    return d
+
+
+def wait_of(records):
+    """What the speed_wait records of one OS event (in time order) come to: (outcome, numbers), both from the last
+    record. An OS event is worked on once per registration attempt, and each of those workers waits and writes a line
+    of its own. Without a record there is no outcome and no number."""
+    if not records:
+        return None, {}
+    return records[-1].get("outcome"), parse_wait(tr(records[-1]).get("motion")) or {}
+
+
 def reading_classes(variant, motion):
     """(steps_class, activity_class). A reading the version does not use is 'n/a'; no motion field at all is 'no_field'."""
     if motion is None:
@@ -560,6 +666,8 @@ def build_entries(events, offset_h=9):
     """One row per (OS event, region) geofence ENTER, plus the hold episodes and a few counters."""
     log_end = events[-1]["timeMs"] if events else 0
     worker_start = {}
+    probes = defaultdict(list)  # OS event id -> its speed_probe records, in time order
+    waits = defaultdict(list)   # OS event id -> its speed_wait records, in time order
     chain = defaultdict(list)
     reg_times, reg_reasons = defaultdict(list), defaultdict(list)  # region id -> its successful registrations, in time order
     enters, other_received = [], Counter()
@@ -576,10 +684,16 @@ def build_entries(events, offset_h=9):
                 other_received["refresh_enter" if (e.get("outcome") == "enter") else str(e.get("outcome"))] += 1
         elif t == "worker_start" and e.get("outcome") == "geofence" and trc.get("eventId"):
             worker_start.setdefault(trc["eventId"], e["timeMs"])
-        elif t in ("vehicle_hold", "vehicle_recheck", "vehicle_settled", "vehicle_discarded",
+        elif t == "speed_probe" and trc.get("eventId"):
+            probes[trc["eventId"]].append(e)
+        elif t == "speed_wait" and trc.get("eventId"):
+            waits[trc["eventId"]].append(e)
+        elif t in ("vehicle_hold", "vehicle_recheck", "vehicle_settled", "vehicle_discarded", "hold_skipped",
                    "notification_request", "notification_suppressed", "notification_result"):
             chain[key_of(e)].append(e)
 
+    probe_by_event = {eid: probe_of(records) for eid, records in probes.items()}
+    wait_by_event = {eid: wait_of(records) for eid, records in waits.items()}
     episodes, stray = build_episodes(events)
     ep_of_hold = {}
     for i, ep in enumerate(episodes, 1):
@@ -600,6 +714,9 @@ def build_entries(events, offset_h=9):
         base = next(((steps_in(h), h["timeMs"]) for h in ep["holds"] if steps_in(h) is not None), (None, None))
         first = ep["rechecks"][0] if ep["rechecks"] else None
         ep["steps_per_min"] = step_rate(base[0], base[1], steps_in(first), first["timeMs"]) if first else None
+        # How long after the first hold the first look came, and whether the one-minute service or the worker did it.
+        ep["first_check_s"] = round((first["timeMs"] - ep["since"]) / 1000, 1) if first else None
+        ep["first_check_by"] = ("service" if tr(first).get("workerId") == STEP_SERVICE_ID else "worker") if first else None
         # Would the app have used that rate (core/Pending.kt stepRate)? Walking steps (10 a minute or more) always;
         # fewer only when the counter was kept on for the whole window (the recheck says for how long: `counting`)
         # and the window is short enough. Logs from before the step fix never say so.
@@ -631,9 +748,10 @@ def build_entries(events, offset_h=9):
         loc = tr(e).get("location") or {}
         ch = chain.get(key, [])
         holds = [x for x in ch if x["type"] == "vehicle_hold"]
+        skipped = [x for x in ch if x["type"] == "hold_skipped"]
         notifs = [x for x in ch if x["type"].startswith("notification_")]
         flags = []
-        src = holds[0] if holds else next((x for x in notifs if x["type"] != "notification_result"), None)
+        src = holds[0] if holds else skipped[0] if skipped else next((x for x in notifs if x["type"] != "notification_result"), None)
         variant = tr(src).get("variant") if src else None
         motion_raw = tr(src).get("motion") if src else None
         motion = parse_motion(motion_raw)
@@ -646,6 +764,12 @@ def build_entries(events, offset_h=9):
                    variant=variant, received_ms=e["timeMs"], fix_ms=loc.get("timeMs"), worker_start_ms=worker_start.get(eid),
                    speed_mps=loc.get("speedMps"), accuracy_m=loc.get("accuracyM"), motion=motion_raw,
                    steps_class=sc, activity_class=ac, _eid=eid, _rid=rid, _group=group_of(rid))
+        # What the GPS gave in the minute after this OS event (speed_probe): one window, the same on each of its regions.
+        probe_outcome, probe = probe_by_event.get(eid, (None, {}))
+        row.update(probe_outcome=probe_outcome, **{col: probe.get(k) for k, col in PROBE_COLUMNS.items()})
+        # The GPS speed this OS event's decision waited for (speed_wait): one per OS event as well, on each of its regions.
+        wait_outcome, wait = wait_by_event.get(eid, (None, {}))
+        row.update(wait_outcome=wait_outcome, **{col: wait.get(k) for k, col in WAIT_COLUMNS.items()})
         times = reg_times.get(rid, [])
         i = bisect.bisect_right(times, e["timeMs"])
         if i:
@@ -666,6 +790,7 @@ def build_entries(events, offset_h=9):
             chain_keys = {key_of(x) for x in ep["rechecks"]} | ({key_of(ep["closing"])} if ep["closing"] else set())
             row.update(decision_path=ep["path"], hold_reason=holds[0].get("outcome"), episode=ep["label"],
                        episode_holds=len(ep["holds"]), episode_rechecks=sum(1 for r in ep["rechecks"] if r.get("outcome") == "recheck"),
+                       first_check_s=ep["first_check_s"], first_check_by=ep["first_check_by"],
                        steps_per_min=None if ep["steps_per_min"] is None else round(ep["steps_per_min"], 1),
                        steps_trusted=ep["steps_trusted"],
                        fold="folded" if len(ep["holds"]) > 1 and key not in chain_keys else "own")
@@ -685,6 +810,13 @@ def build_entries(events, offset_h=9):
                 limit_src = None
             if any(tr(r).get("variant") not in (None, variant) for r in ep["rechecks"]):
                 flags.append("variant_changed")
+        elif skipped:
+            # A slow arrival whose alert could not go out anyway: no hold and no step check, so motion was not judged.
+            row.update(decision_path="HOLD_SKIPPED", decided_ms=skipped[0]["timeMs"])
+            row["delivery"], row["delivery_reason"] = delivery_of(notifs)
+            if row["delivery"] == "none":
+                row["delivery"], row["delivery_reason"] = "suppressed", skipped[0].get("outcome")
+            limit_src = next((n for n in notifs if n.get("limit")), None)
         elif notifs:
             decisions = [n for n in notifs if n["type"] != "notification_result"]
             row.update(decision_path="ALERT_NOW", decided_ms=decisions[0]["timeMs"] if decisions else notifs[0]["timeMs"])
@@ -1031,11 +1163,81 @@ def summarize(events, bad, entries, episodes, extras, motion_rows, merge_info, d
         f"(분당 10보 이상 {sum(1 for ep in trusted if ep['steps_per_min'] >= STEP_WALK_PER_MIN)}개, "
         f"센서를 켜 둔 채 2분 이내에 잰 10보 미만 {sum(1 for ep in trusted if ep['steps_per_min'] < STEP_WALK_PER_MIN)}개). "
         "나머지는 걸음을 모르는 것으로 보고 위치로 판단한다. `counting=`이 없는 기록은 걸음 수 수정 전 빌드다.")
-    probes = [e for e in events if e["type"] == "step_probe"]
+    probes = [e for e in events if e["type"] == "step_probe" and tr(e).get("reason") != "service"]
     if probes:
         counted = [parse_motion(tr(e).get("motion")) or {} for e in probes if e.get("outcome") == "counted"]
         add("- 걸음 센서 시험(개발자 설정): " + ", ".join(f"{o} {c}번" for o, c in sorted(Counter(e.get("outcome") for e in probes).items(), key=str))
             + (". 센 걸음/구간: " + ", ".join(f"{m.get('counted')}걸음/{m.get('window')}초" for m in counted[-10:]) if counted else ""))
+    add("")
+
+    # 7-1. the one-minute step check
+    add("### 1분 걸음 확인 (걸음 수 방식의 첫 재확인)")
+    add("")
+    add(f"느리거나 속도를 모르는 진입은 {STEP_CHECK_DELAY_MS // 1000}초 뒤에 걸음 수를 다시 읽는다. "
+        "`service`는 1분 확인 서비스(포그라운드 서비스)가 한 재확인, `worker`는 예약 작업이 한 재확인이다. 서비스가 없던 빌드의 기록은 모두 `worker`다.")
+    add("")
+    step_eps = [ep for ep in episodes if ep["holds"][0].get("outcome") == "step_check" and ep["first_check_s"] is not None]
+    rows = []
+    for by in ("service", "worker"):
+        waits = sorted(ep["first_check_s"] for ep in step_eps if ep["first_check_by"] == by)
+        if waits:
+            rows.append([by, len(waits), sum(1 for w in waits if w <= 90), waits[0], waits[len(waits) // 2], waits[-1]])
+    if rows:
+        add(md_table(["첫 재확인을 한 쪽", "묶음 수", "90초 안", "가장 빠름(초)", "가운데(초)", "가장 늦음(초)"], rows))
+    else:
+        add("- 걸음 확인으로 보류된 뒤 재확인까지 간 묶음이 없음")
+    add("")
+    service = Counter(e.get("outcome") for e in events if e["type"] == "step_service")
+    add("- 1분 확인 서비스: " + (", ".join(f"{o} {c}번" for o, c in sorted(service.items(), key=str)) if service else "기록 없음")
+        + " (`started` 시작, `refused` 안드로이드가 시작을 막음, `finished` 스스로 끝남, `timeout` 제한 시간에 걸림, `failed` 오류)")
+    skipped_reasons = Counter(e.get("outcome") for e in events if e["type"] == "hold_skipped")
+    add("- 알림이 나갈 수 없어 걸음 확인을 생략한 진입: " + (", ".join(f"{o} {c}건" for o, c in sorted(skipped_reasons.items(), key=str)) if skipped_reasons else "없음"))
+    service_probes = [e for e in events if e["type"] == "step_probe" and tr(e).get("reason") == "service"]
+    if service_probes:
+        parsed = [(e.get("outcome"), parse_motion(tr(e).get("motion")) or {}) for e in service_probes]
+        add("- 1분 확인 시험(개발자 설정): " + ", ".join(f"{o} {c}번" for o, c in sorted(Counter(o for o, _ in parsed).items(), key=str))
+            + ". 확인까지 걸린 시간/센 걸음: "
+            + ", ".join(f"{m.get('window')}초/{m.get('counted') if m.get('counted') is not None else '-'}걸음" for _, m in parsed[-10:]))
+    add("")
+
+    # 7-2. the GPS in the minute after an entry (speed_probe), and the speed from it that an entry's decision waited
+    # for (speed_wait). Windows are counted per record: a window belongs to an OS event, and the entry rows repeat an
+    # OS event once per region. Waits are counted per OS event. Counts and medians only: nothing is judged here.
+    add("### 진입 뒤 GPS 속도 기록")
+    add("")
+    add(f'디버그 빌드는 개발자 설정의 "진입 때 GPS 속도 기록"이 켜져 있으면 진입 직후 {SPEED_PROBE_WINDOW_MS // 1000}초 동안 GPS를 받아 '
+        "요약을 남긴다(`speed_probe`). 이 구간(창)은 OS 이벤트 하나에 하나다. 진입 줄은 지점 수만큼 있으므로 여기서는 기록 단위로 센다. "
+        f'개발자 설정의 "GPS 속도로 판단"이 켜져 있으면 진입 판단이 이 속도를 최대 {ENTRY_SPEED_WAIT_MS // 1000}초 기다렸다가 쓴다(`speed_wait`).')
+    add("")
+    gps = [e for e in events if e["type"] == "speed_probe"]
+    gps_outcomes = Counter(e.get("outcome") for e in gps)
+    add("- 속도 기록: " + (", ".join(f"{o} {c}번" for o, c in sorted(gps_outcomes.items(), key=str)) if gps_outcomes else "기록 없음")
+        + f" (`started` 창 시작, `finished` 위치를 받고 끝남, `no_fix` {SPEED_PROBE_WINDOW_MS // 1000}초 동안 위치 0개, "
+          "`interrupted` 중간에 끊김, `refused` 시작하지 못함)")
+    if gps:
+        gps_ends = [e for e in gps if e.get("outcome") in PROBE_ENDS]
+        ended_ids = {tr(e).get("eventId") for e in gps_ends}
+        unfinished = sum(1 for e in gps if e.get("outcome") == "started" and tr(e).get("eventId") not in ended_ids)
+        add(f"- 끝 기록(`finished`·`no_fix`·`interrupted`)이 없는 `started`: {unfinished}번 (프로세스가 죽었거나, 기록이 끝날 때 아직 재는 중이던 창)")
+        numbers = [parse_probe(tr(e).get("motion")) or {} for e in gps_ends]
+        add(f"- 끝 기록 {len(numbers)}개 중 속도가 한 번이라도 있던 창: {sum(1 for m in numbers if m.get('speed_n', 0) > 0)}개")
+        until = {k: [m[k] for m in numbers if k in m] for k in ("first", "first_speed")}  # seconds, where the record has it
+        mid = {k: f"{round(median(v), 2)}초(창 {len(v)}개)" if v else "없음" for k, v in until.items()}
+        add(f"- 첫 위치까지 걸린 시간의 중앙값: {mid['first']}, 속도가 있는 첫 위치까지: {mid['first_speed']}")
+    # The speed an entry's decision waited for (speed_wait). One wait per OS event: its last line (wait_of).
+    wait_records = defaultdict(list)
+    for e in events:
+        if e["type"] == "speed_wait":
+            wait_records[tr(e).get("eventId") or e["_n"]].append(e)  # a line without an event id counts by itself
+    speed_waits = [wait_of(records) for records in wait_records.values()]
+    wait_outcomes = Counter(outcome for outcome, _ in speed_waits)
+    wait_line = ("- 속도 기다림: " + (", ".join(f"{o} {c}번" for o, c in sorted(wait_outcomes.items(), key=str)) if wait_outcomes else "기록 없음")
+                 + " (`got` 속도를 받음, `timeout` 받지 못하고 끝남. OS 이벤트 단위로 센다: 한 이벤트에 `speed_wait` 줄이 여럿이면 마지막 줄만 센다)")
+    if speed_waits:
+        got = [m["waited"] for outcome, m in speed_waits if outcome == "got" and "waited" in m]
+        wait_line += (". `got`의 `waited`(진입을 받고 속도를 얻기까지 걸린 시간) 중앙값: "
+                      + (f"{round(median(got), 2)}초({len(got)}번)" if got else "없음") + f", `timeout`: {wait_outcomes['timeout']}번")
+    add(wait_line)
     add("")
 
     # 8. delivery

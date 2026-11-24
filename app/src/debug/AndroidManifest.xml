@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Debug builds only: the GPS speed probe after a geofence entry (geofence/SpeedProbeService.kt). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <application>
+        <service
+            android:name="com.capstone.snapspot.geofence.SpeedProbeService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+    </application>
+</manifest>

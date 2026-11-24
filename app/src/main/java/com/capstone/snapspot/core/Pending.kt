@@ -46,6 +46,11 @@ data class PendingAlert(
     val stepBase: Long? = null,
     /** When [stepBase] was read (ms). */
     val stepAt: Long? = null,
+    /**
+     * When this hold's first step check is due (ms): [STEP_CHECK_DELAY_MS] after a slow arrival. Null when no such
+     * check is waiting: the hold was made by speed or by the OS state, or the check has been done.
+     */
+    val stepCheckAt: Long? = null,
 )
 
 enum class PendingDecision { ALERT, RECHECK, DROP }
@@ -161,9 +166,61 @@ fun decideByPosition(p: PendingAlert, fix: Fix?, onScreen: Boolean, onFoot: Bool
 fun mergePending(list: List<PendingAlert>, p: PendingAlert): List<PendingAlert> {
     val old = list.firstOrNull { it.group == p.group } ?: return list + p
     if (p.since - old.since > PENDING_MAX_MS) return list.map { if (it.group == p.group) p else it }
-    // Same hold: the first start, and the step window that is already running.
-    val merged = p.copy(since = minOf(old.since, p.since), stepBase = old.stepBase ?: p.stepBase, stepAt = old.stepAt ?: p.stepAt)
+    val since = minOf(old.since, p.since)
+    // Same hold: the first start, and the step window that is already running. Only when that window's first check is
+    // over (or it never had one) and this arrival asks for a check does its own minute start here.
+    val merged = if (old.stepCheckAt == null && p.stepCheckAt != null) p.copy(since = since)
+    else p.copy(since = since, stepBase = old.stepBase ?: p.stepBase, stepAt = old.stepAt ?: p.stepAt, stepCheckAt = old.stepCheckAt)
     return list.map { if (it.group == p.group) merged else it }
+}
+
+/**
+ * Whether a held alert can be looked at now. Its first step check waits for its own minute, and after that a step
+ * window under [STEP_MIN_WINDOW_MS] says nothing yet. Looking anyway would leave the position to decide alone, which
+ * is how a bus passenger held seconds ago got an alert from another hold's check. A hold past its 30 minutes is
+ * always looked at, so that it is dropped.
+ */
+fun readyForRecheck(p: PendingAlert, now: Long): Boolean = when {
+    now - p.since > PENDING_MAX_MS -> true
+    p.stepCheckAt != null -> now >= p.stepCheckAt
+    p.stepAt != null -> now - p.stepAt >= STEP_MIN_WINDOW_MS
+    else -> true
+}
+
+/**
+ * How long until the held alerts are worth looking at again: until the earliest first step check that is still
+ * waiting, and at most [RECHECK_DELAY_MS]. Null when nothing is held.
+ */
+fun nextRecheckDelayMs(held: List<PendingAlert>, now: Long): Long? {
+    if (held.isEmpty()) return null
+    val firstCheck = held.mapNotNull { it.stepCheckAt }.minOrNull() ?: return RECHECK_DELAY_MS
+    return (firstCheck - now).coerceIn(0L, RECHECK_DELAY_MS)
+}
+
+/** The reason `AlertService` gives while the app is open: its alerts wait for the app to close. */
+const val BLOCKED_ON_SCREEN = "app_on_screen"
+
+/** What a slow arrival does once steps can be counted. */
+enum class StepCheckPlan {
+    /** No alert could go out anyway: no hold, no check. */
+    SKIP,
+    /** Hold and let the scheduled recheck look; nothing needs to keep the app awake. */
+    HOLD,
+    /** Hold and keep the app awake for the minute, so the check runs on time with the counter on. */
+    HOLD_AWAKE,
+}
+
+/**
+ * `blocked`: why an alert for this place could not go out right now, or null when it could
+ * (`AlertService.blockedReason`). A step check that cannot end in an alert is skipped: it would only put the
+ * "checking" notification on the screen for nothing. The open app is the exception: its alert waits for the app to
+ * close, and the open app keeps the counter on by itself. `evenIfBlocked`: the debug build measures every arrival.
+ */
+fun stepCheckPlan(blocked: String?, evenIfBlocked: Boolean): StepCheckPlan = when {
+    blocked == null -> StepCheckPlan.HOLD_AWAKE
+    blocked == BLOCKED_ON_SCREEN -> StepCheckPlan.HOLD
+    evenIfBlocked -> StepCheckPlan.HOLD_AWAKE
+    else -> StepCheckPlan.SKIP
 }
 
 /** A position with the time it was seen (ms), for working out a speed when a fix carried none. */
