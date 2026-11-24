@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -92,13 +93,16 @@ internal const val GAP_HOURS_EXPLANATION =
  * version. Each one is folded to its title and the value now; tapping the title unfolds the rest.
  */
 @Composable
-fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onFix: (DeviceFix) -> Unit) {
+fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
     val settings by vm.settings.collectAsState()
     val muted by vm.muted.collectAsState()
-    val dislikes by vm.dislikes.collectAsState()
+    val stored by vm.dislikes.collectAsState()
     val device by vm.device.collectAsState()
+    val ctx = LocalContext.current
     val now = minuteClock()
     val pause = alertPauseState(settings.alertsPausedUntil, now)
+    // By the screen's clock, so one that runs out while the app stays open goes too.
+    val dislikes = shownDislikes(stored, now)
     // Permissions are changed in the phone's settings: read them again on the way back.
     LifecycleResumeEffect(Unit) {
         vm.refreshDevice()
@@ -145,7 +149,7 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit, onFix: (DeviceFix)
             }
             SettingSection("별로예요 기록", countValue(dislikes.size)) { DislikeBody(dislikes, now, vm::removeDislike, vm::clearDislikes) }
             SettingSection("휴대폰 상태", deviceSummary(device), urgent = device.any { it.level == CheckLevel.BLOCKED }) {
-                device.forEach { DeviceRow(it, onFix) }
+                device.forEach { DeviceRow(it) { fix -> openFix(ctx, fix) } }
             }
             Card {
                 Row(Modifier.fillMaxWidth().padding(SnapSpace.card), verticalAlignment = Alignment.CenterVertically) {

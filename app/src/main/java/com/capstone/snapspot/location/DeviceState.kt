@@ -12,6 +12,7 @@ import androidx.core.content.ContextCompat
 import com.capstone.snapspot.core.DeviceState
 import com.capstone.snapspot.geofence.hasBackgroundLocation
 import com.capstone.snapspot.geofence.hasFineLocation
+import com.capstone.snapspot.notify.alertChannelBlocked
 import com.capstone.snapspot.notify.notificationsAllowed
 
 /** Reads the permissions and phone settings alerts depend on. */
@@ -19,6 +20,7 @@ fun readDeviceState(ctx: Context): DeviceState {
     val location = ctx.getSystemService(LocationManager::class.java)
     return DeviceState(
         notifications = notificationsAllowed(ctx),
+        alertChannel = !alertChannelBlocked(ctx),
         fineLocation = hasFineLocation(ctx),
         backgroundLocation = hasBackgroundLocation(ctx),
         networkLocation = runCatching { location.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(true),

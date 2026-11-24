@@ -160,6 +160,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     val mutedBranchIds: StateFlow<Set<String>> = c.settings.state.map { it.mutedBranchIds }.distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, c.settings.state.value.mutedBranchIds)
 
+    /** Alerts are resting until then (core/AlertPause.kt); null = on. */
+    val alertsPausedUntil: StateFlow<Long?> = c.settings.state.map { it.alertsPausedUntil }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, c.settings.state.value.alertsPausedUntil)
+
     private val _perms = MutableStateFlow(Perms())
     val perms: StateFlow<Perms> = _perms.asStateFlow()
     private val _sync = MutableStateFlow<SyncResult?>(null)
@@ -396,6 +400,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             .debounce(1_000)
             .collectLatest { (at, list) ->
                 if (list.size < MIN_TASTE_SAVES) {
+                    // Also forgets the last answer, or taking a dislike back would bring its places back.
+                    tastePool = null
                     _suggestions.value = emptyList()
                     return@collectLatest
                 }
@@ -421,6 +427,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     } catch (e: Exception) {
                         Log.w("SnapSpot", "taste suggestions failed (try ${attempt + 1})", e)
                         // The old list was for where the user was before; distances would be wrong.
+                        tastePool = null
                         _suggestions.value = emptyList()
                     }
                     delay(SUGGEST_RETRY_MS)

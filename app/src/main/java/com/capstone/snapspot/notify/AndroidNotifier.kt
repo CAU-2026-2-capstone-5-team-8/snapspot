@@ -33,23 +33,24 @@ fun notificationsAllowed(ctx: Context): Boolean =
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
         NotificationManagerCompat.from(ctx).areNotificationsEnabled()
 
+/** The alert channel, or the group it is in, is switched off while the app's notifications stay on. */
+fun alertChannelBlocked(ctx: Context): Boolean {
+    val manager = ctx.getSystemService(NotificationManager::class.java)
+    val channel = manager.getNotificationChannel(CHANNEL_ID) ?: return false
+    if (channel.importance == NotificationManager.IMPORTANCE_NONE) return true
+    return Build.VERSION.SDK_INT >= 28 && channel.group?.let { manager.getNotificationChannelGroup(it)?.isBlocked } == true
+}
+
 class AndroidNotifier(private val ctx: Context) : Notifier {
     override fun show(id: Int, title: String, body: String, deepLink: String): PostResult = try {
         ensureChannel(ctx)
         if (!notificationsAllowed(ctx)) PostResult.PERMISSION_BLOCKED
-        else if (channelBlocked()) PostResult.CHANNEL_BLOCKED
+        else if (alertChannelBlocked(ctx)) PostResult.CHANNEL_BLOCKED
         else post(id, title, body, deepLink)
     } catch (_: SecurityException) {
         PostResult.PERMISSION_BLOCKED
     } catch (_: Exception) {
         PostResult.FAILED
-    }
-
-    private fun channelBlocked(): Boolean {
-        val manager = ctx.getSystemService(NotificationManager::class.java)
-        val channel = manager.getNotificationChannel(CHANNEL_ID) ?: return false
-        if (channel.importance == NotificationManager.IMPORTANCE_NONE) return true
-        return Build.VERSION.SDK_INT >= 28 && channel.group?.let { manager.getNotificationChannelGroup(it)?.isBlocked } == true
     }
 
     private fun post(id: Int, title: String, body: String, deepLink: String): PostResult {

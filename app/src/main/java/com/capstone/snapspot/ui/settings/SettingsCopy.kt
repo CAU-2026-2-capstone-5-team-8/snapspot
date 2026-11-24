@@ -6,6 +6,7 @@ import com.capstone.snapspot.core.AlertPauseState
 import com.capstone.snapspot.core.DISLIKE_DAYS
 import com.capstone.snapspot.core.DeviceFix
 import com.capstone.snapspot.core.TasteDislike
+import com.capstone.snapspot.core.recentDislikes
 import java.time.Instant
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
@@ -28,6 +29,9 @@ internal fun pauseValue(s: AlertPauseState): String = when (s.mode) {
 }
 
 internal fun countValue(n: Int): String = if (n == 0) "없음" else "${n}곳"
+
+/** The "별로예요" taps that still count at [now], newest first. */
+internal fun shownDislikes(all: List<TasteDislike>, now: Long): List<TasteDislike> = recentDislikes(all, now).sortedByDescending { it.at }
 
 /** The place's name; a record from before names were kept says its kind only. */
 internal fun dislikeTitle(d: TasteDislike): String = d.name.ifBlank { "이름을 모르는 곳" }

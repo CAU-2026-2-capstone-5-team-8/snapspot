@@ -1,5 +1,6 @@
 package com.capstone.snapspot.ui.home
 
+import com.capstone.snapspot.core.AlertMode
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.distanceMeters
 import com.capstone.snapspot.core.formatDistance
@@ -114,3 +115,12 @@ const val TASTE_DISLIKE = "별로예요, 다른 곳 보기"
 
 /** A suggestion's second line: its category ("디저트카페"), never a score. */
 fun suggestionMeta(s: Suggestion): String = s.category.ifBlank { "장소" }
+
+/** The chip on the map: whether alerts can come, are resting, and how many places are registered. */
+fun watchChipText(on: Boolean, registered: Boolean, watching: Int, pause: AlertMode): String = when {
+    !on -> "알림 꺼짐 ›"
+    pause == AlertMode.OFF -> "알림 꺼 둠 ›"
+    pause == AlertMode.PAUSED -> "알림 쉬는 중 ›"
+    registered -> "등록 ${watching}곳 ›"
+    else -> "등록 확인 필요 ›"
+}

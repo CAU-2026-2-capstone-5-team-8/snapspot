@@ -1,6 +1,7 @@
 package com.capstone.snapspot.ui.settings
 
 import com.capstone.snapspot.core.ALERTS_OFF
+import com.capstone.snapspot.core.DISLIKE_DAYS
 import com.capstone.snapspot.core.TasteDislike
 import com.capstone.snapspot.core.alertPauseState
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -41,5 +42,12 @@ class SettingsCopyTest {
     fun `counts read as places`() {
         assertEquals("없음", countValue(0))
         assertEquals("3곳", countValue(3))
+    }
+
+    @Test
+    fun `a dislike leaves the list when its days run out, without being written again`() {
+        val list = listOf(TasteDislike("old", "", now - DISLIKE_DAYS * day), TasteDislike("new", "", now - day))
+        assertEquals(listOf("new", "old"), shownDislikes(list, now).map { it.kakaoId })
+        assertEquals(listOf("new"), shownDislikes(list, now + 1).map { it.kakaoId })
     }
 }

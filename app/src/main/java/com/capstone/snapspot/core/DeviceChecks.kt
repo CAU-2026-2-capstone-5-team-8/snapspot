@@ -3,6 +3,8 @@ package com.capstone.snapspot.core
 /** What the phone allows right now, as the settings screen needs it (read by location/DeviceState.kt). */
 data class DeviceState(
     val notifications: Boolean,
+    /** The "근처 저장 장소 알림" channel; it can be off while the app's notifications are on. */
+    val alertChannel: Boolean,
     val fineLocation: Boolean,
     val backgroundLocation: Boolean,
     /** Android "Google Location Accuracy"; when it is off, the OS drops every geofence. */
@@ -29,8 +31,11 @@ data class DeviceCheck(val label: String, val value: String, val level: CheckLev
 
 /** The phone's state as rows, most important first. */
 fun deviceChecks(s: DeviceState): List<DeviceCheck> = listOf(
-    if (s.notifications) DeviceCheck("알림", "허용", CheckLevel.OK)
-    else DeviceCheck("알림", "꺼짐", CheckLevel.BLOCKED, "알림을 받으려면 켜 주세요.", DeviceFix.NOTIFICATIONS),
+    when {
+        !s.notifications -> DeviceCheck("알림", "꺼짐", CheckLevel.BLOCKED, "알림을 받으려면 켜 주세요.", DeviceFix.NOTIFICATIONS)
+        !s.alertChannel -> DeviceCheck("알림", "근처 알림 꺼짐", CheckLevel.BLOCKED, "알림 설정에서 \"근처 저장 장소 알림\"을 켜 주세요.", DeviceFix.NOTIFICATIONS)
+        else -> DeviceCheck("알림", "허용", CheckLevel.OK)
+    },
     when {
         s.fineLocation && s.backgroundLocation -> DeviceCheck("위치", "항상 허용", CheckLevel.OK)
         s.fineLocation -> DeviceCheck("위치", "앱 사용 중에만", CheckLevel.BLOCKED, "앱을 닫아도 알림을 받으려면 \"항상 허용\"이 필요해요.", DeviceFix.APP_PERMISSIONS)

@@ -13,7 +13,6 @@ import com.capstone.snapspot.core.REGION_HOURS_DEFAULT
 import com.capstone.snapspot.core.TasteDislike
 import com.capstone.snapspot.core.deviceChecks
 import com.capstone.snapspot.core.mutedItems
-import com.capstone.snapspot.core.recentDislikes
 import com.capstone.snapspot.data.Settings
 import com.capstone.snapspot.location.readDeviceState
 import com.capstone.snapspot.ui.widget.setAlertPause
@@ -22,7 +21,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -40,10 +38,8 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    /** "별로예요" taps that still count, newest first. */
+    /** Every stored "별로예요" tap; the screen shows the ones that still count ([shownDislikes]). */
     val dislikes: StateFlow<List<TasteDislike>> = c.tasteDislikes.state
-        .map { list -> recentDislikes(list, System.currentTimeMillis()).sortedByDescending { it.at } }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _device = MutableStateFlow<List<DeviceCheck>>(emptyList())
     val device: StateFlow<List<DeviceCheck>> = _device.asStateFlow()

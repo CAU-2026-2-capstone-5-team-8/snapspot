@@ -1,5 +1,6 @@
 package com.capstone.snapspot.ui.home
 
+import com.capstone.snapspot.core.AlertMode
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.NOW
 import com.capstone.snapspot.core.coupon
@@ -119,5 +120,14 @@ class HomeCopyTest {
     fun `the brand and branch switch labels carry the name`() {
         assertEquals("스타벅스 알림 받기", couponAlertSwitch("스타벅스"))
         assertEquals("강남점 알림 받기", branchAlertLabel("강남점"))
+    }
+
+    @Test
+    fun `the map chip says when alerts are resting, unless they cannot come at all`() {
+        assertEquals("등록 6곳 ›", watchChipText(on = true, registered = true, watching = 6, pause = AlertMode.ON))
+        assertEquals("등록 확인 필요 ›", watchChipText(on = true, registered = false, watching = 0, pause = AlertMode.ON))
+        assertEquals("알림 쉬는 중 ›", watchChipText(on = true, registered = true, watching = 6, pause = AlertMode.PAUSED))
+        assertEquals("알림 꺼 둠 ›", watchChipText(on = true, registered = false, watching = 0, pause = AlertMode.OFF))
+        assertEquals("알림 꺼짐 ›", watchChipText(on = false, registered = true, watching = 6, pause = AlertMode.OFF))
     }
 }
