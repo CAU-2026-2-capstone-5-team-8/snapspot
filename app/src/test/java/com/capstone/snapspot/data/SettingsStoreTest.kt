@@ -202,6 +202,19 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun `a muted branch keeps its name until it is unmuted, also after a restart`() = runTest {
+        val store = SettingsStore(dir)
+        store.setBranchMuted("b|k|1", true, "스타벅스 성수역점")
+        store.setBranchMuted("b|k|2", true)
+        // Muted again where the plan no longer names it: the kept name stays.
+        store.setBranchMuted("b|k|1", true, null)
+        assertEquals(mapOf("b|k|1" to "스타벅스 성수역점"), SettingsStore(dir).state.value.mutedBranchNames)
+        store.setBranchMuted("b|k|1", false)
+        assertTrue(store.state.value.mutedBranchNames.isEmpty())
+        assertEquals(setOf("b|k|2"), store.state.value.mutedBranchIds)
+    }
+
+    @Test
     fun `muting the same brand or branch twice, or unmuting one never muted, changes nothing`() = runTest {
         val store = SettingsStore(dir)
         store.setBrandMuted("k1", true)

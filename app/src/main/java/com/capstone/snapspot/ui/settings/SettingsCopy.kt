@@ -1,0 +1,56 @@
+/** The settings screen's words, without Android. */
+package com.capstone.snapspot.ui.settings
+
+import com.capstone.snapspot.core.AlertMode
+import com.capstone.snapspot.core.AlertPauseState
+import com.capstone.snapspot.core.DISLIKE_DAYS
+import com.capstone.snapspot.core.DeviceFix
+import com.capstone.snapspot.core.TasteDislike
+import com.capstone.snapspot.core.recentDislikes
+import java.time.Instant
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+
+internal const val PAUSE_EXPLANATION =
+    "쉬는 동안에는 장소와 기프티콘 알림을 보내지 않아요. 알림 위젯에서도 바꿀 수 있어요."
+
+internal const val MUTED_EXPLANATION = "장소 카드와 기프티콘 화면에서 알림을 끈 곳이에요. 여기서 다시 켤 수 있어요."
+internal const val MUTED_EMPTY = "알림을 끈 곳이 없어요. 장소 카드나 기프티콘 화면에서 하나씩 끌 수 있어요."
+
+internal const val DISLIKE_EXPLANATION =
+    "추천에서 \"별로예요\"를 누른 곳이에요. ${DISLIKE_DAYS}일 동안 그곳과 비슷한 종류를 덜 추천해요. 되돌리면 추천에 바로 반영돼요."
+internal const val DISLIKE_EMPTY = "기록이 없어요. 추천 카드에서 \"별로예요\"를 누르면 여기에 모여요."
+
+/** The 알림 쉬기 section's one-line value. */
+internal fun pauseValue(s: AlertPauseState): String = when (s.mode) {
+    AlertMode.ON -> "알림 받는 중"
+    AlertMode.OFF -> "꺼 둠"
+    AlertMode.PAUSED -> s.caption.orEmpty()
+}
+
+internal fun countValue(n: Int): String = if (n == 0) "없음" else "${n}곳"
+
+/** The "별로예요" taps that still count at [now], newest first. */
+internal fun shownDislikes(all: List<TasteDislike>, now: Long): List<TasteDislike> = recentDislikes(all, now).sortedByDescending { it.at }
+
+/** The place's name; a record from before names were kept says its kind only. */
+internal fun dislikeTitle(d: TasteDislike): String = d.name.ifBlank { "이름을 모르는 곳" }
+
+/** "디저트카페 · 어제". */
+internal fun dislikeMeta(d: TasteDislike, now: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+    val kind = d.path.split(">").last().trim()
+    val days = ChronoUnit.DAYS.between(Instant.ofEpochMilli(d.at).atZone(zone).toLocalDate(), Instant.ofEpochMilli(now).atZone(zone).toLocalDate())
+    val ago = when {
+        days <= 0 -> "오늘"
+        days == 1L -> "어제"
+        else -> "${days}일 전"
+    }
+    return listOf(kind, ago).filter { it.isNotEmpty() }.joinToString(" · ")
+}
+
+internal fun fixLabel(fix: DeviceFix): String = when (fix) {
+    DeviceFix.APP_PERMISSIONS -> "앱 권한 열기"
+    DeviceFix.NOTIFICATIONS -> "알림 설정 열기"
+    DeviceFix.LOCATION_SOURCE -> "위치 설정 열기"
+    DeviceFix.POWER_SAVER -> "절전 모드 설정 열기"
+}

@@ -97,6 +97,8 @@ import com.capstone.snapspot.core.daysLeft
 import com.capstone.snapspot.core.distanceMeters
 import com.capstone.snapspot.core.hours
 import com.capstone.snapspot.core.MealWindow
+import com.capstone.snapspot.core.AlertMode
+import com.capstone.snapspot.core.alertPauseState
 import com.capstone.snapspot.core.isMeal
 import com.capstone.snapspot.core.legSeconds
 import com.capstone.snapspot.core.mealWindowAt
@@ -191,6 +193,7 @@ fun HomeScreen(
     val win by vm.window.collectAsState()
     val perms by vm.perms.collectAsState()
     val watching by vm.watching.collectAsState()
+    val pausedUntil by vm.alertsPausedUntil.collectAsState()
     val registration by vm.registration.collectAsState()
     val mutedIds by vm.mutedPlaceIds.collectAsState()
     val mutedBrands by vm.mutedBrandKeys.collectAsState()
@@ -502,7 +505,9 @@ fun HomeScreen(
                     }
                     Gap(8.dp)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        WatchChip(perms.alertsOn, registration.latest?.confirmed == true, watching, onStatus)
+                        val pause = alertPauseState(pausedUntil, clock).mode
+                        // Resting is undone in the settings; everything else is explained on the status screen.
+                        WatchChip(perms.alertsOn, registration.latest?.confirmed == true, watching, pause, if (perms.alertsOn && pause != AlertMode.ON) onSettings else onStatus)
                         Gap(8.dp)
                         FloatingChip(onClick = onSettings) {
                             Icon(Icons.Filled.Settings, contentDescription = "설정", tint = SnapColors.ink, modifier = Modifier.size(18.dp))
@@ -749,11 +754,11 @@ private fun BrandChips(choices: List<BrandChoice>, tones: Map<String, Int>, onTo
 }
 
 @Composable
-private fun WatchChip(on: Boolean, registered: Boolean, watching: Int, onClick: () -> Unit) {
+private fun WatchChip(on: Boolean, registered: Boolean, watching: Int, pause: AlertMode, onClick: () -> Unit) {
     FloatingChip(onClick = onClick) {
-        Dot(if (on && registered) SnapColors.limeDeep else SnapColors.urgent)
+        Dot(if (on && pause != AlertMode.ON) SnapColors.muted else if (on && registered) SnapColors.limeDeep else SnapColors.urgent)
         Gap(6.dp)
-        Text(if (!on) "알림 꺼짐 ›" else if (registered) "등록 ${watching}곳 ›" else "등록 확인 필요 ›", style = SnapType.label.copy(color = SnapColors.ink), maxLines = 1)
+        Text(watchChipText(on, registered, watching, pause), style = SnapType.label.copy(color = SnapColors.ink), maxLines = 1)
     }
 }
 

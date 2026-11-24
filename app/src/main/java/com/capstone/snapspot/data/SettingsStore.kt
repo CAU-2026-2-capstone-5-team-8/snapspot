@@ -37,6 +37,8 @@ data class Settings(
     val mutedBrandKeys: Set<String> = emptySet(),
     /** Geofence region ids ("b|<brandKey>|<kakaoId>") of single branches the user switched off (core/CouponMute.kt). Old files without it read as empty. */
     val mutedBranchIds: Set<String> = emptySet(),
+    /** Names of the branches in [mutedBranchIds], for the settings screen; ones switched off before this was kept have none. */
+    val mutedBranchNames: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -84,7 +86,15 @@ class SettingsStore(dir: File) {
     suspend fun setBrandMuted(key: String, muted: Boolean) =
         update { it.copy(mutedBrandKeys = if (muted) it.mutedBrandKeys + key else it.mutedBrandKeys - key) }
 
-    /** Switches coupon alerts of one branch off ([muted] true) or back on; [regionId] is its geofence region id. */
-    suspend fun setBranchMuted(regionId: String, muted: Boolean) =
-        update { it.copy(mutedBranchIds = if (muted) it.mutedBranchIds + regionId else it.mutedBranchIds - regionId) }
+    /**
+     * Switches coupon alerts of one branch off ([muted] true) or back on; [regionId] is its geofence region id.
+     * [name] is kept while it is off, so the settings screen can name it after it has left the alert plan.
+     */
+    suspend fun setBranchMuted(regionId: String, muted: Boolean, name: String? = null) = update {
+        if (!muted) it.copy(mutedBranchIds = it.mutedBranchIds - regionId, mutedBranchNames = it.mutedBranchNames - regionId)
+        else it.copy(
+            mutedBranchIds = it.mutedBranchIds + regionId,
+            mutedBranchNames = if (name.isNullOrBlank()) it.mutedBranchNames else it.mutedBranchNames + (regionId to name),
+        )
+    }
 }

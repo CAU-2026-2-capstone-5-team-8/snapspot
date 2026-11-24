@@ -62,9 +62,12 @@ fun tasteSlots(count: Int, limit: Int): List<Int> {
 /** A franchise save (a Starbucks the user saved): not a taste, since chains are what gifticons are for. */
 fun isFranchiseSave(s: TasteSave): Boolean = isFranchise(s.place.name, s.path)
 
-/** "별로예요" on a suggestion: the place and its Kakao path, and when. Kept on the phone for [DISLIKE_DAYS]. */
+/**
+ * "별로예요" on a suggestion: the place and its Kakao path, and when. Kept on the phone for [DISLIKE_DAYS].
+ * [name] is only for showing the record in the settings; ones written before it was kept read as blank.
+ */
 @Serializable
-data class TasteDislike(val kakaoId: String, val path: String, val at: Long)
+data class TasteDislike(val kakaoId: String, val path: String, val at: Long, val name: String = "")
 
 /** A dislike stops counting after this many days; tastes change. */
 const val DISLIKE_DAYS = 30
@@ -78,11 +81,16 @@ const val DISLIKED_KIND_STEP = 0.85
 /** A kind never drops below this share: disliking theaters a few times makes them rare, not banned. */
 const val DISLIKED_KIND_FLOOR = 0.5
 
+/** Dislikes younger than [DISLIKE_DAYS]. */
+fun recentDislikes(all: List<TasteDislike>, now: Long): List<TasteDislike> {
+    val cutoff = now - DISLIKE_DAYS * 24L * 3600 * 1000
+    return all.filter { it.at >= cutoff }
+}
+
 /** Dislikes still in force: younger than [DISLIKE_DAYS], and not of a place the user has since saved. */
 fun activeDislikes(all: List<TasteDislike>, saves: List<TasteSave>, now: Long): List<TasteDislike> {
     val saved = saves.mapNotNull { it.place.kakaoId }.toSet()
-    val cutoff = now - DISLIKE_DAYS * 24L * 3600 * 1000
-    return all.filter { it.at >= cutoff && it.kakaoId !in saved }
+    return recentDislikes(all, now).filter { it.kakaoId !in saved }
 }
 
 /** The share of its score a candidate keeps after the user's [dislikes]: 1 with none. */
