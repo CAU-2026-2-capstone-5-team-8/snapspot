@@ -7,6 +7,9 @@ import com.capstone.snapspot.core.KakaoDoc
 import com.capstone.snapspot.core.KakaoException
 import com.capstone.snapspot.core.NOW
 import com.capstone.snapspot.core.AddressDoc
+import com.capstone.snapspot.core.ShareRead
+import com.capstone.snapspot.core.SharedPlace
+import com.capstone.snapspot.core.toPlace
 import com.capstone.snapspot.core.KakaoApi
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -94,5 +97,51 @@ class AddLogicTest {
         val saved = buildPlace(draftOf(found).copy(name = "토요일에 갈 카페"), "p_1", NOW)!!
         assertEquals("p_1", savedAs(found, listOf(saved))?.id)
         assertNull(savedAs(found.copy(kakaoId = "78", name = "다른 곳"), listOf(saved)))
+    }
+
+    private val shared = ShareRead.Places(
+        listOf("1" to "대림창고", "2" to "어니언 성수", "3" to "누데이크").map { (id, name) ->
+            SharedPlace(name, "서울 성동구", "카페", 37.54 + id.toInt() * 0.001, 127.05, 200, null, id)
+        },
+        course = true,
+    )
+
+    @Test
+    fun `received places not saved yet start out picked`() {
+        val mine = shared.places[1].toPlace("mine", 0)
+        assertEquals(setOf(0, 2), sharedImport(shared, listOf(mine)).picked)
+        assertEquals(setOf(0), sharedImport(shared, listOf(mine)).toggle(2).picked)
+    }
+
+    @Test
+    fun `an import saves the picked places and keeps the received order, saved ones included`() {
+        val mine = shared.places[1].toPlace("mine", 0)
+        val plan = planImport(sharedImport(shared, listOf(mine)), listOf(mine), NOW)
+        assertEquals(listOf("대림창고", "누데이크"), plan.add.map { it.name })
+        assertEquals(listOf(plan.add[0].id, "mine", plan.add[1].id), plan.ids)
+        assertEquals(plan.add.size, plan.add.map { it.id }.toSet().size, "each one has its own id")
+    }
+
+    @Test
+    fun `places left out of an import are not saved`() {
+        val plan = planImport(sharedImport(shared, emptyList()).toggle(0).toggle(2), emptyList(), NOW)
+        assertEquals(listOf("어니언 성수"), plan.add.map { it.name })
+    }
+
+    @Test
+    fun `the same place twice in one code is saved once`() {
+        val twice = shared.copy(places = listOf(shared.places[0], shared.places[0].copy(name = "대림창고 갤러리")))
+        val plan = planImport(sharedImport(twice, emptyList()), emptyList(), NOW)
+        assertEquals(1, plan.add.size)
+        assertEquals(listOf(plan.add[0].id), plan.ids)
+    }
+
+    @Test
+    fun `a QR photo becomes places to confirm, or says why it cannot be read`() {
+        val photo = Draft(stage = Stage.READING, kind = "place", imageUri = "file:///qr.jpg")
+        assertEquals(3, photo.withShare(shared, emptyList()).shared?.places?.size)
+        val broken = photo.withShare(ShareRead.Broken, emptyList())
+        assertNull(broken.shared)
+        assertEquals("공유 QR을 읽지 못했어요\nQR이 잘렸거나 흐려요. 화면을 밝게 하고 다시 찍거나 이미지로 받아 주세요.", broken.readError)
     }
 }

@@ -85,6 +85,7 @@ fun AddScreen(
     vm: AddViewModel,
     onClose: () -> Unit,
     onSaved: (kind: String, id: String) -> Unit,
+    onImported: (ImportDone) -> Unit,
     onFinished: (summary: String) -> Unit,
     onOpenPlace: (String) -> Unit,
     onOpenCoupon: (String) -> Unit,
@@ -121,6 +122,14 @@ fun AddScreen(
         }
     }
 
+    fun import() = scope.launch {
+        val done = vm.saveShared() ?: return@launch
+        if (!many) {
+            vm.cancel()
+            onImported(done)
+        }
+    }
+
     Column(Modifier.fillMaxSize().background(SnapColors.bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(if (many) "${b.position} / ${b.total}" else "", style = SnapType.label, modifier = Modifier.weight(1f))
@@ -128,6 +137,24 @@ fun AddScreen(
         }
         if (!ready) {
             Reading(d, key = b.position, onTypeInstead = vm::typeInstead)
+        } else if (d.shared != null) {
+            val places by vm.places.collectAsState()
+            val here by vm.here.collectAsState()
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = SnapSpace.gutter).padding(bottom = 8.dp)) {
+                ImportForm(d.shared, places, here, vm::toggleShared)
+            }
+            Row(
+                Modifier.fillMaxWidth().background(SnapColors.bg).padding(horizontal = SnapSpace.gutter, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(SnapSpace.gap),
+            ) {
+                if (many) SecondaryButton("건너뛰기", onClick = vm::skip, modifier = Modifier.weight(1f))
+                // A course whose places are all saved can still be opened; mid-batch there is nothing to open.
+                val openable = d.shared.course && !many
+                PrimaryButton(
+                    importButton(d.shared.picked.size, openable), onClick = { import() },
+                    enabled = d.shared.picked.isNotEmpty() || openable, modifier = Modifier.weight(2f),
+                )
+            }
         } else {
             Column(
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = SnapSpace.gutter),

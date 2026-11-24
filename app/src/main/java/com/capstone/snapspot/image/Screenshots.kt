@@ -7,14 +7,18 @@ import android.graphics.Matrix
 import android.net.Uri
 import androidx.core.graphics.scale
 import androidx.exifinterface.media.ExifInterface
+import com.capstone.snapspot.core.ShareRead
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
 
-/** A screenshot copied into app storage. Only [ShotReader] decides what of it leaves the phone. */
-data class PreparedShot(val fileUri: String)
+/**
+ * A screenshot copied into app storage. Only [ShotReader] decides what of it leaves the phone.
+ * [share]: the SnapSpot QR code found in a large photo before it was scaled down (image/ShareCodes.kt).
+ */
+data class PreparedShot(val fileUri: String, val share: ShareRead? = null)
 
 /** Copies a picked or captured image into app storage upright and at most 1024px wide. */
 object Screenshots {
@@ -29,6 +33,11 @@ object Screenshots {
         return PreparedShot(uri.toString()).takeIf { file.parentFile == dir(ctx).canonicalFile && file.isFile }
     }
 
+    /** Deletes a copy this app made that nothing saved refers to (the photo of a shared-places code). */
+    fun discard(ctx: Context, fileUri: String) {
+        ownCopy(ctx, Uri.parse(fileUri))?.let { runCatching { File(Uri.parse(it.fileUri).path!!).delete() } }
+    }
+
     suspend fun prepare(ctx: Context, uri: Uri): PreparedShot = ownCopy(ctx, uri) ?: withContext(Dispatchers.IO) {
         try {
             val orientation = runCatching {
@@ -38,6 +47,7 @@ object Screenshots {
             }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             ctx.contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
+            val share = ShareCodes.find(bounds.outWidth, bounds.outHeight) { ctx.contentResolver.openInputStream(uri) }
             val rotated = orientation in setOf(ExifInterface.ORIENTATION_TRANSPOSE, ExifInterface.ORIENTATION_ROTATE_90, ExifInterface.ORIENTATION_TRANSVERSE, ExifInterface.ORIENTATION_ROTATE_270)
             val width = if (rotated) bounds.outHeight else bounds.outWidth
             var sample = 1
@@ -61,7 +71,7 @@ object Screenshots {
             }
             val dir = dir(ctx).apply { mkdirs() }
             val file = File(dir, "${UUID.randomUUID()}.jpg").apply { writeBytes(bytes) }
-            PreparedShot(Uri.fromFile(file).toString())
+            PreparedShot(Uri.fromFile(file).toString(), share)
         } finally {
             // A camera result is temporary. Gallery/shared images belong to their original provider.
             CameraPhotos.discard(ctx, uri)

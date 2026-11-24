@@ -2,6 +2,7 @@ package com.capstone.snapspot.ui.add
 
 import com.capstone.snapspot.core.CONFIDENT
 import com.capstone.snapspot.core.Candidate
+import com.capstone.snapspot.core.ShareRead
 import com.capstone.snapspot.image.RedactionFailed
 import java.io.FileNotFoundException
 import java.io.InterruptedIOException
@@ -23,6 +24,22 @@ fun foundKicker(kind: String, isPlace: Boolean, hasPhoto: Boolean = true): Strin
     isPlace -> "사진에서 찾았어요"
     else -> "장소를 찾기 어려웠어요"
 }
+
+/** What to tell the user when a SnapSpot code could not be read. */
+fun shareErrorMessage(share: ShareRead): String = when (share) {
+    ShareRead.TooNew -> "더 새로운 SnapSpot에서 만든 QR이에요. 앱을 업데이트한 뒤 다시 넣어 주세요."
+    else -> "QR이 잘렸거나 흐려요. 화면을 밝게 하고 다시 찍거나 이미지로 받아 주세요."
+}
+
+/** The import button: how many places it saves, or that there is nothing new. */
+fun importButton(picked: Int, course: Boolean): String = when {
+    picked > 0 -> "${picked}곳 저장"
+    course -> "코스 보기"
+    else -> "저장할 곳을 골라 주세요"
+}
+
+/** After an import. */
+fun importSummary(added: Int): String = if (added == 0) "새로 저장한 곳이 없어요" else "받은 장소 ${added}곳을 저장했어요"
 
 /** What to tell the user when the name search failed. */
 fun searchErrorMessage(e: Throwable): String = when (e) {

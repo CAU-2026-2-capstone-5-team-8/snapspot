@@ -9,6 +9,9 @@ import com.capstone.snapspot.core.model.Extracted
 
 /** Where a screenshot is read, from most to least private. */
 enum class ReadRoute {
+    /** A SnapSpot QR code of shared places (core/ShareCode.kt); nothing is sent. */
+    SHARE,
+
     /** Rules on the phone; nothing is sent. */
     LOCAL,
 
@@ -29,6 +32,8 @@ data class ReadPlan(
     val masked: Int,
     /** The gift card number read from its barcode on the phone, if any. Never sent. */
     val barcode: String? = null,
+    /** What the QR code holds when [route] is SHARE. */
+    val share: ShareRead? = null,
 )
 
 /** Below this many letters and digits, text alone is not enough to read the screenshot. */
@@ -95,6 +100,10 @@ fun giftCode(page: OcrPage): String? = page.barcodes.firstNotNullOfOrNull { b ->
 }
 
 fun planRead(page: OcrPage, minTextChars: Int = MIN_TEXT_CHARS): ReadPlan {
+    // Shared places decide everything else: whatever is around the code in the photo is not read or sent.
+    page.barcodes.firstNotNullOfOrNull { b -> b.value?.let(::readShare) }?.let { share ->
+        return ReadPlan(ReadRoute.SHARE, text = "", local = null, masked = 0, share = share)
+    }
     val text = redactedText(page)
     val masked = piiCount(page)
     val barcode = giftCode(page)

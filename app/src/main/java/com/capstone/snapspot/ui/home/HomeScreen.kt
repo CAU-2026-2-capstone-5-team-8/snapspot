@@ -182,6 +182,8 @@ fun HomeScreen(
     onStatus: () -> Unit,
     onSettings: () -> Unit,
     onCoupon: (String) -> Unit,
+    /** Place ids in order, and whether the order is a course's. */
+    onShare: (List<String>, Boolean) -> Unit,
     onAskPermissions: () -> Unit,
 ) {
     val places by vm.places.collectAsState()
@@ -402,7 +404,11 @@ fun HomeScreen(
                         }
                         item(key = "bundle-edit") {
                             Column(Modifier.padding(bottom = SnapSpace.gap), verticalArrangement = Arrangement.spacedBy(SnapSpace.gap)) {
-                                SecondaryButton("코스 변경", { info = null; vm.chooseRoutePlaces(open.bundle.id) }, Modifier.fillMaxWidth())
+                                Row(horizontalArrangement = Arrangement.spacedBy(SnapSpace.gap)) {
+                                    SecondaryButton("코스 변경", { info = null; vm.chooseRoutePlaces(open.bundle.id) }, Modifier.weight(1f))
+                                    // The walking order on screen; gifticon stops stay out of it.
+                                    SecondaryButton("QR로 공유", { info = null; onShare(stops.mapNotNull { it.placeId }, true) }, Modifier.weight(1f))
+                                }
                                 Text("골라 둔 ${open.routePlaces.size}곳으로 만든 이번 코스예요.", style = SnapType.meta)
                                 if (open.orderedPlaceIds.isNotEmpty()) {
                                     val names = open.orderedPlaceIds.mapNotNull { id -> open.routePlaces.firstOrNull { it.id == id }?.name }
@@ -555,6 +561,7 @@ fun HomeScreen(
                 muted = p.id in mutedIds,
                 onToggleMute = { vm.setPlaceMuted(p, p.id !in mutedIds) },
                 onRoute = bundle?.takeIf { it.bundle.id != openBundle }?.let { b -> { info = null; vm.chooseRoutePlaces(b.bundle.id) } },
+                onShare = { info = null; onShare(listOf(p.id), false) }.takeIf { !placeEnded(p, now) },
                 onClose = { info = null },
             )
         }
@@ -602,7 +609,11 @@ private val CARD_DISMISS = 96.dp
  * visible; tapping outside or dragging the card down closes it.
  */
 @Composable
-private fun PlaceCard(p: Place, now: Long, muted: Boolean, onToggleMute: () -> Unit, onRoute: (() -> Unit)?, onClose: () -> Unit) {
+private fun PlaceCard(
+    p: Place, now: Long, muted: Boolean, onToggleMute: () -> Unit, onRoute: (() -> Unit)?,
+    /** Null for a place that has ended. */
+    onShare: (() -> Unit)?, onClose: () -> Unit,
+) {
     val uri = LocalUriHandler.current
     val ended = placeEnded(p, now)
     val dismissPx = with(LocalDensity.current) { CARD_DISMISS.toPx() }
@@ -662,6 +673,7 @@ private fun PlaceCard(p: Place, now: Long, muted: Boolean, onToggleMute: () -> U
                 if (onRoute != null) PrimaryButton("코스 만들기", onRoute, Modifier.weight(1f))
                 else SecondaryButton("닫기", onClose, Modifier.weight(1f))
             }
+            if (onShare != null) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { QuietButton("QR로 공유", onShare) }
         }
     }
 }

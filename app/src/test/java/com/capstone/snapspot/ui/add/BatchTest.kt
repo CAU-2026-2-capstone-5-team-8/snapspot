@@ -49,4 +49,11 @@ class BatchTest {
         assertEquals("기프티콘 2장을 저장했어요", batchSummary(batch(2).next("coupon").next("coupon")))
         assertEquals("저장한 것이 없어요", batchSummary(batch(2).next(null).next(null)))
     }
+
+    @Test
+    fun `importing a code's places counts each of them`() {
+        val b = batch(2).nextImported(3).next("place")
+        assertEquals(4, b.places)
+        assertEquals(true, b.done)
+    }
 }

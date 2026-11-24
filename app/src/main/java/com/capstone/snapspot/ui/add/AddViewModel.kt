@@ -9,6 +9,7 @@ import com.capstone.snapspot.BuildConfig
 import com.capstone.snapspot.SnapSpotApp
 import com.capstone.snapspot.core.Candidate
 import com.capstone.snapspot.core.Coords
+import com.capstone.snapspot.core.ShareRead
 import com.capstone.snapspot.core.distanceMeters
 import com.capstone.snapspot.core.findDuplicateCoupon
 import com.capstone.snapspot.core.findDuplicatePlace
@@ -20,6 +21,7 @@ import com.capstone.snapspot.image.PreparedShot
 import com.capstone.snapspot.image.Screenshots
 import com.capstone.snapspot.location.geocodePlace
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
@@ -34,6 +36,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
 
 sealed interface SaveResult {
@@ -42,6 +45,9 @@ sealed interface SaveResult {
     data class DuplicateCoupon(val existing: Coupon) : SaveResult
     data object NotReady : SaveResult
 }
+
+/** Received places were confirmed: how many were new, and all of them in the received order. */
+data class ImportDone(val added: Int, val ids: List<String>, val course: Boolean)
 
 /** Gemini + Kakao reads running at once; the rest wait their turn. */
 private const val PARALLEL_READS = 2
@@ -63,6 +69,7 @@ class AddViewModel(app: Application) : AndroidViewModel(app) {
     private var reads: Job? = null
 
     val here get() = c.location.here
+    val places get() = c.repo.places
 
     private val kakaoOrNull get() = c.kakao.takeIf { BuildConfig.KAKAO_REST_KEY.isNotEmpty() }
 
@@ -135,6 +142,26 @@ class AddViewModel(app: Application) : AndroidViewModel(app) {
         _batch.value = Batch(listOf(draftOf(c)), id = System.nanoTime())
     }
 
+    /** Opens the places of a tapped link for confirming. */
+    fun startShared(share: ShareRead) {
+        cancel()
+        val draft = Draft(stage = Stage.READY, kind = "place", imageUri = "").withShare(share, c.repo.places.value)
+        _batch.value = Batch(listOf(draft), id = System.nanoTime())
+    }
+
+    fun toggleShared(i: Int) = update { d -> d.copy(shared = d.shared?.toggle(i)) }
+
+    /** Saves the picked received places and moves on. The photo of the code is not kept. */
+    suspend fun saveShared(): ImportDone? {
+        val d = draft.value ?: return null
+        val import = d.shared ?: return null
+        val plan = planImport(import, c.repo.places.value, System.currentTimeMillis())
+        plan.add.forEach { c.repo.upsertPlace(it) }
+        _batch.update { it?.nextImported(plan.add.size) }
+        if (d.hasPhoto) withContext(Dispatchers.IO) { Screenshots.discard(getApplication(), d.imageUri) }
+        return ImportDone(plan.add.size, plan.ids, import.course)
+    }
+
     /** Copies of the current batch's screenshots, and the read of each, by position. */
     private var prepared: List<Deferred<Result<PreparedShot>>> = emptyList()
     private var readJobs: List<Job> = emptyList()
@@ -165,6 +192,10 @@ class AddViewModel(app: Application) : AndroidViewModel(app) {
             updateAt(batch, i) { it.copy(imageUri = shot.fileUri) }
             val outcome = c.reader.read(shot)
             Log.i("SnapSpot", "screenshot read: route=${outcome.route} masked=${outcome.masked}")
+            outcome.share?.let { share ->
+                updateAt(batch, i) { it.withShare(share, c.repo.places.value) }
+                return
+            }
             val ex = outcome.extracted
             updateAt(batch, i) { it.filledFrom(ex, outcome.barcode).copy(stage = Stage.LOCATING, imageUri = shot.fileUri) }
             if (ex.kind == "coupon") {

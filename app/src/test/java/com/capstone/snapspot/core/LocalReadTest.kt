@@ -101,4 +101,29 @@ class LocalReadTest {
         assertTrue(needsImage(ex("place", isPlace = true)))
         assertFalse(needsImage(ex("place", name = "어니언 성수", isPlace = true)))
     }
+
+    @Test
+    fun `a QR code of shared places is read on the phone, whatever else is in the photo`() {
+        val link = shareLink(listOf(place(id = "a", kakaoId = "1")), course = false)
+        val plan = planRead(page("채팅방", "010-1234-5678", "받은 선물 스타벅스 유효기간 2026.12.31", barcodes = listOf(Barcode(Box(0, 0, 9, 9), "912345678901"), Barcode(Box(0, 0, 9, 9), link))))
+        assertEquals(ReadRoute.SHARE, plan.route)
+        assertEquals("", plan.text, "nothing to send")
+        assertEquals(1, (plan.share as ShareRead.Places).places.size)
+        assertNull(plan.barcode)
+    }
+
+    @Test
+    fun `a damaged SnapSpot code is not sent to be read as a picture either`() {
+        val plan = planRead(page("SnapSpot 장소 3곳", barcodes = listOf(Barcode(Box(0, 0, 9, 9), "snapspot://import?v=1&d=AAAA"))))
+        assertEquals(ReadRoute.SHARE, plan.route)
+        assertEquals(ShareRead.Broken, plan.share)
+    }
+
+    @Test
+    fun `any other QR code changes nothing`() {
+        val lines = arrayOf("이번 주말 성수동 팝업", "서울 성동구 연무장길 45")
+        val qr = listOf(Barcode(Box(0, 0, 9, 9), "https://example.com/popup"))
+        assertEquals(ReadRoute.TEXT, planRead(page(*lines, barcodes = qr)).route)
+        assertNull(planRead(page(*lines, barcodes = qr)).share)
+    }
 }

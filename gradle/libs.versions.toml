@@ -17,6 +17,7 @@ kakaoMap = "2.15.2"
 mlkitTextKorean = "16.0.1"
 mlkitBarcode = "17.3.0"
 glance = "1.2.0"
+zxing = "3.5.3"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -45,6 +46,7 @@ junit-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 kakao-map = { module = "com.kakao.maps.open:android", version.ref = "kakaoMap" }
 mlkit-text-korean = { module = "com.google.mlkit:text-recognition-korean", version.ref = "mlkitTextKorean" }
 mlkit-barcode = { module = "com.google.mlkit:barcode-scanning", version.ref = "mlkitBarcode" }
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 glance-appwidget = { module = "androidx.glance:glance-appwidget", version.ref = "glance" }
 
 [plugins]

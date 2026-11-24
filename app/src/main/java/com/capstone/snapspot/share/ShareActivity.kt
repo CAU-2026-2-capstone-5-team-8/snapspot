@@ -8,9 +8,13 @@ import androidx.activity.ComponentActivity
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
 import com.capstone.snapspot.BuildConfig
+import com.capstone.snapspot.SnapSpotApp
 import com.capstone.snapspot.image.Screenshots
 import com.capstone.snapspot.notify.notificationsAllowed
+import com.capstone.snapspot.ui.add.Draft
 import com.capstone.snapspot.ui.add.MAX_BATCH
+import com.capstone.snapspot.ui.add.Stage
+import com.capstone.snapspot.ui.add.withShare
 import kotlinx.coroutines.launch
 
 /**
@@ -31,7 +35,13 @@ class ShareActivity : ComponentActivity() {
             Toast.makeText(applicationContext, "SnapSpot이 읽고 있어요. 다 되면 알려 드릴게요.$over", Toast.LENGTH_SHORT).show()
         }
         lifecycleScope.launch {
-            val copies = taken.mapNotNull { runCatching { Screenshots.prepare(applicationContext, it) }.getOrNull()?.fileUri }
+            val c = (application as SnapSpotApp).container
+            val copies = taken.mapNotNull { uri ->
+                val shot = runCatching { Screenshots.prepare(applicationContext, uri) }.getOrNull() ?: return@mapNotNull null
+                // Only the copy's address reaches the worker; a code found in the full picture waits here for it.
+                shot.share?.let { c.quickDrafts[shot.fileUri] = Draft(Stage.READING, "place", shot.fileUri).withShare(it, c.repo.places.value) }
+                shot.fileUri
+            }
             when {
                 copies.isEmpty() -> Toast.makeText(applicationContext, "사진을 열지 못했어요.", Toast.LENGTH_LONG).show()
                 quiet -> QuickSaveWorker.enqueue(applicationContext, copies)

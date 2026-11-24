@@ -6,7 +6,7 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import java.io.File
 
-/** Shares only temporary camera output, never the app's saved places or coupons. */
+/** Shares only temporary camera output and the QR picture the user sends, never the app's saved files. */
 class CaptureFileProvider : FileProvider()
 
 object CameraPhotos {
