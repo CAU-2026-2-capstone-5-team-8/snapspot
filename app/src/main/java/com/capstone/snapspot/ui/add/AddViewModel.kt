@@ -61,6 +61,9 @@ class AddViewModel(app: Application) : AndroidViewModel(app) {
     val draft: StateFlow<Draft?> = _batch.map { it?.current }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
+    private val _importing = MutableStateFlow(false)
+    /** Received places are being saved: the form waits. */
+    val importing: StateFlow<Boolean> = _importing.asStateFlow()
     private val _error = MutableStateFlow<String?>(null)
     /** Shown once as a dialog, then cleared. */
     val error: StateFlow<String?> = _error.asStateFlow()
@@ -149,17 +152,31 @@ class AddViewModel(app: Application) : AndroidViewModel(app) {
         _batch.value = Batch(listOf(draft), id = System.nanoTime())
     }
 
-    fun toggleShared(i: Int) = update { d -> d.copy(shared = d.shared?.toggle(i)) }
+    fun toggleShared(i: Int) {
+        if (!_importing.value) update { d -> d.copy(shared = d.shared?.toggle(i)) }
+    }
 
-    /** Saves the picked received places and moves on. The photo of the code is not kept. */
+    /**
+     * Saves the picked received places and moves on. The photo of the code is not kept. Null when an import is
+     * already running: a second tap must not plan against the same saved places. Runs in the view model's scope, so
+     * closing the screen half way does not save half of them.
+     */
     suspend fun saveShared(): ImportDone? {
-        val d = draft.value ?: return null
+        val b = _batch.value ?: return null
+        val d = b.current ?: return null
         val import = d.shared ?: return null
-        val plan = planImport(import, c.repo.places.value, System.currentTimeMillis())
-        plan.add.forEach { c.repo.upsertPlace(it) }
-        _batch.update { it?.nextImported(plan.add.size) }
-        if (d.hasPhoto) withContext(Dispatchers.IO) { Screenshots.discard(getApplication(), d.imageUri) }
-        return ImportDone(plan.add.size, plan.ids, import.course)
+        if (!_importing.compareAndSet(expect = false, update = true)) return null
+        return viewModelScope.async {
+            try {
+                val plan = planImport(import, c.repo.places.value, System.currentTimeMillis())
+                plan.add.forEach { c.repo.upsertPlace(it) }
+                _batch.update { it?.afterImport(b.id, b.index, plan.add.size) }
+                if (d.hasPhoto) withContext(Dispatchers.IO) { Screenshots.discard(getApplication(), d.imageUri) }
+                ImportDone(plan.add.size, plan.ids, import.course)
+            } finally {
+                _importing.value = false
+            }
+        }.await()
     }
 
     /** Copies of the current batch's screenshots, and the read of each, by position. */
@@ -276,7 +293,9 @@ class AddViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Moves past the screenshot on screen without saving it. */
-    fun skip() = _batch.update { it?.next(null) }
+    fun skip() {
+        if (!_importing.value) _batch.update { it?.next(null) }
+    }
 
     /**
      * Saves the screenshot on screen and moves to the next one. A duplicate is returned instead of

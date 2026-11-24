@@ -23,6 +23,7 @@ import com.capstone.snapspot.MainActivity
 import com.capstone.snapspot.R
 import com.capstone.snapspot.SnapSpotApp
 import com.capstone.snapspot.image.PreparedShot
+import com.capstone.snapspot.image.Screenshots
 import com.capstone.snapspot.location.geocodePlace
 import com.capstone.snapspot.notify.notificationsAllowed
 import com.capstone.snapspot.ui.add.Draft
@@ -79,11 +80,11 @@ class QuickSaveWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(
     }
 
     private suspend fun readDraft(fileUri: String): Draft {
-        // A SnapSpot code was already found in the full picture (ShareActivity).
-        c.quickDrafts.remove(fileUri)?.let { return it }
         val base = Draft(stage = Stage.READING, kind = "place", imageUri = fileUri)
         return try {
-            val outcome = c.reader.read(PreparedShot(fileUri))
+            // With the code found in the full picture, if any, though this may be another process by now.
+            val shot = Screenshots.ownCopy(applicationContext, Uri.parse(fileUri)) ?: PreparedShot(fileUri)
+            val outcome = c.reader.read(shot)
             outcome.share?.let { return base.withShare(it, c.repo.places.value) }
             val d = base.filledFrom(outcome.extracted, outcome.barcode)
             if (d.kind == "coupon" || !d.isPlace) return d

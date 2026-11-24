@@ -107,8 +107,8 @@ data class Batch(
     val position: Int get() = index + 1
     val done: Boolean get() = index >= drafts.size
 
-    /** Move on after saving the places of one code. */
-    fun nextImported(added: Int) = copy(index = index + 1, places = places + added)
+    /** Move on after saving the places of the code at [at] in batch [of]; a batch that has moved on since stays where it is. */
+    fun afterImport(of: Long, at: Int, added: Int) = if (id == of && index == at) copy(index = index + 1, places = places + added) else this
 
     /** Move on after saving a "place" or "coupon", or skipping (null). */
     fun next(saved: String?) = copy(

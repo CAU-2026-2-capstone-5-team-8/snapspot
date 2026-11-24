@@ -36,6 +36,14 @@ fun bundles(places: List<Place>, now: Long, here: Coords? = null): List<Bundle> 
     else groups.sortedWith(compareByDescending<Bundle> { it.places.size }.thenBy { it.id })
 }
 
+/**
+ * The received places ([ids]) that are a neighborhood by themselves, the largest if several, or null when they are
+ * too few or too far apart. Places the user had saved before do not help: the course is the received places.
+ * More saved places never split a neighborhood, so one of [bundles] of all places contains it.
+ */
+fun receivedNeighborhood(places: List<Place>, ids: Collection<String>, now: Long): Set<String>? =
+    bundles(places.filter { it.id in ids }, now).firstOrNull()?.places?.map { it.id }?.toSet()
+
 fun bundleOf(places: List<Place>, placeId: String, now: Long): Bundle? =
     bundles(places, now).firstOrNull { b -> b.places.any { it.id == placeId } }
 

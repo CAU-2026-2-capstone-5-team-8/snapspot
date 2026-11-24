@@ -54,6 +54,7 @@ import com.capstone.snapspot.core.model.Place
 import com.capstone.snapspot.core.nearbyBranches
 import com.capstone.snapspot.core.nearbyCouponStops
 import com.capstone.snapspot.core.needsMapSearch
+import com.capstone.snapspot.core.receivedNeighborhood
 import com.capstone.snapspot.core.routeCouponStops
 import com.capstone.snapspot.core.selectedRoutePlaces
 import com.capstone.snapspot.core.stopsOf
@@ -86,6 +87,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -512,9 +514,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
      * neighborhood they belong to may take a moment; false when they are too few or too far apart to make one.
      */
     suspend fun openSharedCourse(ids: List<String>): Boolean {
+        val group = receivedNeighborhood(c.repo.places.value, ids, System.currentTimeMillis()) ?: return false
         val item = withTimeoutOrNull(3_000) {
-            bundles.first { list -> list.any { b -> b.bundle.places.any { it.id in ids } } }
-        }?.maxByOrNull { b -> b.bundle.places.count { it.id in ids } } ?: return false
+            bundles.mapNotNull { list -> list.firstOrNull { b -> b.bundle.places.map { it.id }.containsAll(group) } }.first()
+        } ?: return false
         closeRoute()
         _routePicker.value = RoutePlaceRequest(item.bundle.id, ids.toSet(), ids)
         return true

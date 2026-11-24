@@ -2,7 +2,6 @@ package com.capstone.snapspot.image
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import com.capstone.snapspot.core.ShareRead
 import com.capstone.snapspot.core.readShare
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
@@ -32,8 +31,8 @@ internal object ShareCodes {
     /** A full camera photo takes about 50MB in memory, so only one at a time. */
     private val one = Mutex()
 
-    /** Null without a code, or when the picture could not be looked at: it is then read as any other. */
-    suspend fun find(width: Int, height: Int, open: () -> InputStream?): ShareRead? {
+    /** The code's link. Null without a code, or when the picture could not be looked at: it is then read as any other. */
+    suspend fun find(width: Int, height: Int, open: () -> InputStream?): String? {
         if (minOf(width, height) < MIN_SIDE) return null
         var sample = 1
         while (maxOf(width, height) / sample > MAX_SIDE) sample *= 2
@@ -55,11 +54,11 @@ internal object ShareCodes {
         }
     }
 
-    private suspend fun look(bitmap: Bitmap): ShareRead? =
-        scanner.process(InputImage.fromBitmap(bitmap, 0)).await().firstNotNullOfOrNull { it.rawValue?.let(::readShare) }
+    private suspend fun look(bitmap: Bitmap): String? =
+        scanner.process(InputImage.fromBitmap(bitmap, 0)).await().firstNotNullOfOrNull { code -> code.rawValue?.takeIf { readShare(it) != null } }
 
     /** A code that fills little of the photo is found when it fills more of what is looked at; people aim at the middle. */
-    private suspend fun middle(bitmap: Bitmap): ShareRead? {
+    private suspend fun middle(bitmap: Bitmap): String? {
         val w = bitmap.width / 2
         val h = bitmap.height / 2
         val part = Bitmap.createBitmap(bitmap, w / 2, h / 2, w, h)

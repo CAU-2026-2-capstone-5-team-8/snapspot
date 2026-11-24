@@ -140,6 +140,7 @@ fun AddScreen(
         } else if (d.shared != null) {
             val places by vm.places.collectAsState()
             val here by vm.here.collectAsState()
+            val importing by vm.importing.collectAsState()
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = SnapSpace.gutter).padding(bottom = 8.dp)) {
                 ImportForm(d.shared, places, here, vm::toggleShared)
             }
@@ -152,7 +153,7 @@ fun AddScreen(
                 val openable = d.shared.course && !many
                 PrimaryButton(
                     importButton(d.shared.picked.size, openable), onClick = { import() },
-                    enabled = d.shared.picked.isNotEmpty() || openable, modifier = Modifier.weight(2f),
+                    enabled = d.shared.picked.isNotEmpty() || openable, busy = importing, modifier = Modifier.weight(2f),
                 )
             }
         } else {

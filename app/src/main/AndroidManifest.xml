@@ -36,6 +36,13 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="snapspot" />
             </intent-filter>
+            <!-- Links from a browser or a camera app may only open received places, which are confirmed before saving. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="snapspot" android:host="import" />
+            </intent-filter>
             <meta-data
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
