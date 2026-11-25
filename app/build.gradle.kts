@@ -123,6 +123,13 @@ android {
                 // -PtasteLiveOffline: no Gemini calls (rule and human sheet only). Gemini answers are cached in build/sim-cache.
                 it.systemProperty("taste.live.gemini", (!project.hasProperty("tasteLiveOffline")).toString())
                 it.systemProperty("sim.cache", layout.buildDirectory.dir("sim-cache").get().asFile.absolutePath)
+                // -PtasteKindsDir=<dir>: a folder holding another taste-kinds.tsv, found before the app's own (docs/recommend/kinds-open/).
+                // Stops when the file is missing, so a wrong path never measures the app's own table under another name.
+                project.findProperty("tasteKindsDir")?.let { dir ->
+                    val table = file("$dir/taste-kinds.tsv")
+                    require(table.isFile) { "-PtasteKindsDir: no taste-kinds.tsv in $dir" }
+                    it.classpath = files(dir) + it.classpath
+                }
                 it.testLogging.showStandardStreams = true
                 it.outputs.upToDateWhen { false }
             }
