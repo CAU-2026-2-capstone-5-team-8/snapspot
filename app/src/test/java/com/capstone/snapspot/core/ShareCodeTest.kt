@@ -54,6 +54,95 @@ class ShareCodeTest {
         assertTrue(places(shareLink(listOf(noKakao, onion), course = true)).course)
     }
 
+    /** Every place a stop: 40 minutes there, 10 to the next. */
+    private fun times(n: Int, meal: Map<Int, StopTime> = emptyMap()) =
+        CourseTimes(10 * 60 + 30, 10 * (n - 1), List(n) { i -> meal[i] ?: StopTime(i * 50, 40) })
+
+    @Test
+    fun `a course's times come back with it`() {
+        val t = times(2, mapOf(1 to StopTime(65, 60, "점심", moved = true)))
+        assertEquals(t, places(shareLink(listOf(onion, noKakao), course = true, times = t)).times)
+        val reached = t.copy(stops = listOf(t.stops[0], StopTime(450, 60, "저녁")))
+        assertEquals(reached, places(shareLink(listOf(onion, noKakao), course = true, times = reached)).times)
+        val early = t.copy(startMinute = 5)
+        assertEquals(early, places(shareLink(listOf(onion, noKakao), course = true, times = early)).times, "five past midnight")
+    }
+
+    @Test
+    fun `places that are not a course have no times`() {
+        assertNull(places(shareLink(listOf(onion, noKakao), course = true)).times)
+        assertNull(places(shareLink(listOf(onion, noKakao), course = false, times = times(2))).times)
+        assertNull(places(shareLink(listOf(onion, noKakao), course = true, times = times(3))).times, "not one per place")
+    }
+
+    @Test
+    fun `a timetable that cannot be right is dropped, the places are kept`() {
+        val place = "이름\t주소\t카페\t3754000\t12705000\t200\t\t"
+        for ((head, time) in listOf("c\t2500\t10" to "0\t40", "c\t1030\t10" to "0", "c\t1030\t10" to "-5\t40", "c\t1030\t10" to "9999\t40", "c" to "0\t40", "p\t1030\t10" to "0\t40")) {
+            val got = places(pack("$head\n$place\t$time\t"))
+            assertEquals(1, got.places.size, "$head $time")
+            assertNull(got.times, "$head $time")
+        }
+        assertEquals(listOf(StopTime(0, 40)), places(pack("c\t1030\t10\n$place\t0\t40\tx")).times?.stops, "an unknown meal is none")
+        assertNull(places(pack("c\t1030\t99999\n$place\t0\t40\t")).times?.walkMinutes)
+    }
+
+    @Test
+    fun `a timetable longer than a day or out of order is dropped, the places are kept`() {
+        fun two(first: String, second: String) =
+            places(pack("c\t1030\t10\n이름1\t주소\t카페\t3754000\t12705000\t200\t\t\t$first\t\n이름2\t주소\t카페\t3754100\t12705000\t200\t\t\t$second\t"))
+        assertEquals(listOf(StopTime(0, 40), StopTime(1400, 40)), two("0\t40", "1400\t40").times?.stops, "just a day")
+        for ((first, second) in listOf("0\t40" to "1440\t600", "0\t40" to "1400\t41", "0\t40" to "39\t40", "50\t40" to "0\t40")) {
+            val got = two(first, second)
+            assertEquals(2, got.places.size, "$first $second")
+            assertNull(got.times, "$first $second")
+        }
+        assertNull(places(pack("c\t1030\t10\n이름\t주소\t카페\t3754000\t12705000\t200\t\t\t1440\t600\t")).times)
+    }
+
+    @Test
+    fun `the times the app works out are always read back`() {
+        val long = ten.map { it.copy(category = "술집") }
+        val zone = java.time.ZoneId.of("Asia/Seoul")
+        for (start in listOf(NOW, NOW + 29_999, NOW + 30_001, NOW + 59_999)) for (walk in listOf(null, 0, 1_234, 7_777)) {
+            val t = courseTimes(long, start, walk, emptyList(), zone)!!
+            assertEquals(t, places(shareLink(long, course = true, times = t)).times, "$start $walk")
+        }
+    }
+
+    /** Made by the script the page was tested with, not by [shareLink]: what the page reads and the app reads stay the same. */
+    @Test
+    fun `a link of the page's own format is read`() {
+        val got = places(PAGE_SAMPLE)
+        assertEquals(listOf("대림창고", "에스팩토리 A동", "소문난성수감자탕"), got.places.take(3).map { it.name })
+        assertEquals(5, got.places.size)
+        assertEquals(10 * 60 + 30, got.times?.startMinute)
+        assertEquals(21, got.times?.walkMinutes)
+        assertEquals(StopTime(112, 60, "점심", moved = true), got.times?.stops?.get(2))
+        assertEquals(StopTime(224, 40), got.times?.stops?.get(4))
+    }
+
+    @Test
+    fun `the page's button and the codes made before the page open the same places`() {
+        val link = shareLink(listOf(onion, noKakao), course = true, times = times(2))
+        val data = link.substringAfter("#2.")
+        assertEquals(readShare(link), readShare("snapspot://import?v=2&d=$data"))
+        assertEquals("이름", places(pack("p\n이름\t주소\t카페\t3754000\t12705000\t200\t\t")).places.single().name)
+    }
+
+    @Test
+    fun `one changed letter is refused, not read as other places`() {
+        val link = shareLink(listOf(onion, noKakao), course = true, times = times(2))
+        val from = link.indexOf("#2.") + 3
+        for (i in from until link.length) {
+            val other = if (link[i] == 'A') 'B' else 'A'
+            val changed = link.replaceRange(i, i + 1, other.toString())
+            val got = readShare(changed)
+            // The last letter's spare bits may not matter; anything read must be exactly what was sent.
+            assertTrue(got == ShareRead.Broken || got == readShare(link), "letter $i")
+        }
+    }
+
     @Test
     fun `notes, photos and when the sender was there are never in the link`() {
         val other = onion.copy(note = "", imageUri = null, lastNotifiedAt = null, createdAt = 99, id = "zzz")
@@ -87,12 +176,19 @@ class ShareCodeTest {
     fun `other codes are not links, cut or foreign ones are refused`() {
         assertNull(readShare("8801234567890"))
         assertNull(readShare("https://example.com/import?v=1&d=abc"))
+        assertNull(readShare("https://cau-2026-2-capstone-5-team-8.github.io/other/#2.AAAA"))
+        assertNull(readShare("https://cau-2026-2-capstone-5-team-8.github.io.evil.example/course/#2.AAAA"))
         val link = shareLink(listOf(onion), course = false)
+        assertTrue(link.startsWith("https://cau-2026-2-capstone-5-team-8.github.io/course/#2."))
         assertEquals(ShareRead.Broken, readShare(link.dropLast(10)))
+        assertEquals(ShareRead.Broken, readShare(link.substringBefore("#")))
+        assertEquals(ShareRead.Broken, readShare("${link}AAAA"))
+        assertEquals(ShareRead.Broken, readShare(link.replace("#2.", "#1.")))
         assertEquals(ShareRead.Broken, readShare("snapspot://import?v=1&d="))
         assertEquals(ShareRead.Broken, readShare("snapspot://import?v=1&d=####"))
         assertEquals(ShareRead.Broken, readShare(pack("x\n이름")))
-        assertEquals(ShareRead.TooNew, readShare(link.replace("v=1", "v=2")))
+        assertEquals(ShareRead.TooNew, readShare(link.replace("#2.", "#3.")))
+        assertEquals(ShareRead.TooNew, readShare("snapspot://import?v=3&d=${link.substringAfter("#2.")}"))
     }
 
     @Test
@@ -116,7 +212,7 @@ class ShareCodeTest {
 
     @Test
     fun `ten real places fit a code that can be photographed, and the code reads back`() {
-        val link = shareLink(ten, course = true)
+        val link = shareLink(ten, course = true, times = times(10, mapOf(6 to StopTime(312, 60, "저녁", moved = true))))
         val qr = qrMatrix(link)!!
         println("QR: ${ten.size} places = ${link.length} characters, ${qr.size} squares a side")
         // A photo is scaled to 1024px wide: at half the photo's width, each square still gets 4 pixels.
@@ -129,11 +225,20 @@ class ShareCodeTest {
         assertNull(qrMatrix("x".repeat(5_000)))
     }
 
+    /** A code of the first version. */
     private fun pack(body: String): String {
         val d = Deflater(9, true).apply { setInput(body.toByteArray()); finish() }
         val buf = ByteArray(8_192)
         val n = d.deflate(buf)
         return "snapspot://import?v=1&d=" + Base64.getUrlEncoder().withoutPadding().encodeToString(buf.copyOf(n))
+    }
+
+    private companion object {
+        const val PAGE_SAMPLE =
+            "https://cau-2026-2-capstone-5-team-8.github.io/course/#2.eNp9kc1Kw0AUhde3T5EXKMy9mZlMllLdFVyIT-CLlBpKsUW7sH8SS4VaFLKIGCGCvlDm5h2aSaoilO5mMXzfOfdcAQpfA" +
+            "GHLjnt2-8Xpd_G-Bo5ifsg9jt7s3bL4SNyLhwt-zOxT7AUG-DMrbxfgB0piQIAUCKVlCCQEACKZ0IQh-iBACmjxfMI3m3L8Wg7Wdpt4JxX1gGOe2iTj1TOqIs89ROB1xKO4yHq1iAw2IhOKWkSCdBu" +
+            "pXXlQaWWEoVCD1KCdczC2SW77cRO9SCe8mpTX0yNeZ5UK_r7WVlSNteI39Vw_p-i2up3Tjndxdn7ZPdYmqNsIqOKUy_uqEEeb5nIkarRG-Ys2Pvgu_SyzoyHP8v3lD_CnEacv3E-rRUJn-DeKDMT-V" +
+            "vSDJpJujB1g79uh"
     }
 
     /** Reads the matrix with ZXing's own reader, drawn at 4 pixels a square. */
