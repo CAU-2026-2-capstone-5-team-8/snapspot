@@ -116,11 +116,16 @@ fun readShare(text: String): ShareRead? {
     return ShareRead.Places(read.map { it.first }, course, if (course) courseTimesOf(head, read.map { it.second }) else null)
 }
 
-/** Null unless the course's start and every place's time are there and possible: half a timetable says nothing. */
+/**
+ * Null unless the course's start and every place's time are there and possible: half a timetable says nothing. Each
+ * place is reached after the one before it is left, and the last is left within a day, as [courseTimes] makes them.
+ */
 private fun courseTimesOf(head: List<String>, times: List<StopTime?>): CourseTimes? {
     val start = START.matchEntire(head.getOrElse(1) { "" })?.groupValues ?: return null
     val stops = times.filterNotNull()
     if (stops.size != times.size) return null
+    if (stops.any { it.after + it.stay > COURSE_MAX_MIN }) return null
+    if (stops.zipWithNext().any { (a, b) -> b.after < a.after + a.stay }) return null
     return CourseTimes(start[1].toInt() * 60 + start[2].toInt(), number(head.getOrNull(2), 1..COURSE_MAX_MIN), stops)
 }
 

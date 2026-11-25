@@ -87,6 +87,29 @@ class ShareCodeTest {
         assertNull(places(pack("c\t1030\t99999\n$place\t0\t40\t")).times?.walkMinutes)
     }
 
+    @Test
+    fun `a timetable longer than a day or out of order is dropped, the places are kept`() {
+        fun two(first: String, second: String) =
+            places(pack("c\t1030\t10\n이름1\t주소\t카페\t3754000\t12705000\t200\t\t\t$first\t\n이름2\t주소\t카페\t3754100\t12705000\t200\t\t\t$second\t"))
+        assertEquals(listOf(StopTime(0, 40), StopTime(1400, 40)), two("0\t40", "1400\t40").times?.stops, "just a day")
+        for ((first, second) in listOf("0\t40" to "1440\t600", "0\t40" to "1400\t41", "0\t40" to "39\t40", "50\t40" to "0\t40")) {
+            val got = two(first, second)
+            assertEquals(2, got.places.size, "$first $second")
+            assertNull(got.times, "$first $second")
+        }
+        assertNull(places(pack("c\t1030\t10\n이름\t주소\t카페\t3754000\t12705000\t200\t\t\t1440\t600\t")).times)
+    }
+
+    @Test
+    fun `the times the app works out are always read back`() {
+        val long = ten.map { it.copy(category = "술집") }
+        val zone = java.time.ZoneId.of("Asia/Seoul")
+        for (start in listOf(NOW, NOW + 29_999, NOW + 30_001, NOW + 59_999)) for (walk in listOf(null, 0, 1_234, 7_777)) {
+            val t = courseTimes(long, start, walk, emptyList(), zone)!!
+            assertEquals(t, places(shareLink(long, course = true, times = t)).times, "$start $walk")
+        }
+    }
+
     /** Made by the script the page was tested with, not by [shareLink]: what the page reads and the app reads stay the same. */
     @Test
     fun `a link of the page's own format is read`() {
