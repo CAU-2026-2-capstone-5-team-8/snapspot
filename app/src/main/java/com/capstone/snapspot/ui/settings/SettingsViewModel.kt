@@ -15,6 +15,7 @@ import com.capstone.snapspot.core.deviceChecks
 import com.capstone.snapspot.core.mutedItems
 import com.capstone.snapspot.data.Settings
 import com.capstone.snapspot.location.readDeviceState
+import com.capstone.snapspot.notify.MorningWorker
 import com.capstone.snapspot.ui.widget.setAlertPause
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -89,6 +90,14 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun resetGapHours() = setGapHours(GAP_HOURS_DEFAULT)
+
+    /** Turning it off takes the planned one away; turning it on plans the next morning's. */
+    fun setMorningAlert(on: Boolean) {
+        viewModelScope.launch {
+            store.setMorningAlert(on)
+            if (on) MorningWorker.schedule(getApplication()) else MorningWorker.cancel(getApplication())
+        }
+    }
 
     /** The first-run explanation is done: keep the chosen hours and do not show it again. */
     fun finishIntro(hours: Int) {

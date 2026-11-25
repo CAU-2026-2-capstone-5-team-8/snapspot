@@ -39,6 +39,8 @@ data class Settings(
     val mutedBranchIds: Set<String> = emptySet(),
     /** Names of the branches in [mutedBranchIds], for the settings screen; ones switched off before this was kept have none. */
     val mutedBranchNames: Map<String, String> = emptyMap(),
+    /** One alert a morning about what ends soon (core/MorningAlert.kt). */
+    val morningAlert: Boolean = true,
 )
 
 /**
@@ -72,6 +74,8 @@ class SettingsStore(dir: File) {
     suspend fun setDailyCap(cap: Int) = update { it.copy(dailyCap = cap) }
 
     suspend fun setGapHours(hours: Int) = update { it.copy(gapHours = hours) }
+
+    suspend fun setMorningAlert(on: Boolean) = update { it.copy(morningAlert = on) }
 
     suspend fun markIntroSeen() = update { it.copy(introSeen = true) }
 
