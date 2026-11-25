@@ -25,7 +25,18 @@ class MorningAlertTest {
     @Test
     fun `work that runs a little early is today's, and the next one is tomorrow's`() {
         assertTrue(isMorning(at(26, 8, 55), seoul))
-        assertEquals(at(27, 9), nextMorning(at(26, 8, 55), seoul))
+        assertEquals(at(27, 9), nextMorning(at(26, 8, 55), seoul, afterRun = true))
+        assertEquals(at(27, 9), nextMorning(at(26, 8, 50), seoul, afterRun = true))
+        // Too early to count (the clock or the time zone was changed): it runs again at nine.
+        assertFalse(isMorning(at(26, 8, 49), seoul))
+        assertEquals(at(26, 9), nextMorning(at(26, 8, 49), seoul, afterRun = true))
+    }
+
+    @Test
+    fun `opening the app or switching it on just before nine still plans today's`() {
+        assertEquals(at(26, 9), nextMorning(at(26, 8, 55), seoul))
+        assertEquals(at(26, 9), nextMorning(at(26, 9) - 1, seoul))
+        assertEquals(at(27, 9), nextMorning(at(26, 9, 5), seoul))
     }
 
     @Test

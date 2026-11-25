@@ -28,11 +28,14 @@ fun isMorning(now: Long, zone: ZoneId): Boolean {
     return now >= morningOf(day, zone) - EARLY_MS && now < day.atTime(MORNING_END_HOUR, 0).atZone(zone).toInstant().toEpochMilli()
 }
 
-/** When the next one is due: today's if its time has not come, else tomorrow's. */
-fun nextMorning(now: Long, zone: ZoneId): Long {
+/**
+ * When the next one is due: today's if its time has not come, else tomorrow's. [afterRun]: the work has just run, so
+ * one that ran a little early ([isMorning]) was today's already.
+ */
+fun nextMorning(now: Long, zone: ZoneId, afterRun: Boolean = false): Long {
     val day = dayOf(now, zone)
     val today = morningOf(day, zone)
-    return if (now < today - EARLY_MS) today else morningOf(day.plusDays(1), zone)
+    return if (now < today - (if (afterRun) EARLY_MS else 0)) today else morningOf(day.plusDays(1), zone)
 }
 
 /**

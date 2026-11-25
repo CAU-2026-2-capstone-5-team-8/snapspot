@@ -26,17 +26,19 @@ class MorningWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         } catch (_: Exception) {
             c.history.record("morning_alert", trace, "worker_exception")
         }
-        if (c.settings.state.value.morningAlert) schedule(applicationContext, ExistingWorkPolicy.APPEND_OR_REPLACE)
+        if (c.settings.state.value.morningAlert) enqueue(applicationContext, ExistingWorkPolicy.APPEND_OR_REPLACE, afterRun = true)
         return Result.success()
     }
 
     companion object {
         private const val NAME = "morning-alert"
 
-        /** KEEP from a starting app (one is already coming); APPEND_OR_REPLACE from the worker itself. */
-        fun schedule(ctx: Context, policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP) {
+        /** From a starting app or the switch: one that is already coming is kept. The worker itself appends the next. */
+        fun schedule(ctx: Context) = enqueue(ctx, ExistingWorkPolicy.KEEP, afterRun = false)
+
+        private fun enqueue(ctx: Context, policy: ExistingWorkPolicy, afterRun: Boolean) {
             val now = System.currentTimeMillis()
-            val delay = nextMorning(now, ZoneId.systemDefault()) - now
+            val delay = nextMorning(now, ZoneId.systemDefault(), afterRun) - now
             val work = OneTimeWorkRequestBuilder<MorningWorker>().setInitialDelay(delay, TimeUnit.MILLISECONDS).build()
             WorkManager.getInstance(ctx).enqueueUniqueWork(NAME, policy, work)
         }
