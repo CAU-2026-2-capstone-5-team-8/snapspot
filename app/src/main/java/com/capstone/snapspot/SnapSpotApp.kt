@@ -123,9 +123,9 @@ class SnapSpotApp : Application() {
         super.onCreate()
         container = AppContainer(this)
         ensureChannel(this)
-        if (container.settings.state.value.morningAlert) MorningWorker.schedule(this)
         mapReady = BuildConfig.KAKAO_NATIVE_KEY.isNotEmpty() &&
             runCatching { KakaoMapSdk.init(this, BuildConfig.KAKAO_NATIVE_KEY) }.isSuccess
+        if (container.settings.state.value.morningAlert) MorningWorker.schedule(this)
         // Every write to gifticons or the alert window passes through these flows, so the widgets follow them.
         CoroutineScope(SupervisorJob() + Dispatchers.Default)
             .refreshWidgetsOn(container.repo.coupons, container.repo.window) { updateAllWidgets(this@SnapSpotApp) }
