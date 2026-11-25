@@ -46,6 +46,18 @@ class PlaceSearchTest {
     }
 
     @Test
+    fun `a result's category is its kind, also for a chain`() = runTest {
+        val k = FakeKakao(
+            any = listOf(
+                doc("1", "일미집", "서울 용산구 후암로 1").copy(category_name = "음식점 > 한식 > 감자탕"),
+                doc("2", "맥도날드 서울역점", "서울 용산구 한강대로 405").copy(category_name = "음식점 > 패스트푸드 > 맥도날드"),
+                doc("3", "서울역", "서울 용산구 한강대로 405"),
+            ),
+        )
+        assertEquals(listOf("감자탕", "패스트푸드", ""), searchByName("서울역", k).map { it.category })
+    }
+
+    @Test
     fun `a blank name asks Kakao nothing`() = runTest {
         val k = FakeKakao(any = listOf(doc("1", "아무 데나", "서울")))
         assertEquals(emptyList<Candidate>(), searchByName("   ", k))

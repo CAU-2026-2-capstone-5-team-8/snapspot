@@ -34,6 +34,24 @@ class MealsTest {
     }
 
     @Test
+    fun `a place found by name is a meal when Kakao files it as one`() {
+        assertEquals(emptyList<String>(), KAKAO_MEALS.filterNot { isMeal(shortCategory(it)) })
+        val others = KAKAO_BARS + KAKAO_CAFES + KAKAO_SNACKS + KAKAO_NOT_FOOD
+        assertEquals(emptyList<String>(), others.filter { isMeal(shortCategory(it)) })
+        // 간식, 술집 and 카페 are Kakao's second level; everything else under 음식점 is a meal, brand or not.
+        val chains = KAKAO_BRANDS.keys.groupBy { isMeal(shortCategory(it)) }
+        assertEquals(emptyList<String>(), chains.getValue(true).filter { categoryLevels(it)[1] in setOf("간식", "술집", "카페") })
+        assertEquals(setOf("간식", "술집", "카페"), chains.getValue(false).map { categoryLevels(it)[1] }.toSet())
+    }
+
+    @Test
+    fun `a brand saved before this is a meal when it names its dish`() {
+        for (brand in listOf("한솥도시락", "명륜진사갈비", "교촌치킨", "도미노피자", "버거킹", "신전떡볶이")) assertTrue(isMeal(brand), brand)
+        // No list of brands is kept: these are saved as 패스트푸드 and 샌드위치 now.
+        for (brand in listOf("맥도날드", "써브웨이", "스타벅스")) assertFalse(isMeal(brand), brand)
+    }
+
+    @Test
     fun `meal times include both ends`() {
         assertNull(mealWindowAt(at(11, 29), utc))
         assertEquals("점심", mealWindowAt(at(11, 30), utc)?.name)
@@ -65,6 +83,19 @@ class MealsTest {
         assertEquals(listOf("gallery", "diner", "cafe"), timed.order)
         assertEquals(listOf(MealFit("diner", "점심")), timed.fits)
         assertTrue(timed.moved)
+    }
+
+    @Test
+    fun `a restaurant found by name waits for lunch too`() {
+        for (path in listOf("음식점 > 한식 > 감자탕", "음식점 > 한식 > 죽", "음식점 > 패스트푸드 > 맥도날드")) {
+            val found = spot("diner", shortCategory(path), 0.0)
+            val timed = recommendTimedOrder(listOf(found, gallery, cafe), here, at(11), utc)
+            assertEquals(listOf("gallery", "diner", "cafe"), timed.order, path)
+            assertEquals(listOf(MealFit("diner", "점심")), timed.movedFits, path)
+        }
+        // A snack shop is passed on the way.
+        val snack = spot("diner", shortCategory("음식점 > 간식 > 토스트 > 이삭토스트"), 0.0)
+        assertFalse(recommendTimedOrder(listOf(snack, gallery, cafe), here, at(11), utc).moved)
     }
 
     @Test
