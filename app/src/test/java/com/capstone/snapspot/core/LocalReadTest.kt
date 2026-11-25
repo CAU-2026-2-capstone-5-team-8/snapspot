@@ -113,8 +113,14 @@ class LocalReadTest {
     }
 
     @Test
+    fun `a code made before there was a page is still read on the phone`() {
+        val old = "snapspot://import?v=1&d=" + "AAAA"
+        assertEquals(ReadRoute.SHARE, planRead(page("장소 공유", barcodes = listOf(Barcode(Box(0, 0, 9, 9), old)))).route)
+    }
+
+    @Test
     fun `a damaged SnapSpot code is not sent to be read as a picture either`() {
-        val plan = planRead(page("SnapSpot 장소 3곳", barcodes = listOf(Barcode(Box(0, 0, 9, 9), "snapspot://import?v=1&d=AAAA"))))
+        val plan = planRead(page("SnapSpot 장소 3곳", barcodes = listOf(Barcode(Box(0, 0, 9, 9), "https://cau-2026-2-capstone-5-team-8.github.io/course/#2.AAAA"))))
         assertEquals(ReadRoute.SHARE, plan.route)
         assertEquals(ShareRead.Broken, plan.share)
     }

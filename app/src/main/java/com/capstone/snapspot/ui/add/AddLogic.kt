@@ -5,6 +5,7 @@ import com.capstone.snapspot.core.Candidate
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.Extract
 import com.capstone.snapspot.core.KakaoApi
+import com.capstone.snapspot.core.CourseTimes
 import com.capstone.snapspot.core.ShareRead
 import com.capstone.snapspot.core.SharedPlace
 import com.capstone.snapspot.core.isDate
@@ -55,14 +56,15 @@ data class Draft(
     val hasPhoto: Boolean get() = imageUri.isNotEmpty()
 }
 
-/** Received places and which of them (by position) the user takes. [course]: they are in visiting order. */
-data class SharedImport(val places: List<SharedPlace>, val course: Boolean, val picked: Set<Int>) {
+/** Received places and which of them (by position) the user takes. [course]: they are in visiting order; [times]: the sender's. */
+data class SharedImport(val places: List<SharedPlace>, val course: Boolean, val picked: Set<Int>, val times: CourseTimes? = null) {
     fun toggle(i: Int) = copy(picked = if (i in picked) picked - i else picked + i)
 }
 
 /** What a code holds, ready to confirm: places not saved yet start out picked. */
 fun sharedImport(share: ShareRead.Places, saved: List<Place>) = SharedImport(
     share.places, share.course, share.places.indices.filter { share.places[it].savedIn(saved) == null }.toSet(),
+    share.times,
 )
 
 /**

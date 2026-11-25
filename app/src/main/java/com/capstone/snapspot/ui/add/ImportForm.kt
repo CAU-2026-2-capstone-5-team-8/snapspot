@@ -41,14 +41,16 @@ fun ImportForm(import: SharedImport, saved: List<Place>, here: Coords?, onToggle
             (if (import.course) "방문 순서대로 보여 드려요. " else "") + "저장하면 이 휴대폰에서도 근처 알림을 받아요. 뺄 곳은 눌러서 빼세요.",
             style = SnapType.meta, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
         )
+        import.times?.let { Text(receivedTimesText(it), style = SnapType.meta, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)) }
         import.places.forEachIndexed { i, p ->
-            ImportRow(p, i + 1, import.course, picked = i in import.picked, saved = p.savedIn(saved) != null, here = here) { onToggle(i) }
+            val time = import.times?.let { t -> t.stops.getOrNull(i)?.let { listOfNotNull(receivedTimeText(t.startMinute, it), receivedMealReason(it)) } }.orEmpty()
+            ImportRow(p, i + 1, import.course, time, picked = i in import.picked, saved = p.savedIn(saved) != null, here = here) { onToggle(i) }
         }
     }
 }
 
 @Composable
-private fun ImportRow(p: SharedPlace, number: Int, course: Boolean, picked: Boolean, saved: Boolean, here: Coords?, onToggle: () -> Unit) {
+private fun ImportRow(p: SharedPlace, number: Int, course: Boolean, time: List<String>, picked: Boolean, saved: Boolean, here: Coords?, onToggle: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(SnapShapes.card).background(SnapColors.surface)
             .toggleable(value = picked, enabled = !saved, role = Role.Checkbox, onValueChange = { onToggle() })
@@ -61,6 +63,7 @@ private fun ImportRow(p: SharedPlace, number: Int, course: Boolean, picked: Bool
             Text(p.name, style = SnapType.title.copy(fontSize = 15.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(listOf(p.category, p.address).filter { it.isNotBlank() }.joinToString(" · "), style = SnapType.meta, maxLines = 2, overflow = TextOverflow.Ellipsis)
             p.endDate?.let { Text("${it}까지", style = SnapType.meta) }
+            time.forEach { Text(it, style = SnapType.meta.copy(color = SnapColors.ink2)) }
         }
         when {
             saved -> Text("저장됨", style = SnapType.label.copy(color = SnapColors.muted))

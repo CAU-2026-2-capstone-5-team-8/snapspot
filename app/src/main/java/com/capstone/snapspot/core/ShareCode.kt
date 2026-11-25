@@ -1,7 +1,11 @@
 /**
  * Saved places as a link small enough for one QR code, so two phones can hand places over without a server.
  * Only what the receiver needs to find and be alerted at the place goes in: no photo, no note, no gift card and
- * nothing about when the sender was there. Everything read back is checked, because anyone can make a QR code.
+ * nothing about when the sender was there. A course adds its times (core/CourseTimes.kt). Everything read back is
+ * checked, because anyone can make a QR code.
+ *
+ * The link opens a page of the team's `course` repository, so a camera without SnapSpot shows the places too. They are
+ * after the '#', which browsers do not send to a server. The page reads the same format: change both together.
  */
 package com.capstone.snapspot.core
 
@@ -15,9 +19,14 @@ import kotlin.math.roundToInt
 /** Places in one code. More makes the squares too small to photograph reliably (ShareCodeTest measures it). */
 const val MAX_SHARE = 10
 
-private const val VERSION = 1
-private const val PREFIX = "snapspot://import?v="
-private val LINK = Regex("""snapspot://import\?v=(\d{1,4})&d=([A-Za-z0-9_-]+)""")
+/** Version 1 is a bare deflate stream; 2 adds a checksum, so a changed link is refused instead of read garbled. */
+private const val VERSION = 2
+private const val PAGE = "https://cau-2026-2-capstone-5-team-8.github.io/course/"
+
+/** The page's "SnapSpot에서 열기", and the codes made before there was a page. */
+private const val IMPORT = "snapspot://import"
+private val PAGE_LINK = Regex(Regex.escape(PAGE) + """#(\d{1,4})\.([A-Za-z0-9_-]+)""")
+private val IMPORT_LINK = Regex(Regex.escape(IMPORT) + """\?v=(\d{1,4})&d=([A-Za-z0-9_-]+)""")
 
 /** Coordinates as whole numbers of 1e-5 degrees: about a meter. */
 private const val COORD = 100_000.0
@@ -43,8 +52,8 @@ data class SharedPlace(
 
 /** What a SnapSpot link holds. */
 sealed interface ShareRead {
-    /** [course]: the places are in visiting order. */
-    data class Places(val places: List<SharedPlace>, val course: Boolean) : ShareRead
+    /** [course]: the places are in visiting order. [times]: when the sender's course reaches each of them, if the code says. */
+    data class Places(val places: List<SharedPlace>, val course: Boolean, val times: CourseTimes? = null) : ShareRead
 
     /** Made by a newer app. */
     data object TooNew : ShareRead
@@ -57,30 +66,81 @@ private val BREAKS = Regex("""[\t\r\n]+""")
 
 private fun clean(s: String, max: Int) = s.replace(BREAKS, " ").trim().take(max)
 
-/** The link for these places, in this order; at most [MAX_SHARE]. [course]: the order is the visiting order. */
-fun shareLink(places: List<Place>, course: Boolean): String {
-    val lines = places.take(MAX_SHARE).map { p ->
-        listOf(
+/**
+ * The link for these places, in this order; at most [MAX_SHARE]. [course]: the order is the visiting order, reached at
+ * [times] (one per place) when they are known.
+ */
+fun shareLink(places: List<Place>, course: Boolean, times: CourseTimes? = null): String {
+    val taken = places.take(MAX_SHARE)
+    val timed = times?.takeIf { course && it.stops.size == taken.size }
+    val head = listOfNotNull(
+        if (course) "c" else "p",
+        timed?.let { (it.startMinute / 60 * 100 + it.startMinute % 60).toString().padStart(4, '0') }, timed?.walkMinutes?.toString(),
+    ).joinToString("\t")
+    val lines = taken.mapIndexed { i, p ->
+        val time = timed?.stops?.get(i)
+        (listOf(
             clean(p.name, NAME_MAX), clean(p.address, ADDRESS_MAX), clean(p.category, CATEGORY_MAX),
             (p.latitude * COORD).roundToInt(), (p.longitude * COORD).roundToInt(), p.radius,
             p.endDate.orEmpty(), p.kakaoId.orEmpty(),
-        ).joinToString("\t")
+        ) + listOfNotNull(time?.after, time?.stay, time?.let(::mealCode))).joinToString("\t")
     }
-    val body = (listOf(if (course) "c" else "p") + lines).joinToString("\n")
-    return "$PREFIX$VERSION&d=${Base64.getUrlEncoder().withoutPadding().encodeToString(deflate(body.toByteArray()))}"
+    val body = (listOf(head) + lines).joinToString("\n")
+    return "$PAGE#$VERSION.${Base64.getUrlEncoder().withoutPadding().encodeToString(deflate(body.toByteArray()))}"
+}
+
+/** "l" lunch, "d" dinner; a capital when the order was changed for it. */
+private val MEAL_CODES = mapOf("l" to "점심", "d" to "저녁")
+
+private fun mealCode(t: StopTime): String {
+    val code = MEAL_CODES.entries.firstOrNull { it.value == t.meal }?.key ?: return ""
+    return if (t.moved) code.uppercase() else code
 }
 
 /** Reads a SnapSpot link; null when [text] is not one (any other QR code or barcode). */
 fun readShare(text: String): ShareRead? {
-    if (!text.startsWith(PREFIX)) return null
-    val m = LINK.matchEntire(text.trim()) ?: return ShareRead.Broken
-    if (m.groupValues[1].toInt() > VERSION) return ShareRead.TooNew
-    val body = runCatching { inflate(Base64.getUrlDecoder().decode(m.groupValues[2])) }.getOrNull() ?: return ShareRead.Broken
+    val link = when {
+        text.startsWith(PAGE) -> PAGE_LINK
+        text.startsWith(IMPORT) -> IMPORT_LINK
+        else -> return null
+    }
+    val m = link.matchEntire(text.trim()) ?: return ShareRead.Broken
+    val version = m.groupValues[1].toInt()
+    if (version > VERSION) return ShareRead.TooNew
+    val body = runCatching { inflate(Base64.getUrlDecoder().decode(m.groupValues[2]), checked = version > 1) }.getOrNull() ?: return ShareRead.Broken
     val lines = body.split("\n")
-    val places = lines.drop(1).take(MAX_SHARE).mapNotNull(::readPlace).distinct()
-    if (lines[0] !in setOf("c", "p") || places.isEmpty()) return ShareRead.Broken
-    return ShareRead.Places(places, course = lines[0] == "c")
+    val head = lines[0].split("\t")
+    val read = lines.drop(1).take(MAX_SHARE).mapNotNull { line -> readPlace(line)?.let { it to readTime(line) } }.distinctBy { it.first }
+    if (head[0] !in setOf("c", "p") || read.isEmpty()) return ShareRead.Broken
+    val course = head[0] == "c"
+    return ShareRead.Places(read.map { it.first }, course, if (course) courseTimesOf(head, read.map { it.second }) else null)
 }
+
+/** Null unless the course's start and every place's time are there and possible: half a timetable says nothing. */
+private fun courseTimesOf(head: List<String>, times: List<StopTime?>): CourseTimes? {
+    val start = START.matchEntire(head.getOrElse(1) { "" })?.groupValues ?: return null
+    val stops = times.filterNotNull()
+    if (stops.size != times.size) return null
+    return CourseTimes(start[1].toInt() * 60 + start[2].toInt(), number(head.getOrNull(2), 1..COURSE_MAX_MIN), stops)
+}
+
+private fun readTime(line: String): StopTime? {
+    val f = line.split("\t")
+    val code = f.getOrElse(10) { "" }
+    val meal = MEAL_CODES[code.lowercase()]
+    return StopTime(
+        after = number(f.getOrNull(8), 0..COURSE_MAX_MIN) ?: return null,
+        stay = number(f.getOrNull(9), 0..STAY_MAX_MIN) ?: return null,
+        meal = meal, moved = meal != null && code[0].isUpperCase(),
+    )
+}
+
+private val START = Regex("""([01]\d|2[0-3])([0-5]\d)""")
+private const val STAY_MAX_MIN = 600
+
+private fun number(s: String?, range: IntRange): Int? = s?.takeIf { NUMBER.matches(it) }?.toInt()?.takeIf { it in range }
+
+private val NUMBER = Regex("""\d{1,4}""")
 
 /** A line that does not describe a place (no name, coordinates off the map) is dropped. */
 private fun readPlace(line: String): SharedPlace? {
@@ -116,7 +176,7 @@ fun SharedPlace.toPlace(id: String, now: Long): Place = Place(
 fun SharedPlace.savedIn(places: List<Place>): Place? = findDuplicatePlace(places, name, kakaoId, Coords(latitude, longitude))
 
 private fun deflate(bytes: ByteArray): ByteArray {
-    val d = Deflater(Deflater.BEST_COMPRESSION, true)
+    val d = Deflater(Deflater.BEST_COMPRESSION)
     try {
         d.setInput(bytes)
         d.finish()
@@ -129,9 +189,9 @@ private fun deflate(bytes: ByteArray): ByteArray {
     }
 }
 
-/** Null when the bytes are not a whole deflate stream or unpack to more than [MAX_BYTES]. */
-private fun inflate(bytes: ByteArray): String? {
-    val i = Inflater(true)
+/** Null when the bytes are not exactly one whole stream or unpack to more than [MAX_BYTES]; a wrong checksum throws. */
+private fun inflate(bytes: ByteArray, checked: Boolean): String? {
+    val i = Inflater(!checked)
     try {
         i.setInput(bytes)
         val out = ByteArrayOutputStream()
@@ -142,6 +202,7 @@ private fun inflate(bytes: ByteArray): String? {
             out.write(buf, 0, n)
             if (out.size() > MAX_BYTES) return null
         }
+        if (i.remaining > 0) return null
         return out.toString(Charsets.UTF_8.name())
     } finally {
         i.end()
