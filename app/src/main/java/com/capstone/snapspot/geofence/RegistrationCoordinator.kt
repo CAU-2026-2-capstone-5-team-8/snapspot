@@ -103,7 +103,7 @@ fun registrationErrorLabel(error: String?): String = when (error) {
     "location_permission" -> "위치 권한을 항상 허용으로 설정해 주세요"
     "location_unavailable" -> "Google 위치 정확도와 위치 설정을 확인해 주세요"
     "too_many_geofences", "too_many_pending_intents" -> "휴대폰의 지오펜스 등록 한도를 확인해 주세요"
-    "boot", "app_update", "geofence_error" -> "감시 목록을 다시 등록해야 해요"
+    "boot", "app_update", "geofence_error" -> "알림 장소를 다시 등록해야 해요"
     "request_id_too_long" -> "저장 항목의 식별 정보가 너무 길어요. 항목을 확인해 주세요"
     "cancelled" -> "등록이 중단돼 현재 상태를 확인할 수 없어요"
     else -> "등록에 실패했어요. 잠시 후 다시 시도해 주세요"

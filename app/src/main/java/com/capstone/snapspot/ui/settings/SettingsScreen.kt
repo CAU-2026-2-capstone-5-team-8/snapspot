@@ -81,7 +81,7 @@ internal const val REGION_HOURS_EXPLANATION =
         "기본은 ${REGION_HOURS_DEFAULT}시간이에요."
 
 internal const val DAILY_CAP_EXPLANATION =
-    "하루에 보낼 수 있는 알림의 최대 개수예요. 쿠폰 알림과 장소 알림에 각각 적용돼요. " +
+    "하루에 보낼 수 있는 알림의 최대 개수예요. 기프티콘 알림과 장소 알림에 각각 적용돼요. " +
         "마감이 임박한 알림은 이 개수와 별도로 올 수 있어요. 기본은 ${DAILY_ALERT_CAP}개예요."
 
 internal const val GAP_HOURS_EXPLANATION =

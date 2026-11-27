@@ -93,7 +93,7 @@ fun StatusScreen(vm: HomeViewModel, onBack: () -> Unit, onAskPermissions: () -> 
         ) {
             BigTitle(
                 if (perms.alertsOn && confirmed) null else "지금은",
-                if (perms.alertsOn && confirmed) "등록 요청을 마친 장소 ${watching}곳" else "감시 등록 상태를 확인해 주세요",
+                if (perms.alertsOn && confirmed) "등록 요청을 마친 장소 ${watching}곳" else "알림 등록 상태를 확인해 주세요",
                 Modifier.padding(start = 4.dp, top = 4.dp, bottom = 8.dp),
             )
 
@@ -102,7 +102,7 @@ fun StatusScreen(vm: HomeViewModel, onBack: () -> Unit, onAskPermissions: () -> 
             if (!confirmed) Notice(when (attempt?.phase) {
                 RegistrationPhase.FAILED -> if (attempt.removal == RequestOutcome.SUCCEEDED && attempt.addition == RequestOutcome.FAILED)
                     "기존 목록은 제거했지만 새 목록을 등록하지 못했어요. " + registrationErrorLabel(attempt.error)
-                    else "현재 감시 여부를 확인할 수 없어요. " + registrationErrorLabel(attempt.error)
+                    else "지금 알림이 등록돼 있는지 확인할 수 없어요. " + registrationErrorLabel(attempt.error)
                 RegistrationPhase.REGISTERED -> "등록 완료 기록은 있지만 현재 권한과 위치 설정을 확인해야 해요."
                 RegistrationPhase.CANCELLED, RegistrationPhase.INVALIDATED -> registrationErrorLabel(attempt.error)
                 RegistrationPhase.REMOVING, RegistrationPhase.REMOVED, RegistrationPhase.ADDING -> "목록 교체의 완료를 아직 확인하지 못했어요. 작업이 중단됐다면 앱을 다시 열어 주세요."
@@ -147,7 +147,7 @@ fun StatusScreen(vm: HomeViewModel, onBack: () -> Unit, onAskPermissions: () -> 
                         FactRow("계획 생성", ago(attempt?.plannedAt ?: w.at))
                         FactRow("마지막 등록 시도", attempt?.let { registrationPhaseLabel(it.phase) } ?: "아직 확인하지 못했어요")
                         FactRow("등록 완료", attempt?.addCompletedAt?.let(::ago) ?: "완료 기록이 없어요")
-                        Text("등록 완료는 OS가 감시 요청을 받아들였다는 뜻이에요. 현재 감시나 알림 표시를 보장하지는 않아요.", style = SnapType.meta)
+                        Text("등록 완료는 휴대폰이 알림 요청을 받아들였다는 뜻이에요. 지금 알림이 꼭 온다는 뜻은 아니에요.", style = SnapType.meta)
                         FactRow("카카오 검색", kakaoSearchLabel(w.requests))
                         FactRow("기준 위치", if (w.here != null) "확인됨" else "아직 모름")
                     }

@@ -17,7 +17,7 @@ class DigestTest {
         assertEquals(listOf("c2", "c1"), d.coupons.map { it.id }) // soonest expiry first
         assertEquals(listOf("p1"), d.places.map { it.id })
         assertEquals(3, d.size)
-        assertEquals("📍 근처예요: 쿠폰 2장, 저장한 곳 1곳" to "이디야 라떼, 스타벅스 아메리카노 외 1개", digestText(d, NOW))
+        assertEquals("📍 근처예요: 기프티콘 2장, 저장한 곳 1곳" to "이디야 라떼, 스타벅스 아메리카노 외 1개", digestText(d, NOW))
         assertEquals("snapspot://coupon/c2", digestLink(d, NOW))
     }
 
@@ -57,7 +57,7 @@ class DigestTest {
         )
         val d = regionDigest(entry, places, coupons, setOf(sb, ed), NOW)
         val (title, body) = digestText(d, NOW)
-        assertEquals("⏰ 마감 임박 · 근처예요: 쿠폰 2장, 저장한 곳 2곳", title)
+        assertEquals("⏰ 마감 임박 · 근처예요: 기프티콘 2장, 저장한 곳 2곳", title)
         assertEquals("어니언 성수(D-2), 이디야 라떼 외 2개", body)
     }
 
