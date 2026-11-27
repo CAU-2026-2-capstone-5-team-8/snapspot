@@ -336,10 +336,10 @@
 | **사람 정답표** ([`docs/recommend/taste-human.tsv`](docs/recommend/taste-human.tsv)) | 사람이 직접 본 188곳을 괜찮아요 / 애매로 표시 | 표에 있는 145곳 중 **137곳(94%)** 괜찮아요 | 한 사람(만든 사람) 판정. 표에 없는 추천은 못 잼 |
 | **팀원 블라인드** ([`docs/recommend/taste-team.md`](docs/recommend/taste-team.md)) | 팀원 2명이 15문제에서 앱 추천 3곳과 가까운 순 3곳을 이름표 없이 섞어 보고 "이 사람이라면 가 보고 싶어 할 곳"을 고름 | 앱 추천 **92%**, 가까운 순 18%. 두 사람 판단 일치 92% | 2명 × 15문제(90곳). 가상 사용자를 대신 판단 |
 | 분류 규칙 | 취향마다 미리 정한 분류 단어(디저트 = 베이커리·디저트·제과…) | 96%, 가까운 순 14%, 무작위 30% | 앱과 같은 분류 글자를 봐서 앱에 유리 |
-| **AI 블라인드** (사람과 잘 맞는 판정) | 앱 추천과 다른 방식의 추천을 섞어 이름표 없이 "이 사람이 가 보고 싶어 할 곳"을 고르게 함(측정할 때만, 128문항). Claude Opus 5.5·GPT-6.2 Sol은 학교 게이트웨이(`-PtasteJudge=baze`), Fable 5.2는 에이전트가 파일로 답함 | Opus 5.5 **92%**, GPT-6.2 Sol **95%**, Fable **88%** ([Opus](docs/recommend/taste-live-baze-claude-opus-5-5.md), [GPT](docs/recommend/taste-live-baze-gpt-6.2-sol.md), [Fable](docs/recommend/taste-live-claude.md)) | 팀원과 같은 판단: Opus 88~91%, GPT 86~88%, Fable 84~87%(사람끼리는 98%) |
+| **AI 블라인드** (사람과 잘 맞는 판정) | 앱 추천과 다른 방식의 추천을 섞어 이름표 없이 "이 사람이 가 보고 싶어 할 곳"을 고르게 함(측정할 때만, 128문항). Claude Opus 5.5·GPT-6.2 Sol·Grok 4.7은 학교 게이트웨이(`-PtasteJudge=baze`), Fable 5.2는 에이전트가 파일로 답함 | Opus 5.5 **92%**, GPT-6.2 Sol **95%**, Grok 4.7 **92%**, Fable **88%** ([Opus](docs/recommend/taste-live-baze-claude-opus-5-5.md), [GPT](docs/recommend/taste-live-baze-gpt-6.2-sol.md), [Grok](docs/recommend/taste-live-baze-grok-4.7.md), [Fable](docs/recommend/taste-live-claude.md)) | 팀원과 같은 판단: Opus·Grok 88~91%, GPT 86~88%, Fable 84~87%(사람끼리는 98%) |
 | AI 블라인드 (사람과 덜 맞는 판정) | 같은 질문을 Mistral Large 4(엔비디아 무료 API), Gemini 3.1 Pro·3.5 Flash(학교 게이트웨이)에게 | Mistral 75%, Gemini 3.1 Pro 75%, Gemini 3.5 Flash 72% ([Mistral](docs/recommend/taste-live-nvidia.md), [3.1 Pro](docs/recommend/taste-live-baze-gemini-3.1-pro-preview.md), [3.5 Flash](docs/recommend/taste-live-baze-gemini-3.5-flash.md)) | 팀원과 같은 판단: Mistral 76~78%, Gemini 63~65%. 팀원은 앱 추천 45곳 중 41~42곳을 골랐는데 Gemini는 29곳만 골랐어요. 이름을 모르는 체인 곰탕집·근린공원·작은 칵테일바를 빼요 |
 
-사람과 판단이 잘 맞는 판정기일수록 앱 추천을 높게 봤어요. 그래서 AI 숫자는 사람 판단에 가까운 Opus·GPT·Fable을 기준으로 봐요.
+사람과 판단이 잘 맞는 판정기일수록 앱 추천을 높게 봤어요. Qwen·Kimi·DeepSeek·Solar까지 회사가 다른 모델 11개로 봐도 대체로 같았어요([`docs/recommend/taste-team.md`](docs/recommend/taste-team.md)). 그래서 AI 숫자는 사람 판단에 가까운 Opus·GPT·Grok·Fable을 기준으로 봐요.
 
 바꾼 효과는 흔들리지 않는 사람 정답표로 봐요. 처음엔 어린이공원·공연장도 "괜찮아요"로 눌렀는데, 다시 보니 서울숲·미술관 좋아하는 사람에게는 덜 보여 주는 게 낫다고 정해서 그 11곳은 "애매"로 바꿨어요(표의 메모 칸).
 
