@@ -46,20 +46,20 @@ fun NeighborhoodLarge(content: NeighborhoodContent) {
             spec = if (course != null) courseMap(content, course) else aroundMap(content),
             widthDp = mapW,
             heightDp = mapH,
-            modifier = GlanceModifier.fillMaxWidth().height(mapH.dp).clickable(openApp(ctx, if (course != null) "route" else "map")),
+            modifier = GlanceModifier.fillMaxWidth().height(mapH.dp).clickable(openApp(ctx, if (course != null) courseLink(course) else "map")),
         ) {
             Column(modifier = GlanceModifier.padding(8.dp)) { MapLabel(if (course != null) "가 볼 곳" else "내 주변") }
         }
         Spacer(GlanceModifier.height(10.dp))
         Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (course != null) {
-                Column(modifier = GlanceModifier.defaultWeight().clickable(openApp(ctx, "route"))) {
+                Column(modifier = GlanceModifier.defaultWeight().clickable(openApp(ctx, courseLink(course)))) {
                     Text(course.title, maxLines = 1, style = MonoText.title(15.sp))
                     val stats = listOfNotNull(courseStats(course), courseGifticons(course)).joinToString(" · ")
                     Text(stats, maxLines = 1, style = MonoText.muted(11.sp))
                 }
                 Spacer(GlanceModifier.width(8.dp))
-                InkPill("출발", openApp(ctx, "route"), R.drawable.ic_w_nb_walk)
+                InkPill("출발", openApp(ctx, courseLink(course)), R.drawable.ic_w_nb_walk)
             } else {
                 Column(modifier = GlanceModifier.defaultWeight().padding(end = 8.dp)) {
                     Text("가 볼 곳", maxLines = 1, style = MonoText.title(15.sp))

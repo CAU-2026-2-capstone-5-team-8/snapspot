@@ -8,6 +8,7 @@ import android.os.Looper
 import android.os.SystemClock
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.Fix
+import com.capstone.snapspot.core.LiveFix
 import com.capstone.snapspot.diagnostics.LocationEvidence
 import kotlinx.coroutines.CancellationException
 import com.capstone.snapspot.geofence.hasFineLocation
@@ -29,11 +30,20 @@ class LocationTracker(private val ctx: Context) {
     private val fused = LocationServices.getFusedLocationProviderClient(ctx)
     private val _here = MutableStateFlow<Coords?>(null)
     val here: StateFlow<Coords?> = _here.asStateFlow()
-    private var running = false
+    /** The tracked fix while the app tracks one, with when it was taken; null once tracking stops (the widgets). */
+    private val _live = MutableStateFlow<LiveFix?>(null)
+    val live: StateFlow<LiveFix?> = _live.asStateFlow()
+    @Volatile private var running = false
+
+    private fun take(loc: Location) {
+        val at = Coords(loc.latitude, loc.longitude)
+        _here.value = at
+        if (running) _live.value = LiveFix(at, loc.time)
+    }
 
     private val callback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
-            result.lastLocation?.let { _here.value = Coords(it.latitude, it.longitude) }
+            result.lastLocation?.let(::take)
         }
     }
 
@@ -41,7 +51,7 @@ class LocationTracker(private val ctx: Context) {
     fun start() {
         if (running || !hasFineLocation(ctx)) return
         running = true
-        fused.lastLocation.addOnSuccessListener { loc -> if (loc != null && _here.value == null) _here.value = Coords(loc.latitude, loc.longitude) }
+        fused.lastLocation.addOnSuccessListener { loc -> if (loc != null && _live.value == null) take(loc) }
         val req = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 10_000).setMinUpdateDistanceMeters(25f).build()
         fused.requestLocationUpdates(req, callback, Looper.getMainLooper())
     }
@@ -49,6 +59,7 @@ class LocationTracker(private val ctx: Context) {
     fun stop() {
         if (!running) return
         running = false
+        _live.value = null
         fused.removeLocationUpdates(callback)
     }
 
