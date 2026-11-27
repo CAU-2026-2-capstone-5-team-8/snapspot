@@ -23,4 +23,9 @@ class ShareScreenTest {
         assertEquals("오전 10:30쯤 시작해서 오후 2:55쯤 끝나는 코스로 담겨요.", sharedTimesText(times))
         assertEquals("SnapSpot 코스 7곳 · 카메라로 찍거나 앱의 갤러리로 넣어 주세요", shareCaption(7, course = true))
     }
+
+    @Test
+    fun `a course cut to fit one code says how much went in`() {
+        assertEquals("코스 19곳 중 앞의 17곳만 담았어요. 더 담으면 QR이 너무 촘촘해져서 찍어도 읽히지 않아요.", shareCutText(19, 17, course = true))
+    }
 }

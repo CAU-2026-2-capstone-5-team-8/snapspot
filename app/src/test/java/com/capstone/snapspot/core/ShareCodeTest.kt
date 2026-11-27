@@ -1,5 +1,6 @@
 package com.capstone.snapspot.core
 
+import com.capstone.snapspot.core.model.Place
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.LuminanceSource
 import com.google.zxing.common.HybridBinarizer
@@ -11,6 +12,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.util.Base64
 import java.util.zip.Deflater
+import kotlin.random.Random
 
 class ShareCodeTest {
     private val onion = place(id = "a", kakaoId = "1234567").copy(note = "엄마랑 가기", imageUri = "file:///shots/x.jpg", lastNotifiedAt = 5, radius = 300, endDate = "2026-12-31")
@@ -31,6 +33,23 @@ class ShareCodeTest {
     ).mapIndexed { i, (name, address, category) ->
         place(id = "p$i", name = name, category = category, latitude = 37.54 + i * 0.00137, longitude = 127.05 + i * 0.00091, kakaoId = "${749898900L + i * 51_733_217L}")
             .copy(address = address, endDate = if (i % 3 == 0) "2026-12-${10 + i}" else null)
+    }
+
+    /** Ten more of the same kind, for codes that hold more than ten. */
+    private val more = listOf(
+        Triple("성수연방", "서울 성동구 성수이로14길 14", "복합문화공간"),
+        Triple("포인트오브뷰 성수", "서울 성동구 연무장길 18", "문구,팬시"),
+        Triple("카페 할아버지공장", "서울 성동구 성수이로7길 9", "카페"),
+        Triple("성수족발", "서울 성동구 아차산로7길 7", "족발,보쌈"),
+        Triple("로우키 성수", "서울 성동구 연무장길 30", "커피전문점"),
+        Triple("메가박스 성수", "서울 성동구 왕십리로 50", "영화관"),
+        Triple("탬버린즈 성수 플래그십", "서울 성동구 연무장길 9", "화장품"),
+        Triple("자연도소금빵 성수", "서울 성동구 연무장7길 3", "베이커리"),
+        Triple("성수 사진전", "서울 성동구 성수동1가 685-1", "전시"),
+        Triple("향수 팝업스토어", "서울 성동구 성수동2가 277-17", "팝업스토어"),
+    ).mapIndexed { i, (name, address, category) ->
+        place(id = "q$i", name = name, category = category, latitude = 37.5421 + i * 0.00137, longitude = 127.0483 + i * 0.00091, kakaoId = "${1267231070L + i * 51_733_217L}")
+            .copy(address = address, endDate = if (i % 3 == 0) "2026-12-${20 + i}" else null)
     }
 
     private fun places(link: String) = readShare(link) as ShareRead.Places
@@ -168,8 +187,9 @@ class ShareCodeTest {
     }
 
     @Test
-    fun `at most ten places go in`() {
-        assertEquals(MAX_SHARE, places(shareLink(ten + ten.map { it.copy(kakaoId = it.kakaoId + "1") }, course = false)).places.size)
+    fun `at most MAX_SHARE places go in`() {
+        val thirty = ten + ten.map { it.copy(kakaoId = it.kakaoId + "1") } + ten.map { it.copy(kakaoId = it.kakaoId + "2") }
+        assertEquals(MAX_SHARE, places(shareLink(thirty, course = false)).places.size)
     }
 
     @Test
@@ -213,11 +233,34 @@ class ShareCodeTest {
     @Test
     fun `ten real places fit a code that can be photographed, and the code reads back`() {
         val link = shareLink(ten, course = true, times = times(10, mapOf(6 to StopTime(312, 60, "저녁", moved = true))))
-        val qr = qrMatrix(link)!!
+        val qr = shareQr(link)!!
         println("QR: ${ten.size} places = ${link.length} characters, ${qr.size} squares a side")
         // A photo is scaled to 1024px wide: at half the photo's width, each square still gets 4 pixels.
-        assertTrue(512 / (qr.size + 2 * QR_QUIET) >= 4, "${qr.size} squares a side")
+        assertTrue(512 / (QR_MAX_SIDE + 2 * QR_QUIET) >= 4)
         assertEquals(link, scan(qr))
+    }
+
+    @Test
+    fun `places go in while the code can still be photographed`() {
+        val twenty = ten + more
+        fun course(ps: List<Place>) = shareLink(ps, course = true, times = times(ps.size))
+        val n = placesThatFit(twenty) { course(it) }
+        val link = course(twenty.take(n))
+        val qr = shareQr(link)!!
+        println("QR: $n Seongsu places fit one code, ${qr.size} squares a side")
+        assertTrue(n in 11 until MAX_SHARE, "$n places")
+        assertEquals(link, scan(qr))
+        assertNull(shareQr(course(twenty.take(n + 1))), "one more is too many")
+    }
+
+    @Test
+    fun `long names leave room for fewer places, short ones for the most`() {
+        val r = Random(1)
+        fun words(n: Int) = String(CharArray(n) { (0xAC00 + r.nextInt(11_172)).toChar() })
+        val long = ten.map { it.copy(name = words(60), address = words(100), category = words(30)) }
+        assertTrue(placesThatFit(long) { shareLink(it, course = false) } in 1..3)
+        val short = List(MAX_SHARE + 5) { i -> place(id = "s$i", name = "카페$i", latitude = 37.54 + i * 0.001).copy(address = "") }
+        assertEquals(MAX_SHARE, placesThatFit(short) { shareLink(it, course = false) })
     }
 
     @Test
