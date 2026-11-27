@@ -13,7 +13,11 @@ class ShareScreenTest {
 
     @Test
     fun `every text on the share screen and picture is recognized by itself`() {
-        for (text in listOf(SHARE_HOW, SHARE_PRIVACY, SHARE_PRIVACY_COURSE, SHARE_SEND, sharedTimesText(times), shareCaption(3, course = false), shareCaption(10, course = true))) {
+        val texts = listOf(
+            SHARE_HOW, SHARE_PRIVACY, SHARE_PRIVACY_COURSE, SHARE_SEND, SHARE_FULL, sharedTimesText(times), sharedCountText(4),
+            shareCaption(3, course = false), shareCaption(10, course = true), shareCutText(19, 17, course = true), shareCutText(25, 20, course = false),
+        )
+        for (text in texts) {
             assertTrue(looksLikeShare(text), text)
         }
     }

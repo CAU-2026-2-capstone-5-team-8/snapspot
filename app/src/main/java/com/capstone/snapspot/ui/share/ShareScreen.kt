@@ -50,7 +50,6 @@ import com.capstone.snapspot.core.minuteText
 import com.capstone.snapspot.core.model.Place
 import com.capstone.snapspot.core.placeEnded
 import com.capstone.snapspot.core.placesThatFit
-import com.capstone.snapspot.core.qrMatrix
 import com.capstone.snapspot.core.shareLink
 import com.capstone.snapspot.core.shareQr
 import com.capstone.snapspot.image.QrImage
@@ -100,7 +99,8 @@ fun ShareScreen(places: List<Place>, initialIds: List<String>, start: CourseStar
     val chosen = edited ?: opened.take(fit).map { it.id }
     val picked = chosen.mapNotNull { byId[it] }
     val times = remember(picked, start) { timesFor(picked) }
-    val qr = remember(picked, times) { if (picked.isEmpty()) null else qrMatrix(shareLink(picked, course, times)) }
+    // Taking a stop out can make the code larger (a course back under a day carries its times again): too large shows the notice.
+    val qr = remember(picked, times) { if (picked.isEmpty()) null else shareQr(shareLink(picked, course, times)) }
     val others = open.filter { it.id !in chosen }
     // Another phone's camera reads it from this screen.
     FullBrightness(qr != null)
@@ -157,7 +157,7 @@ fun ShareScreen(places: List<Place>, initialIds: List<String>, start: CourseStar
                 }
             }
             item(key = "head") {
-                Text("${picked.size}곳을 담았어요 · QR을 찍어서 읽을 수 있는 만큼 담겨요", style = SnapType.label, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
+                Text(sharedCountText(picked.size), style = SnapType.label, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
             }
             items(picked, key = { it.id }) { p -> PickRow(p, chosen.indexOf(p.id) + 1, course) { toggle(p.id) } }
             if (others.isNotEmpty()) item(key = "others") {
@@ -171,7 +171,10 @@ fun ShareScreen(places: List<Place>, initialIds: List<String>, start: CourseStar
     }
 }
 
-/** Over the code when the course it was opened with did not all fit. */
+/** Over the list of picked places. */
+internal fun sharedCountText(count: Int): String = "${count}곳을 담았어요 · QR을 찍어서 읽을 수 있는 만큼 담겨요"
+
+/** Over the code when the course it was opened with did not all fit, by its length or by [MAX_SHARE]. */
 internal fun shareCutText(total: Int, fit: Int, course: Boolean): String =
     "${if (course) "코스" else "고른 장소"} ${total}곳 중 앞의 ${fit}곳만 담았어요. 더 담으면 QR이 너무 촘촘해져서 찍어도 읽히지 않아요."
 
