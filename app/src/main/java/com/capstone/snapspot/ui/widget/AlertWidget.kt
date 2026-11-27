@@ -114,7 +114,7 @@ private fun AlertBody(ctx: Context, around: Int?, today: Int?, pausedUntil: Long
                 if (on) {
                     Pill("1시간 쉬기", actionRunCallback<PauseHourAction>(), GlanceModifier.defaultWeight())
                     Spacer(GlanceModifier.width(4.dp))
-                    Pill("오늘 끄기", actionRunCallback<PauseTodayAction>(), GlanceModifier.defaultWeight())
+                    Pill("오늘은 쉬기", actionRunCallback<PauseTodayAction>(), GlanceModifier.defaultWeight())
                 } else {
                     Pill("다시 켜기", actionRunCallback<ResumeAlertsAction>(), GlanceModifier.defaultWeight())
                 }
@@ -125,7 +125,7 @@ private fun AlertBody(ctx: Context, around: Int?, today: Int?, pausedUntil: Long
 
 @Composable
 private fun Pill(label: String, action: Action, modifier: GlanceModifier = GlanceModifier) {
-    // Shares the row: a fixed padding cut "오늘 끄기" off on a narrow 2×2 cell.
+    // Shares the row: a fixed padding cut the second label off on a narrow 2×2 cell.
     Box(
         modifier.background(ImageProvider(R.drawable.ic_w_alert_pill)).padding(horizontal = 2.dp, vertical = 6.dp).clickable(action),
         contentAlignment = Alignment.Center,

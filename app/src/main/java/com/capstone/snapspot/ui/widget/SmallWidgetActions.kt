@@ -73,7 +73,7 @@ class PauseHourAction : ActionCallback {
     }
 }
 
-/** "오늘 끄기": until the next local midnight. */
+/** "오늘은 쉬기": until the next local midnight. */
 class PauseTodayAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         setAlertPause(context, pauseUntilEndOfToday(System.currentTimeMillis()))

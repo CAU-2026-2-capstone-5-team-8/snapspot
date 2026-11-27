@@ -38,7 +38,7 @@ fun shareErrorMessage(share: ShareRead): String = when (share) {
 
 /** Over a received course: whose times they are. */
 fun receivedTimesText(t: CourseTimes): String =
-    "보낸 사람의 코스는 ${minuteText(t.startMinute)}쯤 시작해서 ${minuteText(t.endMinute)}쯤 끝나요. 머무는 시간은 어림한 값이에요."
+    "보낸 사람의 코스는 ${minuteText(t.startMinute)}쯤 시작해서 ${minuteText(t.endMinute)}쯤 끝나요.\n머무는 시간은 어림한 값이에요."
 
 /** A received place's time, and its meal when the course reaches it at one. */
 fun receivedTimeText(startMinute: Int, t: StopTime): String =

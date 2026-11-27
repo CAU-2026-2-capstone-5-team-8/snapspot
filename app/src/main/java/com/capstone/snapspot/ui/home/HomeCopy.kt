@@ -52,7 +52,8 @@ fun couponMeta(item: CouponItem): String {
     return when {
         c.usedAt != null -> "사용한 기프티콘이에요"
         !item.active -> "기간이 지났어요"
-        item.nearest != null -> "${c.benefit} · ${item.nearest.first} ${formatDistance(item.nearest.second)}"
+        // The row's first line is the brand already.
+        item.nearest != null -> "${c.benefit} · ${branchShortName(item.nearest.first, c.brand)} ${formatDistance(item.nearest.second)}"
         else -> listOfNotNull(c.benefit.ifBlank { null }, untilLabel(c.expiresAt)).joinToString(" · ").ifBlank { "유효기간 없음" }
     }
 }
@@ -104,17 +105,20 @@ fun branchAlertsOn(brandMuted: Boolean, regionId: String, mutedBranchIds: Set<St
 /** Above the suggestions in the places tab. */
 const val TASTE_TITLE = "저장한 곳과 비슷한 근처 장소"
 
-/** On a suggestion's card: why it showed up. */
-const val TASTE_WHY = "저장한 곳들과 같은 종류의 장소라서 골랐어요. 저장하면 근처를 지날 때 알려 드려요."
+/** On a suggestion's card: why it showed up, when no save can be named ([com.capstone.snapspot.core.tasteReason]). */
+const val TASTE_WHY = "저장한 곳들과 같은 종류의 장소라서 골랐어요"
 
-/** Under the reason that names the saves ([com.capstone.snapspot.core.tasteReason]). */
-const val TASTE_SAVE_HINT = "저장하면 근처를 지날 때 알려 드려요."
+/** Under the reason on a suggestion's card; no period, like the reason line above it. */
+const val TASTE_SAVE_HINT = "저장하면 근처를 지날 때 알려 드려요"
 
 /** On a suggestion's card: shows another place of the same taste, and fewer like this one. */
 const val TASTE_DISLIKE = "별로예요, 다른 곳 보기"
 
 /** A suggestion's second line: its category ("디저트카페"), never a score. */
 fun suggestionMeta(s: Suggestion): String = s.category.ifBlank { "장소" }
+
+/** Under the name on a suggestion's card: "카페 · 서울 성동구 연무장3길 14". */
+fun suggestionPlaceLine(s: Suggestion): String = listOfNotNull(suggestionMeta(s), s.address.ifBlank { null }).joinToString(" · ")
 
 /** The chip on the map: whether alerts can come, are resting, and how many places are registered. */
 fun watchChipText(on: Boolean, registered: Boolean, watching: Int, pause: AlertMode): String = when {

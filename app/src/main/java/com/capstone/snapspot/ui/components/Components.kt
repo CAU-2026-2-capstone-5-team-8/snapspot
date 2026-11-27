@@ -92,7 +92,8 @@ fun Shot(
             }.getOrNull()
         }
     }
-    Box(modifier.size(width, height).clip(shape).background(SnapColors.line), contentAlignment = Alignment.Center) {
+    // The hairline keeps a photo with white margins from melting into the white card under it.
+    Box(modifier.size(width, height).clip(shape).background(SnapColors.line).border(1.dp, SnapColors.line, shape), contentAlignment = Alignment.Center) {
         image?.let { Image(it, contentDescription = null, contentScale = contentScale, modifier = Modifier.fillMaxSize()) }
     }
 }
@@ -114,10 +115,22 @@ fun PhotoShot(uri: String?, minHeight: Dp, maxHeight: Dp, modifier: Modifier = M
         }
     }
     BoxWithConstraints(modifier.fillMaxWidth()) {
+        val boxW = maxWidth
         val img = image
-        val h = if (img == null) minHeight else (maxWidth * (img.height.toFloat() / img.width)).coerceIn(minHeight, maxHeight)
-        Box(Modifier.fillMaxWidth().height(h).background(SnapColors.line)) {
-            img?.let { Image(it, contentDescription = null, contentScale = if (whole) ContentScale.Fit else ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+        val ratio = img?.let { it.height.toFloat() / it.width }
+        // A whole screenshot is narrower than the box: it sits on white with a margin, not between grey bars.
+        val margin = if (whole) 10.dp else 0.dp
+        val h = if (ratio == null) minHeight else (boxW * ratio + margin * 2).coerceIn(minHeight, maxHeight)
+        Box(Modifier.fillMaxWidth().height(h).background(if (whole) SnapColors.surface else SnapColors.line), contentAlignment = Alignment.Center) {
+            if (img != null && ratio != null) {
+                if (whole) {
+                    // Sized to the picture itself, so the rounded clip lands on its corners.
+                    val w = minOf(boxW, (h - margin * 2) / ratio)
+                    Image(img, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.size(w, w * ratio).clip(SnapShapes.small))
+                } else {
+                    Image(img, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                }
+            }
         }
     }
 }

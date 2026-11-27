@@ -38,6 +38,7 @@ import com.capstone.snapspot.core.Candidate
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.distanceMeters
 import com.capstone.snapspot.core.formatDistance
+import com.capstone.snapspot.ui.components.BigTitle
 import com.capstone.snapspot.ui.components.Field
 import com.capstone.snapspot.ui.components.IconTap
 import com.capstone.snapspot.ui.components.Notice
@@ -64,10 +65,9 @@ fun SearchScreen(vm: SearchViewModel, onPick: (Candidate) -> Unit, onOpenSaved: 
     LaunchedEffect(Unit) { if (vm.state.value == SearchState.Idle) focus.requestFocus() }
 
     Column(Modifier.fillMaxSize().background(SnapColors.bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
-        Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconTap(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", onBack)
-            Text("이름으로 찾기", style = SnapType.title)
-        }
+        // Same header as settings: only back in the bar, the title big under it.
+        Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) { IconTap(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", onBack) }
+        BigTitle(null, "이름으로 찾기", Modifier.padding(horizontal = SnapSpace.gutter).padding(start = 4.dp, top = 4.dp, bottom = 16.dp))
         Column(
             Modifier.padding(horizontal = SnapSpace.gutter).clip(SnapShapes.card).background(SnapColors.surface).padding(SnapSpace.card),
             verticalArrangement = Arrangement.spacedBy(12.dp),

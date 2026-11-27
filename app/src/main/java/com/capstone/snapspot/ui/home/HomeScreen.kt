@@ -71,8 +71,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.Role
@@ -86,9 +91,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
@@ -348,17 +353,8 @@ fun HomeScreen(
                     if (openBundle == null) {
                         // Header rows: keep in step with listHeader().
                         item(key = "headline") {
-                            val h = homeHeadline(hereName, near.size, places.size, perms.alertsOn)
-                            BigTitle(
-                                h.kicker,
-                                buildAnnotatedString {
-                                    append(h.before)
-                                    h.count?.let {
-                                        append(" ")
-                                        withStyle(SpanStyle(background = SnapColors.lime, color = SnapColors.limeInk)) { append(it) }
-                                    }
-                                    h.after?.let { append(" "); append(it) }
-                                },
+                            HeadlineTitle(
+                                homeHeadline(hereName, near.size, places.size, perms.alertsOn),
                                 Modifier.padding(start = 4.dp, top = 4.dp, bottom = 12.dp),
                             )
                         }
@@ -427,7 +423,7 @@ fun HomeScreen(
                                         onCheckedChange = { vm.toggleCoupons(open.bundle.id) },
                                         colors = SwitchDefaults.colors(
                                             checkedThumbColor = SnapColors.lime, checkedTrackColor = SnapColors.ink, checkedBorderColor = SnapColors.ink,
-                                            uncheckedThumbColor = SnapColors.surface, uncheckedTrackColor = SnapColors.line, uncheckedBorderColor = SnapColors.line,
+                                            uncheckedThumbColor = SnapColors.muted, uncheckedTrackColor = SnapColors.surface, uncheckedBorderColor = SnapColors.muted,
                                         ),
                                     )
                                 }
@@ -474,17 +470,11 @@ fun HomeScreen(
                             )
                         }
                         item(key = "bundle-preview") {
-                            Text(
-                                "동네 알림 미리 보기",
-                                style = SnapType.button.copy(color = SnapColors.ink2),
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth().padding(top = SnapSpace.gap).clip(SnapShapes.card)
-                                    .clickable { vm.previewBundle(open.bundle.id) }.padding(vertical = 14.dp),
-                            )
+                            SecondaryButton("동네 알림 미리 보기", { vm.previewBundle(open.bundle.id) }, Modifier.fillMaxWidth().padding(top = SnapSpace.gap))
                         }
                     } else {
                         item(key = "route-solving") {
-                            Notice("선택한 장소로 동선을 만들고 있어요.", modifier = Modifier.padding(vertical = SnapSpace.gap))
+                            Notice("선택한 장소로 코스를 만들고 있어요.", modifier = Modifier.padding(vertical = SnapSpace.gap))
                         }
                     }
                 }
@@ -636,6 +626,57 @@ fun HomeScreen(
     }
 }
 
+/**
+ * The home sheet's headline, laid out like [BigTitle]. Its count sits on a rounded lime box drawn behind the text:
+ * a span background hugs the glyphs with square corners and reads as selected text.
+ */
+@Composable
+private fun HeadlineTitle(h: Headline, modifier: Modifier = Modifier) {
+    val start = h.before.length + 1
+    val end = start + (h.count?.length ?: 0)
+    // Wider than a plain space, so the box's 4dp sides stay clear of the words around the count.
+    val space = if (h.count != null) SpanStyle(letterSpacing = 3.sp) else SpanStyle()
+    val text = buildAnnotatedString {
+        append(h.before)
+        h.count?.let {
+            withStyle(space) { append(" ") }
+            withStyle(SpanStyle(color = SnapColors.limeInk)) { append(it) }
+        }
+        h.after?.let {
+            withStyle(space) { append(" ") }
+            append(it)
+        }
+    }
+    // Read only while drawing, so a new layout redraws the box without recomposing.
+    var boxes by remember { mutableStateOf(emptyList<Rect>()) }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        h.kicker?.let { Text(it, style = SnapType.label) }
+        Text(
+            text, style = SnapType.display,
+            onTextLayout = { boxes = if (h.count == null) emptyList() else lineBoxes(it, start, end) },
+            modifier = Modifier.drawBehind {
+                val side = 4.dp.toPx()
+                boxes.forEach { b ->
+                    // A line is taller than its glyphs, more so below them: trimmed to sit evenly around the count.
+                    drawRoundRect(
+                        SnapColors.lime,
+                        topLeft = Offset(b.left - side, b.top + 1.dp.toPx()),
+                        size = Size(b.width + side * 2, b.height - 3.dp.toPx()),
+                        cornerRadius = CornerRadius(4.dp.toPx()),
+                    )
+                }
+            },
+        )
+    }
+}
+
+/** One box per line around the characters `start until end` of a laid out text; a count that wraps gets two. */
+private fun lineBoxes(layout: TextLayoutResult, start: Int, end: Int): List<Rect> =
+    (start until minOf(end, layout.layoutInput.text.length)).groupBy { layout.getLineForOffset(it) }.values.map { chars ->
+        val each = chars.map { layout.getBoundingBox(it) }
+        Rect(each.minOf { it.left }, each.minOf { it.top }, each.maxOf { it.right }, each.maxOf { it.bottom })
+    }
+
 /** Dragged down this far, the place card closes. */
 private val CARD_DISMISS = 96.dp
 
@@ -697,7 +738,7 @@ private fun PlaceCard(
                         onCheckedChange = { onToggleMute() },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = SnapColors.lime, checkedTrackColor = SnapColors.ink, checkedBorderColor = SnapColors.ink,
-                            uncheckedThumbColor = SnapColors.surface, uncheckedTrackColor = SnapColors.line, uncheckedBorderColor = SnapColors.line,
+                            uncheckedThumbColor = SnapColors.muted, uncheckedTrackColor = SnapColors.surface, uncheckedBorderColor = SnapColors.muted,
                         ),
                     )
                 }
@@ -753,16 +794,15 @@ private fun SuggestionCard(s: Suggestion, onSave: () -> Unit, onDislike: () -> U
             verticalArrangement = Arrangement.spacedBy(SnapSpace.gutter),
         ) {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { SheetHandle() }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(s.name, style = SnapType.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(suggestionMeta(s), style = SnapType.label)
-                if (s.address.isNotBlank()) Text(s.address, style = SnapType.body.copy(fontSize = 14.sp, color = SnapColors.ink2))
-                val why = tasteReason(s)
-                if (why != null) {
-                    Text(why, style = SnapType.body.copy(fontSize = 14.sp))
+            // Two groups 12dp apart: what and where it is, then why it is here.
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(s.name, style = SnapType.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(suggestionPlaceLine(s), style = SnapType.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(tasteReason(s) ?: TASTE_WHY, style = SnapType.body)
                     Text(TASTE_SAVE_HINT, style = SnapType.meta)
-                } else {
-                    Text(TASTE_WHY, style = SnapType.meta)
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(SnapSpace.gap)) {
@@ -781,14 +821,16 @@ private fun BrandChips(choices: List<BrandChoice>, tones: Map<String, Int>, onTo
     Column(Modifier.padding(bottom = SnapSpace.gap), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             choices.forEach { c ->
-                val shape = RoundedCornerShape(50)
+                // The shape and height of the brand chips over the map ([BrandChip]).
+                val shape = SnapShapes.card
                 Row(
                     Modifier
+                        .height(36.dp)
                         .clip(shape)
                         .background(if (c.on) SnapColors.ink else SnapColors.surface)
                         .border(1.dp, if (c.on) SnapColors.ink else SnapColors.line, shape)
                         .clickable(onClickLabel = if (c.on) "${c.brand} 빼기" else "${c.brand} 넣기") { onToggle(c.key) }
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -997,10 +1039,10 @@ private val CLOCK = DateTimeFormatter.ofPattern("a h:mm", Locale.KOREAN)
 private fun StopNumber(n: Int, couponTone: Int?) {
     val shape = if (couponTone != null) RoundedCornerShape(4.dp) else CircleShape
     Box(
-        Modifier.size(24.dp).clip(shape).background(if (couponTone != null) brandTone(couponTone) else SnapColors.ink),
+        Modifier.size(28.dp).clip(shape).background(if (couponTone != null) brandTone(couponTone) else SnapColors.ink),
         contentAlignment = Alignment.Center,
     ) {
-        Text("$n", style = SnapType.meta.copy(fontWeight = FontWeight.Bold, color = if (couponTone != null) SnapColors.surface else SnapColors.lime))
+        Text("$n", style = SnapType.label.copy(fontWeight = FontWeight.Bold, color = if (couponTone != null) SnapColors.surface else SnapColors.lime))
     }
 }
 
@@ -1070,7 +1112,8 @@ private fun BrandChip(label: String, dot: androidx.compose.ui.graphics.Color?, s
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (dot != null) {
-            Box(Modifier.size(10.dp).clip(CircleShape).background(dot).border(1.5.dp, SnapColors.surface, CircleShape))
+            // The same rounded square as the brand's mark in the list, the pins and the course chips.
+            Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(dot))
             Gap(6.dp)
         }
         Text(label, style = SnapType.label.copy(color = if (selected) SnapColors.lime else SnapColors.ink), maxLines = 1)

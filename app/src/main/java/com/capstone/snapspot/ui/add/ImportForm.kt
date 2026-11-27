@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,7 +63,10 @@ private fun ImportRow(p: SharedPlace, number: Int, course: Boolean, time: List<S
             Text(p.name, style = SnapType.title.copy(fontSize = 15.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(listOf(p.category, p.address).filter { it.isNotBlank() }.joinToString(" · "), style = SnapType.meta, maxLines = 2, overflow = TextOverflow.Ellipsis)
             p.endDate?.let { Text("${it}까지", style = SnapType.meta) }
-            time.forEach { Text(it, style = SnapType.meta.copy(color = SnapColors.ink2)) }
+            // The time itself is heavier, so it does not read as a second address line; the reason under it stays plain.
+            time.forEachIndexed { i, line ->
+                Text(line, style = SnapType.meta.copy(color = SnapColors.ink2, fontWeight = if (i == 0) FontWeight.SemiBold else FontWeight.Normal))
+            }
         }
         when {
             saved -> Text("저장했어요", style = SnapType.label.copy(color = SnapColors.muted))

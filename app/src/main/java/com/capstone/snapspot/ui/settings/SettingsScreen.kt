@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -37,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -44,6 +46,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.capstone.snapspot.BuildConfig
@@ -108,22 +111,23 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
         vm.refreshDevice()
         onPauseOrDispose { }
     }
-    Column(Modifier.fillMaxSize().background(SnapColors.bg).statusBarsPadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(SnapColors.bg).statusBarsPadding()) {
         Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) { IconTap(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", onBack) }
         Column(
-            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = SnapSpace.gutter).padding(bottom = 32.dp),
+            // The bar's inset is inside the scroll, so cards pass behind the bar instead of being cut above it.
+            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = SnapSpace.gutter).padding(bottom = 32.dp).navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(SnapSpace.gap),
         ) {
             BigTitle(null, "설정", Modifier.padding(start = 4.dp, top = 4.dp, bottom = 8.dp))
             SettingSection("알림 쉬기", pauseValue(pause)) { PauseBody(pause, vm::setPause) }
-            SettingSection("같은 지역 알림 간격", "${settings.regionHours}시간") {
+            SettingSection("같은 지역 알림 간격", "${settings.regionHours}시간", bottom = AFTER_TEXT_BUTTON) {
                 Text(REGION_HOURS_EXPLANATION, style = SnapType.meta)
                 HoursWheel(settings.regionHours, vm::setRegionHours, Modifier.align(Alignment.CenterHorizontally))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                     QuietButton("기본값(${REGION_HOURS_DEFAULT}시간)으로 되돌리기", vm::resetRegionHours)
                 }
             }
-            SettingSection("하루 최대 알림 개수", "${settings.dailyCap}개") {
+            SettingSection("하루 최대 알림 개수", "${settings.dailyCap}개", bottom = AFTER_TEXT_BUTTON) {
                 Text(DAILY_CAP_EXPLANATION, style = SnapType.meta)
                 HoursWheel(
                     settings.dailyCap, vm::setDailyCap, Modifier.align(Alignment.CenterHorizontally),
@@ -133,7 +137,7 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                     QuietButton("기본값(${DAILY_ALERT_CAP}개)으로 되돌리기", vm::resetDailyCap)
                 }
             }
-            SettingSection("알림 사이 최소 간격", "${settings.gapHours}시간") {
+            SettingSection("알림 사이 최소 간격", "${settings.gapHours}시간", bottom = AFTER_TEXT_BUTTON) {
                 Text(GAP_HOURS_EXPLANATION, style = SnapType.meta)
                 HoursWheel(
                     settings.gapHours, vm::setGapHours, Modifier.align(Alignment.CenterHorizontally),
@@ -148,12 +152,15 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                 Text(if (muted.isEmpty()) MUTED_EMPTY else MUTED_EXPLANATION, style = SnapType.meta)
                 muted.forEach { item -> ActionRow(item.name, item.detail, "다시 켜기") { vm.unmute(item) } }
             }
-            SettingSection("별로예요 기록", countValue(dislikes.size)) { DislikeBody(dislikes, now, vm::removeDislike, vm::clearDislikes) }
+            SettingSection("별로예요 기록", countValue(dislikes.size), bottom = if (dislikes.size > 1) AFTER_TEXT_BUTTON else SnapSpace.card) {
+                DislikeBody(dislikes, now, vm::removeDislike, vm::clearDislikes)
+            }
             SettingSection("휴대폰 상태", deviceSummary(device), urgent = device.any { it.level == CheckLevel.BLOCKED }) {
                 device.forEach { DeviceRow(it) { fix -> openFix(ctx, fix) } }
             }
             Card {
-                Row(Modifier.fillMaxWidth().padding(SnapSpace.card), verticalAlignment = Alignment.CenterVertically) {
+                // As tall as a folded section, whose 24dp chevron sets its height.
+                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(SnapSpace.card), verticalAlignment = Alignment.CenterVertically) {
                     Text("앱 버전", style = SnapType.title, modifier = Modifier.weight(1f))
                     Text(BuildConfig.VERSION_NAME, style = SnapType.label)
                 }
@@ -169,7 +176,7 @@ private fun PauseBody(pause: AlertPauseState, onPause: (Long?) -> Unit) {
     if (pause.mode == AlertMode.ON) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(SnapSpace.gap)) {
             SecondaryButton("1시간 쉬기", { onPause(pauseForHour(System.currentTimeMillis())) }, Modifier.weight(1f))
-            SecondaryButton("오늘 끄기", { onPause(pauseUntilEndOfToday(System.currentTimeMillis())) }, Modifier.weight(1f))
+            SecondaryButton("오늘은 쉬기", { onPause(pauseUntilEndOfToday(System.currentTimeMillis())) }, Modifier.weight(1f))
         }
         SecondaryButton("다시 켤 때까지 끄기", { onPause(ALERTS_OFF) }, Modifier.fillMaxWidth())
     } else {
@@ -182,7 +189,8 @@ private fun DislikeBody(dislikes: List<TasteDislike>, now: Long, onRemove: (Stri
     var confirm by remember { mutableStateOf(false) }
     Text(if (dislikes.isEmpty()) DISLIKE_EMPTY else DISLIKE_EXPLANATION, style = SnapType.meta)
     dislikes.forEach { d -> ActionRow(dislikeTitle(d), dislikeMeta(d, now), "되돌리기") { onRemove(d.kakaoId) } }
-    if (dislikes.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+    // With one record, clearing all is the same as its own 되돌리기.
+    if (dislikes.size > 1) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
         QuietButton("모두 지우기", { confirm = true }, color = SnapColors.danger)
     }
     if (confirm) ConfirmDelete(
@@ -199,7 +207,7 @@ private fun ActionRow(title: String, meta: String, action: String, onClick: () -
             Text(title, style = SnapType.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (meta.isNotBlank()) Text(meta, style = SnapType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        TextButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = "$title $action" }) {
+        TextButton(onClick = onClick, modifier = Modifier.hangEnd(TEXT_BUTTON_INSET).semantics { contentDescription = "$title $action" }) {
             Text(action, style = SnapType.label.copy(color = SnapColors.ink))
         }
     }
@@ -249,7 +257,12 @@ private fun minuteClock(): Long {
  * The wheel is only composed while unfolded, so it opens on the saved value.
  */
 @Composable
-private fun SettingSection(title: String, value: String, urgent: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+private fun SettingSection(
+    title: String, value: String, urgent: Boolean = false,
+    /** Space under the content: [AFTER_TEXT_BUTTON] when it ends in a text button. */
+    bottom: Dp = SnapSpace.card,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     var open by rememberSaveable { mutableStateOf(false) }
     val turn by animateFloatAsState(if (open) 180f else 0f, label = "chevron")
     Card {
@@ -264,17 +277,32 @@ private fun SettingSection(title: String, value: String, urgent: Boolean = false
             ) {
                 Text(title, style = SnapType.title, modifier = Modifier.weight(1f))
                 Text(value, style = if (urgent) SnapType.label.copy(color = SnapColors.urgent) else SnapType.label)
-                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = SnapColors.muted, modifier = Modifier.rotate(turn))
+                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = SnapColors.muted, modifier = Modifier.hangEnd(CHEVRON_INSET).rotate(turn))
             }
             AnimatedVisibility(open) {
                 Column(
-                    Modifier.padding(start = SnapSpace.card, end = SnapSpace.card, bottom = SnapSpace.card),
+                    Modifier.padding(start = SnapSpace.card, end = SnapSpace.card, bottom = bottom),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     content = content,
                 )
             }
         }
     }
+}
+
+/** A text button is a 48dp target around 20dp of text: its own 14dp under the text already is the card's padding. */
+private val AFTER_TEXT_BUTTON = 0.dp
+
+/** Material's side padding inside a text button. */
+private val TEXT_BUTTON_INSET = 12.dp
+
+/** Empty margin on each side of the arrow inside its 24dp icon. */
+private val CHEVRON_INSET = 6.dp
+
+/** Takes [inset] less width, so padding built into a button or icon hangs past the row's end and what is drawn ends on it. */
+private fun Modifier.hangEnd(inset: Dp): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    layout((placeable.width - inset.roundToPx()).coerceAtLeast(0), placeable.height) { placeable.placeRelative(0, 0) }
 }
 
 /** A setting that is only on or off: one tap anywhere on it, nothing to unfold. */

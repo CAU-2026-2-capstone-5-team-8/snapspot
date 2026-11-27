@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -69,6 +68,8 @@ import com.capstone.snapspot.core.hours
 import com.capstone.snapspot.core.mealWindow
 import com.capstone.snapspot.core.recommendTimedOrder
 import com.capstone.snapspot.core.walkingRouteStart
+import com.capstone.snapspot.ui.components.BigTitle
+import com.capstone.snapspot.ui.components.CheckMark
 import com.capstone.snapspot.ui.components.IconTap
 import com.capstone.snapspot.ui.components.PrimaryButton
 import com.capstone.snapspot.ui.components.Shot
@@ -163,21 +164,23 @@ internal fun RoutePlacePicker(
             }
         }
         Column(Modifier.fillMaxSize().background(SnapColors.bg).statusBarsPadding().navigationBarsPadding()) {
-            // Placed like the share screen's header (ui/share/ShareScreen.kt): back and title stay put between the two.
-            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            // The bar holds only back and reset, like settings: one title, the big one under it.
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
+            ) {
                 IconTap(Icons.AutoMirrored.Filled.ArrowBack, "갈 곳 선택 닫기", onDismiss)
-                Text("갈 곳 고르기", style = SnapType.title, modifier = Modifier.weight(1f))
                 TextButton(onClick = { chosen = originalIds.sorted(); userOrdered = false; sortRequest++; error = null }) {
                     Text("초기화", style = SnapType.label.copy(color = SnapColors.ink2))
                 }
             }
             Column(
-                Modifier.weight(1f).fillMaxWidth().padding(horizontal = SnapSpace.gutter).padding(top = 8.dp),
+                Modifier.weight(1f).fillMaxWidth().padding(horizontal = SnapSpace.gutter).padding(top = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("${selected.size}곳 선택했어요", style = SnapType.display, modifier = Modifier.weight(1f))
+                Column(Modifier.padding(start = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                        BigTitle("장소 고르기", "${selected.size}곳 선택했어요", Modifier.weight(1f))
                         val canSort = selected.isNotEmpty()
                         Text(
                             "자동 정렬", style = SnapType.label.copy(color = if (canSort) SnapColors.ink else SnapColors.muted),
@@ -187,14 +190,15 @@ internal fun RoutePlacePicker(
                         )
                     }
                     Text("번호를 누르면 코스에서 빼고, 손잡이를 끌면 순서를 바꿔요.", style = SnapType.meta)
-                    Text(
-                        if (selected.size < MIN_ROUTE_PLACES) "${MIN_ROUTE_PLACES}곳 이상 골라 주세요."
-                        else if (sorting) "방문 순서를 추천하고 있어요."
-                        else if (mealNote != null) mealNote
-                        else if (here == null) "위치를 확인하지 못해도 순서를 직접 정할 수 있어요."
-                        else "자동 정렬은 현재 위치에서 가까운 곳을 1번으로 추천해요.",
-                        style = SnapType.meta,
-                    )
+                    // Only a warning or the meal reason gets a second line. Sorting is not one of them: it lasts
+                    // a moment and re-runs every minute, so a line for it would make the list jump.
+                    val note = when {
+                        selected.size < MIN_ROUTE_PLACES -> "${MIN_ROUTE_PLACES}곳 이상 골라 주세요."
+                        mealNote != null -> mealNote
+                        here == null -> "위치를 확인하지 못해도 순서를 직접 정할 수 있어요."
+                        else -> null
+                    }
+                    note?.let { Text(it, style = SnapType.meta) }
                 }
                 if (selected.isNotEmpty()) {
                     RouteStartNotice(walkingRouteStart(selected, here) != null, locationKnown = here != null)
@@ -230,18 +234,18 @@ internal fun RoutePlacePicker(
                         )
                     }
                     if (excluded.isNotEmpty()) item(key = "other-places-header") {
-                        Text("저장한 다른 장소", style = SnapType.label, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
+                        Text("저장한 다른 장소", style = SnapType.label, modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp))
                     }
                     items(excluded, key = { it.id }) { place ->
                         RouteChoiceRow(place, null, { toggle(place.id) }, Modifier.animateItem())
                     }
                 }
-                error?.let { Text(it, style = SnapType.meta.copy(color = SnapColors.danger)) }
-                Text("기프티콘 지점은 이 순서 사이에 자동으로 넣어 드려요.", style = SnapType.meta)
+                error?.let { Text(it, style = SnapType.meta.copy(color = SnapColors.danger), modifier = Modifier.padding(start = 4.dp)) }
+                Text("기프티콘 지점은 이 순서 사이에 자동으로 넣어 드려요.", style = SnapType.meta, modifier = Modifier.padding(start = 4.dp))
                 PrimaryButton(
-                    "선택한 ${selected.size}곳 동선 보기",
+                    "선택한 ${selected.size}곳으로 코스 만들기",
                     onClick = { if (!onApply(orderedIds, mealFits)) error = "장소 목록이 바뀌었어요. ${MIN_ROUTE_PLACES}곳 이상 다시 골라 주세요." },
-                    enabled = selected.size >= MIN_ROUTE_PLACES && !sorting,
+                    enabled = selected.size >= MIN_ROUTE_PLACES, busy = sorting,
                     modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                 )
             }
@@ -258,18 +262,13 @@ private fun RouteChoiceRow(place: Place, number: Int?, onToggle: () -> Unit, mod
         Row(
             Modifier.weight(1f).toggleable(value = number != null, role = Role.Checkbox, onValueChange = { onToggle() })
                 .semantics { stateDescription = number?.let { "${it}번째 방문" } ?: "코스에서 제외" }
-                .padding(SnapSpace.card),
+                .padding(horizontal = SnapSpace.card, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier.size(36.dp).clip(CircleShape)
-                    .background(if (number != null) SnapColors.ink else SnapColors.surface)
-                    .then(if (number == null) Modifier.border(1.5.dp, SnapColors.ink2, CircleShape) else Modifier),
-                contentAlignment = Alignment.Center,
-            ) { if (number != null) Text("$number", style = SnapType.button.copy(color = SnapColors.lime, fontSize = 17.sp)) }
+            CheckMark(on = number != null, number = number)
             Shot(place.imageUri, 40.dp, 40.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(place.name, style = SnapType.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(place.name, style = SnapType.title.copy(fontSize = 15.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(place.address.ifBlank { place.category }, style = SnapType.meta, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
