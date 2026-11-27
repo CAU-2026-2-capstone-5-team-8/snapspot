@@ -121,6 +121,13 @@ fun watchChipText(on: Boolean, registered: Boolean, watching: Int, pause: AlertM
     !on -> "알림 꺼짐 ›"
     pause == AlertMode.OFF -> "알림 꺼 둠 ›"
     pause == AlertMode.PAUSED -> "알림 쉬는 중 ›"
-    registered -> "등록 ${watching}곳 ›"
+    registered -> "알림 ${watching}곳 ›"
     else -> "등록 확인 필요 ›"
 }
+
+/** The small line over an open course's walking time. Gifticon branches are counted apart, so the place count matches the course the user picked. */
+fun courseStopsText(places: Int, gifticons: Int): String =
+    if (gifticons == 0) "가 볼 곳 ${places}곳" else "장소 ${places}곳 · 기프티콘 ${gifticons}곳"
+
+/** "메가MGC커피 성수역점" → "성수역점" on the brand's own gifticon screen; a name that is only the brand stays whole. */
+fun branchShortName(name: String, brand: String): String = name.removePrefix(brand).trim().ifEmpty { name }

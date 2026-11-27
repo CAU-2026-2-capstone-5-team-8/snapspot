@@ -64,10 +64,10 @@ import com.capstone.snapspot.ui.theme.SnapType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-internal const val SHARE_PRIVACY = "이름, 주소, 위치, 분류, 종료일, 알림 반경만 담겨요. 사진, 메모, 기프티콘은 담기지 않아요."
-internal const val SHARE_PRIVACY_COURSE = "이름, 주소, 위치, 분류, 종료일, 알림 반경, 방문 시각만 담겨요. 사진, 메모, 기프티콘, 지금 내 위치는 담기지 않아요."
+internal const val SHARE_PRIVACY = "장소 정보만 담겨요. 사진, 메모, 기프티콘은 담기지 않아요."
+internal const val SHARE_PRIVACY_COURSE = "장소 정보와 방문 시각만 담겨요. 사진, 메모, 기프티콘, 내 위치는 담기지 않아요."
 internal const val SHARE_SEND = "QR 이미지 보내기"
-internal const val SHARE_HOW = "SnapSpot의 카메라나 갤러리로 넣으면 저장할 수 있고, 앱이 없으면 휴대폰 카메라로 찍어 지도로 볼 수 있어요."
+internal const val SHARE_HOW = "SnapSpot에서 찍거나 갤러리에서 고르면 저장할 수 있어요. 앱이 없으면 휴대폰 카메라로 찍어 지도에서 볼 수 있어요."
 
 /**
  * A QR code of the picked places. Opened from a place's card or a course ([initialIds], in that order, [start] then says
@@ -131,13 +131,14 @@ fun ShareScreen(places: List<Place>, initialIds: List<String>, start: CourseStar
                         qr == null -> Notice("담을 내용이 너무 길어요. 장소를 몇 곳 빼 주세요.")
                         else -> QrView(qr, "장소 ${picked.size}곳이 담긴 QR")
                     }
-                    Text(SHARE_HOW, Modifier.fillMaxWidth(), style = SnapType.body.copy(fontSize = 14.sp))
-                    if (times != null) Text(sharedTimesText(times), Modifier.fillMaxWidth(), style = SnapType.body.copy(fontSize = 14.sp))
+                    // The times are this course's own; the two lines under them are the same on every share.
+                    if (times != null) Text(sharedTimesText(times), Modifier.fillMaxWidth(), style = SnapType.label.copy(color = SnapColors.ink))
+                    Text(SHARE_HOW, Modifier.fillMaxWidth(), style = SnapType.meta)
                     Text(if (course) SHARE_PRIVACY_COURSE else SHARE_PRIVACY, Modifier.fillMaxWidth(), style = SnapType.meta)
                 }
             }
             item(key = "head") {
-                Text("${picked.size}곳 담음 · 최대 ${MAX_SHARE}곳", style = SnapType.label, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
+                Text("${picked.size}곳을 담았어요 · ${MAX_SHARE}곳까지 담을 수 있어요", style = SnapType.label, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
             }
             items(picked, key = { it.id }) { p -> PickRow(p, chosen.indexOf(p.id) + 1, course) { toggle(p.id) } }
             if (others.isNotEmpty()) item(key = "others") {

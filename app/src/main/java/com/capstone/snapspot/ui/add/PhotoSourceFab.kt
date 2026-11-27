@@ -67,8 +67,9 @@ fun PhotoSourceFab(onCamera: () -> Unit, onGallery: () -> Unit, onSearch: () -> 
 
     Box(Modifier.fillMaxSize()) {
         // Intercept the outside tap so dismissing never activates a map pin or list row beneath it.
-        if (expanded) {
-            Box(Modifier.fillMaxSize().clickable(
+        // The ink scrim keeps the white labels readable over the white list.
+        AnimatedVisibility(visible = expanded, enter = fadeIn(tween(160)), exit = fadeOut(tween(120))) {
+            Box(Modifier.fillMaxSize().background(SnapColors.ink.copy(alpha = 0.4f)).clickable(
                 interactionSource = remember { MutableInteractionSource() }, indication = null,
                 onClickLabel = "추가 메뉴 닫기", onClick = { expanded = false },
             ).semantics { contentDescription = "추가 메뉴 닫기" })

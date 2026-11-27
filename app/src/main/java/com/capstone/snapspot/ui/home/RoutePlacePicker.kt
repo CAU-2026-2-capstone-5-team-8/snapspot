@@ -2,6 +2,7 @@ package com.capstone.snapspot.ui.home
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DragIndicator
@@ -160,85 +162,95 @@ internal fun RoutePlacePicker(
                 }
             }
         }
-        Column(
-            Modifier.fillMaxSize().background(SnapColors.bg).statusBarsPadding().navigationBarsPadding().padding(horizontal = SnapSpace.gutter),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.fillMaxSize().background(SnapColors.bg).statusBarsPadding().navigationBarsPadding()) {
+            // Placed like the share screen's header (ui/share/ShareScreen.kt): back and title stay put between the two.
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconTap(Icons.AutoMirrored.Filled.ArrowBack, "갈 곳 선택 닫기", onDismiss)
                 Text("갈 곳 고르기", style = SnapType.title, modifier = Modifier.weight(1f))
                 TextButton(onClick = { chosen = originalIds.sorted(); userOrdered = false; sortRequest++; error = null }) {
-                    Text("초기화", style = SnapType.label.copy(color = SnapColors.ink))
+                    Text("초기화", style = SnapType.label.copy(color = SnapColors.ink2))
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${selected.size}곳 선택했어요", style = SnapType.display, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { userOrdered = false; sortRequest++ }, enabled = selected.isNotEmpty()) {
-                        Text("자동 정렬", style = SnapType.label.copy(color = SnapColors.ink))
-                    }
-                }
-                Text("원을 누르면 추가·제외, 손잡이를 끌면 방문 순서를 바꿀 수 있어요.", style = SnapType.meta)
-                Text(
-                    if (selected.size < MIN_ROUTE_PLACES) "${MIN_ROUTE_PLACES}곳 이상 골라 주세요."
-                    else if (sorting) "방문 순서를 추천하고 있어요."
-                    else if (mealNote != null) mealNote
-                    else if (here == null) "위치를 확인하지 못해도 순서를 직접 정할 수 있어요."
-                    else "자동 정렬은 현재 위치에서 가까운 곳을 1번으로 추천해요.",
-                    style = SnapType.meta,
-                )
-            }
-            if (selected.isNotEmpty()) {
-                RouteStartNotice(walkingRouteStart(selected, here) != null, locationKnown = here != null)
-            }
-            LazyColumn(
-                state = list, modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(SnapSpace.gap),
+            Column(
+                Modifier.weight(1f).fillMaxWidth().padding(horizontal = SnapSpace.gutter).padding(top = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                itemsIndexed(selected, key = { _, place -> place.id }) { i, place ->
-                    val grabbed = drag.draggingId == place.id
-                    RouteChoiceRow(
-                        place, i + 1, { toggle(place.id) },
-                        modifier = (if (grabbed) Modifier else Modifier.animateItem()).zIndex(if (grabbed) 1f else 0f)
-                            .graphicsLayer { translationY = drag.translation(place.id) }
-                            .shadow(if (grabbed) 8.dp else 0.dp, SnapShapes.card),
-                        handle = {
-                            Box(
-                                Modifier.size(48.dp).semantics {
-                                    contentDescription = "${place.name} 순서 변경"
-                                    customActions = buildList {
-                                        if (i > 0) add(CustomAccessibilityAction("위로 이동") { move(place.id, orderedIds[i - 1]); true })
-                                        if (i < orderedIds.lastIndex) add(CustomAccessibilityAction("아래로 이동") { move(place.id, orderedIds[i + 1]); true })
-                                    }
-                                }.pointerInput(place.id) {
-                                    detectDragGestures(
-                                        onDragStart = { userOrdered = true; drag.start(place.id) },
-                                        onDragCancel = drag::finish, onDragEnd = drag::finish,
-                                        onDrag = { change, amount -> change.consume(); drag.drag(amount.y) },
-                                    )
-                                }, contentAlignment = Alignment.Center,
-                            ) { Icon(Icons.Filled.DragIndicator, contentDescription = null, tint = SnapColors.ink2, modifier = Modifier.size(24.dp)) }
-                        },
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${selected.size}곳 선택했어요", style = SnapType.display, modifier = Modifier.weight(1f))
+                        val canSort = selected.isNotEmpty()
+                        Text(
+                            "자동 정렬", style = SnapType.label.copy(color = if (canSort) SnapColors.ink else SnapColors.muted),
+                            modifier = Modifier.clip(SortChipShape).background(SnapColors.surface).border(1.dp, SnapColors.line, SortChipShape)
+                                .clickable(enabled = canSort, role = Role.Button) { userOrdered = false; sortRequest++ }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                    Text("번호를 누르면 코스에서 빼고, 손잡이를 끌면 순서를 바꿔요.", style = SnapType.meta)
+                    Text(
+                        if (selected.size < MIN_ROUTE_PLACES) "${MIN_ROUTE_PLACES}곳 이상 골라 주세요."
+                        else if (sorting) "방문 순서를 추천하고 있어요."
+                        else if (mealNote != null) mealNote
+                        else if (here == null) "위치를 확인하지 못해도 순서를 직접 정할 수 있어요."
+                        else "자동 정렬은 현재 위치에서 가까운 곳을 1번으로 추천해요.",
+                        style = SnapType.meta,
                     )
                 }
-                if (excluded.isNotEmpty()) item(key = "other-places-header") {
-                    Text("저장한 다른 장소", style = SnapType.label, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
+                if (selected.isNotEmpty()) {
+                    RouteStartNotice(walkingRouteStart(selected, here) != null, locationKnown = here != null)
                 }
-                items(excluded, key = { it.id }) { place ->
-                    RouteChoiceRow(place, null, { toggle(place.id) }, Modifier.animateItem())
+                LazyColumn(
+                    state = list, modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(SnapSpace.gap),
+                ) {
+                    itemsIndexed(selected, key = { _, place -> place.id }) { i, place ->
+                        val grabbed = drag.draggingId == place.id
+                        RouteChoiceRow(
+                            place, i + 1, { toggle(place.id) },
+                            modifier = (if (grabbed) Modifier else Modifier.animateItem()).zIndex(if (grabbed) 1f else 0f)
+                                .graphicsLayer { translationY = drag.translation(place.id) }
+                                .shadow(if (grabbed) 8.dp else 0.dp, SnapShapes.card),
+                            handle = {
+                                Box(
+                                    Modifier.size(48.dp).semantics {
+                                        contentDescription = "${place.name} 순서 변경"
+                                        customActions = buildList {
+                                            if (i > 0) add(CustomAccessibilityAction("위로 이동") { move(place.id, orderedIds[i - 1]); true })
+                                            if (i < orderedIds.lastIndex) add(CustomAccessibilityAction("아래로 이동") { move(place.id, orderedIds[i + 1]); true })
+                                        }
+                                    }.pointerInput(place.id) {
+                                        detectDragGestures(
+                                            onDragStart = { userOrdered = true; drag.start(place.id) },
+                                            onDragCancel = drag::finish, onDragEnd = drag::finish,
+                                            onDrag = { change, amount -> change.consume(); drag.drag(amount.y) },
+                                        )
+                                    }, contentAlignment = Alignment.Center,
+                                ) { Icon(Icons.Filled.DragIndicator, contentDescription = null, tint = SnapColors.ink2, modifier = Modifier.size(24.dp)) }
+                            },
+                        )
+                    }
+                    if (excluded.isNotEmpty()) item(key = "other-places-header") {
+                        Text("저장한 다른 장소", style = SnapType.label, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
+                    }
+                    items(excluded, key = { it.id }) { place ->
+                        RouteChoiceRow(place, null, { toggle(place.id) }, Modifier.animateItem())
+                    }
                 }
+                error?.let { Text(it, style = SnapType.meta.copy(color = SnapColors.danger)) }
+                Text("기프티콘 지점은 이 순서 사이에 자동으로 넣어 드려요.", style = SnapType.meta)
+                PrimaryButton(
+                    "선택한 ${selected.size}곳 동선 보기",
+                    onClick = { if (!onApply(orderedIds, mealFits)) error = "장소 목록이 바뀌었어요. ${MIN_ROUTE_PLACES}곳 이상 다시 골라 주세요." },
+                    enabled = selected.size >= MIN_ROUTE_PLACES && !sorting,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                )
             }
-            error?.let { Text(it, style = SnapType.meta.copy(color = SnapColors.danger)) }
-            Text("기프티콘 지점은 정한 장소 순서를 지키면서 함께 넣어요. 저장한 장소와 알림은 유지돼요.", style = SnapType.meta)
-            PrimaryButton(
-                "선택한 ${selected.size}곳 동선 보기",
-                onClick = { if (!onApply(orderedIds, mealFits)) error = "장소 목록이 바뀌었어요. ${MIN_ROUTE_PLACES}곳 이상 다시 골라 주세요." },
-                enabled = selected.size >= MIN_ROUTE_PLACES && !sorting,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-            )
         }
     }
 }
+
+/** The "자동 정렬" chip: a pill, so it reads as a button next to the big count. */
+private val SortChipShape = RoundedCornerShape(50)
 
 @Composable
 private fun RouteChoiceRow(place: Place, number: Int?, onToggle: () -> Unit, modifier: Modifier = Modifier, handle: (@Composable () -> Unit)? = null) {

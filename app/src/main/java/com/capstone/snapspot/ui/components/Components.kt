@@ -190,6 +190,9 @@ fun Field(
     label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, placeholder: String? = null, large: Boolean = false,
     /** Turns the keyboard's enter key into a search key that calls this. */
     onSearch: (() -> Unit)? = null,
+    singleLine: Boolean = true,
+    /** Only for a field that is not [singleLine]: it grows up to this many lines, then scrolls. */
+    maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, style = SnapType.meta)
@@ -199,7 +202,8 @@ fun Field(
             modifier = Modifier.fillMaxWidth(),
             textStyle = if (large) SnapType.title else SnapType.body,
             placeholder = placeholder?.let { { Text(it, style = SnapType.meta) } },
-            singleLine = true,
+            singleLine = singleLine,
+            maxLines = maxLines,
             keyboardOptions = if (onSearch != null) KeyboardOptions(imeAction = ImeAction.Search) else KeyboardOptions.Default,
             keyboardActions = if (onSearch != null) KeyboardActions(onSearch = { onSearch() }) else KeyboardActions.Default,
             shape = SnapShapes.card,
@@ -346,16 +350,21 @@ private fun MeterRow(label: String, count: String, tone: Color, muted: Boolean =
     }
 }
 
-/** A round check: filled when on, with its place in the order when [number] is given. */
+/**
+ * A round check: filled when on, with its place in the order when [number] is given. [done] is grey instead:
+ * already taken care of, so an empty circle would read as "not picked".
+ */
 @Composable
-fun CheckMark(on: Boolean, number: Int? = null, size: Dp = 28.dp) {
+fun CheckMark(on: Boolean, number: Int? = null, size: Dp = 28.dp, done: Boolean = false) {
+    val filled = on || done
+    val tone = if (done) SnapColors.muted else SnapColors.lime
     Box(
-        Modifier.size(size).clip(CircleShape).background(if (on) SnapColors.ink else SnapColors.surface)
-            .then(if (on) Modifier else Modifier.border(1.5.dp, SnapColors.ink2, CircleShape)),
+        Modifier.size(size).clip(CircleShape).background(if (done) SnapColors.bg else if (on) SnapColors.ink else SnapColors.surface)
+            .then(if (filled) Modifier else Modifier.border(1.5.dp, SnapColors.ink2, CircleShape)),
         contentAlignment = Alignment.Center,
     ) {
-        if (on && number != null) Text("$number", style = SnapType.label.copy(color = SnapColors.lime))
-        else if (on) Icon(Icons.Filled.Check, contentDescription = null, tint = SnapColors.lime, modifier = Modifier.size(16.dp))
+        if (filled && number != null) Text("$number", style = SnapType.label.copy(color = tone))
+        else if (filled) Icon(Icons.Filled.Check, contentDescription = null, tint = tone, modifier = Modifier.size(16.dp))
     }
 }
 

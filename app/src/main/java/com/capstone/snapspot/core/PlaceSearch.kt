@@ -36,13 +36,18 @@ private fun candidateOf(d: KakaoDoc, score: Double) = Candidate(
 private const val NAME_RESULTS = 15
 
 /**
- * Places by a name the user typed, in Kakao's own order. The user reads the list and picks one, so there is
- * nothing to score: a picked result is as sure as a match gets. A blank query asks nothing.
+ * Places by a name the user typed. The user reads the list and picks one, so there is nothing to score: a picked
+ * result is as sure as a match gets. With [near] (the user's position) Kakao is asked for the nearest matches and
+ * the list is nearest first, so "어니언" puts the 어니언 down the street above one across the city; without it,
+ * Kakao's own order. A blank query asks nothing.
  */
-suspend fun searchByName(query: String, api: KakaoApi): List<Candidate> {
+suspend fun searchByName(query: String, api: KakaoApi, near: Coords? = null): List<Candidate> {
     val q = query.trim()
     if (q.isEmpty()) return emptyList()
-    return api.keyword(mapOf("query" to q, "size" to "$NAME_RESULTS")).distinctBy { it.id }.map { candidateOf(it, score = 1.0) }
+    val params = mapOf("query" to q, "size" to "$NAME_RESULTS") +
+        (near?.let { mapOf("x" to "${it.longitude}", "y" to "${it.latitude}", "sort" to "distance") } ?: emptyMap())
+    val found = api.keyword(params).distinctBy { it.id }.map { candidateOf(it, score = 1.0) }
+    return if (near == null) found else found.sortedBy { distanceMeters(near, Coords(it.latitude, it.longitude)) }
 }
 
 /**

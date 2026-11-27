@@ -38,7 +38,7 @@ class AlertAroundTest {
 
     @Test
     fun `copy for each case`() {
-        assertEquals(AroundText("주위 3곳", "근처에 가면 알려 드려요"), aroundText(3, null))
+        assertEquals(AroundText("주위 3곳", "저장한 곳이 가까이 있어요"), aroundText(3, null))
         assertEquals(AroundText("주위에 알림 장소가 없어요", "근처에 가면 알려 드려요"), aroundText(0, null))
         assertEquals(AroundText("앱을 열면 주위를 다시 볼게요", null), aroundText(null, null))
         assertEquals(AroundText("주위 2곳", "오늘은 쉬어요"), aroundText(2, "오늘은 쉬어요"))

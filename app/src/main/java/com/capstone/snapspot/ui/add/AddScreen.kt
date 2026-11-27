@@ -272,7 +272,8 @@ private fun PlaceForm(vm: AddViewModel, d: Draft) {
     FormCard {
         Field("장소 이름", d.name, { v -> vm.update { it.copy(name = v) } }, large = true)
         Field("분류", d.category, { v -> vm.update { it.copy(category = v) } })
-        Field("메모", d.note, { v -> vm.update { it.copy(note = v) } })
+        // A read note is a sentence or two: one line cut it off mid-word.
+        Field("메모", d.note, { v -> vm.update { it.copy(note = v) } }, singleLine = false, maxLines = 3)
         Field("주소나 위치 단서", d.address, { v -> vm.update { it.copy(address = v) } })
         Field("종료일 (팝업·전시만)", d.endDate, { v -> vm.update { it.copy(endDate = v) } }, placeholder = "예: 2026-10-31 (없으면 비워 두세요)")
     }

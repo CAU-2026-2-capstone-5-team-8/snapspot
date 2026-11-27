@@ -213,7 +213,8 @@ internal fun WeekStrip(strip: List<WeekDay>, selected: Int, showWeekday: Boolean
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     if (showWeekday) {
-                        Text(day.weekday, style = if (on) MonoText.onInk(9.sp) else MonoText.muted(9.sp))
+                        // The strip starts today.
+                        Text(if (i == 0) "오늘" else day.weekday, maxLines = 1, style = if (on) MonoText.onInk(9.sp) else MonoText.muted(9.sp))
                     }
                     Text(day.dayOfMonth.toString(), style = if (on) MonoText.onInk(13.sp) else MonoText.body(13.sp, bold = true))
                 }
@@ -378,7 +379,7 @@ private fun WeekPage(coupons: List<Coupon>, now: Long) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text("이번 주에 끝나는 기프티콘은 없어요", maxLines = 1, style = MonoText.muted(12.sp))
-            next?.let { NextExpiry(ctx, it, coupons) }
+            next?.let { NextExpiry(ctx, it, coupons, centered = true) }
         }
     } else if (next != null && shown.size < room) {
         NextExpiry(ctx, next, coupons)
@@ -408,14 +409,17 @@ private fun DayLine(ctx: Context, g: DayGroup, on: Boolean) {
     }
 }
 
-/** "다음 만료 · 스타벅스 · 12월 3일 D-19", opening that gifticon. */
+/**
+ * "다음 만료 · 스타벅스 · 12월 3일 D-19", opening that gifticon. It starts where the day lines above it start;
+ * [centered] is for standing under the centered "nothing this week" line.
+ */
 @Composable
-internal fun NextExpiry(ctx: Context, row: GifticonRow, coupons: List<Coupon>) {
+internal fun NextExpiry(ctx: Context, row: GifticonRow, coupons: List<Coupon>, centered: Boolean = false) {
     val date = monthDay(coupons.firstOrNull { it.id == row.id }?.expiresAt)
     Row(
         modifier = GlanceModifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp).clickable(openGifticon(ctx, row.id)),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalAlignment = Alignment.CenterHorizontally,
+        horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
     ) {
         Text("다음 만료 · ", maxLines = 1, style = MonoText.muted(11.sp))
         Text(row.brand, maxLines = 1, style = MonoText.body(11.sp, bold = true))

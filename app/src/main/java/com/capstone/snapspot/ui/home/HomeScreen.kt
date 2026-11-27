@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -50,6 +51,8 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetScaffoldState
 import androidx.compose.material.icons.outlined.Info
+// Renamed: `Place` here is the saved-place model.
+import androidx.compose.material.icons.outlined.Place as PlaceIcon
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.foundation.layout.widthIn
@@ -68,13 +71,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -84,6 +94,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.capstone.snapspot.R
 import com.capstone.snapspot.core.BRANCH_RADIUS_M
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.CourseStart
@@ -159,6 +170,11 @@ private enum class Tab { PLACES, COUPONS }
 internal fun collapsedListPadding(sheetHeight: androidx.compose.ui.unit.Dp, peek: androidx.compose.ui.unit.Dp, collapsed: Boolean) =
     if (collapsed) (sheetHeight - peek).coerceAtLeast(0.dp) else 0.dp
 
+/** The chip row over the map, under the status bar: 8dp above it, a 40dp chip, 8dp below. */
+private val TOP_CHIPS = 56.dp
+
+/** [SheetHandle]'s height: a 4dp bar with 8dp above and below. */
+private val SHEET_HANDLE = 20.dp
 
 /** Rows of one list share a card: only the first and last rows round their outer corners. */
 private fun groupShape(i: Int, n: Int): Shape {
@@ -236,6 +252,7 @@ fun HomeScreen(
     val header = listHeader(perms.alertsOn, bundleItems.isNotEmpty())
     val scope = rememberCoroutineScope()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
     // Back closes an open route instead of leaving the app.
     BackHandler(enabled = openBundle != null) { vm.closeRoute() }
@@ -301,13 +318,15 @@ fun HomeScreen(
         }
         if (vm.takeSpreadHint()) Toast.makeText(ctx, "같은 핀을 한 번 더 누르면 기프티콘을 열어요", Toast.LENGTH_SHORT).show()
     }
-    val mapBranches = branchPins.filterKeys { it in shown }.map { (id, v) ->
+    // An open course numbers the branches it stops at; the other gift pins would sit on those numbers.
+    val mapBranches = if (openBundle != null) emptyList() else branchPins.filterKeys { it in shown }.map { (id, v) ->
         MapBranch(id, v.first, v.second, here?.let { distanceMeters(it, v.first) <= BRANCH_RADIUS_M } == true, tones[brandKeyOfRegion(id)] ?: 0)
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(SnapColors.bg)) {
         val peek = maxHeight * 0.45f
-        val sheetHeight = maxHeight * 0.88f
+        // Pulled all the way up, the sheet stops under the chip row instead of covering its lower half.
+        val sheetHeight = (maxHeight - statusTop - TOP_CHIPS - SHEET_HANDLE).coerceAtLeast(peek)
         BottomSheetScaffold(
             scaffoldState = sheet,
             sheetPeekHeight = peek,
@@ -320,7 +339,7 @@ fun HomeScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxWidth().height(sheetHeight),
-                    // Collapsed, only `peek` of the 88%-tall list shows: pad the rest so the last rows can scroll to the top.
+                    // Collapsed, only `peek` of the full-height list shows: pad the rest so the last rows can scroll to the top.
                     contentPadding = PaddingValues(
                         start = SnapSpace.gutter, end = SnapSpace.gutter,
                         bottom = 96.dp + navBottom + collapsedListPadding(sheetHeight, peek, sheet.bottomSheetState.targetValue == SheetValue.PartiallyExpanded),
@@ -396,34 +415,32 @@ fun HomeScreen(
                     } else if (open != null) {
                         item(key = "bundle-head") {
                             Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp, bottom = 12.dp), verticalAlignment = Alignment.Bottom) {
-                                BigTitle("가 볼 곳 ${open.route.order.size}곳", "걸어서 ${walks[open.walkKey]?.minutes ?: open.minutes}분", Modifier.weight(1f))
-                                Text("기프티콘 포함", style = SnapType.label)
-                                Gap(6.dp)
-                                Switch(
-                                    checked = open.bundle.id in couponsOn,
-                                    onCheckedChange = { vm.toggleCoupons(open.bundle.id) },
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = SnapColors.lime, checkedTrackColor = SnapColors.ink, checkedBorderColor = SnapColors.ink,
-                                        uncheckedThumbColor = SnapColors.surface, uncheckedTrackColor = SnapColors.line, uncheckedBorderColor = SnapColors.line,
-                                    ),
+                                BigTitle(
+                                    courseStopsText(stops.count { it.placeId != null }, stops.count { it.placeId == null }),
+                                    "걸어서 ${walks[open.walkKey]?.minutes ?: open.minutes}분", Modifier.weight(1f),
                                 )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("기프티콘 포함", style = SnapType.label)
+                                    Gap(6.dp)
+                                    Switch(
+                                        checked = open.bundle.id in couponsOn,
+                                        onCheckedChange = { vm.toggleCoupons(open.bundle.id) },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = SnapColors.lime, checkedTrackColor = SnapColors.ink, checkedBorderColor = SnapColors.ink,
+                                            uncheckedThumbColor = SnapColors.surface, uncheckedTrackColor = SnapColors.line, uncheckedBorderColor = SnapColors.line,
+                                        ),
+                                    )
+                                }
                             }
                         }
                         if (open.bundle.id in couponsOn && open.brandChoices.isNotEmpty()) item(key = "bundle-brands") {
                             BrandChips(open.brandChoices, tones, onToggle = { vm.toggleCourseBrand(open.bundle.id, it) })
                         }
                         item(key = "bundle-edit") {
-                            Column(Modifier.padding(bottom = SnapSpace.gap), verticalArrangement = Arrangement.spacedBy(SnapSpace.gap)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(SnapSpace.gap)) {
-                                    SecondaryButton("코스 변경", { info = null; vm.chooseRoutePlaces(open.bundle.id) }, Modifier.weight(1f))
-                                    // The walking order on screen; gifticon stops stay out of it.
-                                    SecondaryButton("QR로 공유", { info = null; onShare(stops.mapNotNull { it.placeId }, courseStart(open, stops, visits, walks[open.walkKey]?.seconds)) }, Modifier.weight(1f))
-                                }
-                                Text("골라 둔 ${open.routePlaces.size}곳으로 만든 이번 코스예요.", style = SnapType.meta)
-                                if (open.orderedPlaceIds.isNotEmpty()) {
-                                    val names = open.orderedPlaceIds.mapNotNull { id -> open.routePlaces.firstOrNull { it.id == id }?.name }
-                                    Text("장소 순서 · ${names.joinToString(" → ")}", style = SnapType.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                }
+                            Row(Modifier.padding(bottom = SnapSpace.gap), horizontalArrangement = Arrangement.spacedBy(SnapSpace.gap)) {
+                                SecondaryButton("코스 변경", { info = null; vm.chooseRoutePlaces(open.bundle.id) }, Modifier.weight(1f))
+                                // The walking order on screen; gifticon stops stay out of it.
+                                SecondaryButton("QR로 공유", { info = null; onShare(stops.mapNotNull { it.placeId }, courseStart(open, stops, visits, walks[open.walkKey]?.seconds)) }, Modifier.weight(1f))
                             }
                         }
                         item(key = "route-start") {
@@ -529,9 +546,10 @@ fun HomeScreen(
                         }
                     }
                 }
+                // Reads as the last chip of the brand row beside it: the same top, height and shadow.
                 Box(
-                    Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 60.dp, end = 12.dp).size(44.dp)
-                        .shadow(4.dp, SnapShapes.card).clip(SnapShapes.card).background(SnapColors.surface).clickable { vm.focusHere() },
+                    Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 64.dp, end = 12.dp).size(36.dp)
+                        .shadow(3.dp, SnapShapes.card).clip(SnapShapes.card).background(SnapColors.surface).clickable { vm.focusHere() },
                     contentAlignment = Alignment.Center,
                 ) {
                     // Filled and blue while the map follows the user; hollow once a hand has moved it away.
@@ -548,7 +566,8 @@ fun HomeScreen(
                         brands, view, tones, onPick = { v ->
                             if (v == BRANCHES_ALL || v == BRANCHES_NONE) { branchView = v; vm.holdZoom(false) } else spreadBrand(v)
                         },
-                        modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(top = 60.dp, end = 64.dp),
+                        // Ends 8dp before the location button (12dp from the edge, 36dp wide); the chips start 8dp into the row.
+                        modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(top = 56.dp, end = 56.dp),
                     )
                 }
                 // After moving the map by hand far from the last search: look up gifticon branches there.
@@ -702,12 +721,19 @@ private fun SuggestionRow(s: Suggestion, shape: Shape, onClick: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        ThumbBox { Icon(Icons.Outlined.PlaceIcon, contentDescription = null, tint = SnapColors.muted, modifier = Modifier.size(20.dp)) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(s.name, style = SnapType.title.copy(fontSize = 15.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(suggestionMeta(s), style = SnapType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Text(formatDistance(s.meters), style = SnapType.label)
     }
+}
+
+/** Stands where a row's screenshot would be (a suggestion, a gifticon stop), so its name starts where the other rows' names do. */
+@Composable
+private fun ThumbBox(content: @Composable () -> Unit) {
+    Box(Modifier.size(40.dp).clip(SnapShapes.small).background(SnapColors.bg), contentAlignment = Alignment.Center) { content() }
 }
 
 /**
@@ -741,7 +767,7 @@ private fun SuggestionCard(s: Suggestion, onSave: () -> Unit, onDislike: () -> U
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(SnapSpace.gap)) {
                 s.placeUrl?.let { url -> SecondaryButton("카카오맵에서 보기", { runCatching { uri.openUri(url) } }, Modifier.weight(1f)) }
-                PrimaryButton("저장하기", onSave, Modifier.weight(1f))
+                PrimaryButton("지도에 저장", onSave, Modifier.weight(1f))
             }
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { QuietButton(TASTE_DISLIKE, onDislike) }
         }
@@ -768,7 +794,10 @@ private fun BrandChips(choices: List<BrandChoice>, tones: Map<String, Int>, onTo
                 ) {
                     Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(brandTone(tones[c.key] ?: 0)))
                     Text(c.brand, style = SnapType.label, color = if (c.on) SnapColors.surface else SnapColors.ink)
-                    if (c.urgent) Text("임박", style = SnapType.meta, color = SnapColors.urgent)
+                    if (c.urgent) Text(
+                        "임박",
+                        style = if (c.on) SnapType.meta.copy(color = SnapColors.urgentOnInk, fontWeight = FontWeight.SemiBold) else SnapType.meta.copy(color = SnapColors.urgent),
+                    )
                 }
             }
         }
@@ -890,11 +919,13 @@ private fun StopRow(number: Int, stop: RouteStop, place: Place?, near: Boolean, 
     ) {
         StopNumber(number, couponTone = if (place == null) tone else null)
         if (place != null) Shot(place.imageUri, 40.dp, 40.dp)
+        else ThumbBox { Icon(painterResource(R.drawable.ic_w_gift_box), contentDescription = null, tint = SnapColors.ink2, modifier = Modifier.size(20.dp)) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(stop.name, style = SnapType.title.copy(fontSize = 15.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
             // With times on the row, say how long the stop is taken to last: the gap to the next time is mostly this.
             val stay = if (arriveAt != null) "${stayMinutes(stop.category, place == null)}분 머묾" else null
-            val kind = if (place != null) place.category.takeIf { it.isNotBlank() } else "기프티콘 · ${stop.brand.orEmpty()}"
+            // A branch's name already starts with its brand.
+            val kind = if (place != null) place.category.takeIf { it.isNotBlank() } else "기프티콘"
             Text(listOfNotNull(kind, stay).joinToString(" · "), style = SnapType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (near) NearChip()
@@ -982,7 +1013,7 @@ private fun BundleCard(b: BundleItem, modifier: Modifier, onOpen: () -> Unit) {
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("${b.name}에 저장한 ${b.bundle.places.size}곳", style = SnapType.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text("오늘 갈 곳을 골라보세요", style = SnapType.meta, maxLines = 1)
+            Text("오늘 갈 곳을 골라 보세요", style = SnapType.meta, maxLines = 1)
         }
         Text(
             "코스 만들기",
@@ -1004,8 +1035,20 @@ private fun BrandChips(
     brands: List<Pair<String, String>>, view: String, tones: Map<String, Int>, onPick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val state = rememberLazyListState()
     LazyRow(
-        modifier, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+        // Chips running off the row fade out over its last 24dp instead of ending mid-word; scrolled to its end, nothing fades.
+        // The layer clips to the row, so the padding leaves room for the chips' shadows.
+        modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen).drawWithContent {
+            drawContent()
+            if (state.canScrollForward) {
+                drawRect(
+                    Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - 24.dp.toPx(), endX = size.width),
+                    blendMode = BlendMode.DstIn,
+                )
+            }
+        },
+        state = state, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         item { BrandChip("가까운 곳", null, view == BRANCHES_ALL) { onPick(BRANCHES_ALL) } }

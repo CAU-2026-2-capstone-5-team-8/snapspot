@@ -40,6 +40,7 @@ class DeviceChecksTest {
         val none = row(fine.copy(stepSensor = false, stepPermission = false), "걸음 수 확인")
         assertEquals("센서 없음", none.value)
         assertNull(none.fix)
+        assertEquals("모두 정상", deviceSummary(deviceChecks(fine.copy(stepSensor = false, stepPermission = false))), "nothing the user can fix")
         val refused = row(fine.copy(stepPermission = false), "걸음 수 확인")
         assertEquals("꺼짐", refused.value)
         assertEquals(DeviceFix.APP_PERMISSIONS, refused.fix)

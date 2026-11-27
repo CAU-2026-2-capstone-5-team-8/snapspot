@@ -100,7 +100,7 @@ fun giftCode(page: OcrPage): String? = page.barcodes.firstNotNullOfOrNull { b ->
 }
 
 /** Words of SnapSpot's own share screen and the picture it sends (ui/share/ShareScreen.kt), as [normalizeName] leaves them. */
-private val SHARE_WORDS = listOf("snapspot의카메라나갤러리", "알림반경만담겨요", "방문시각만담겨요", "기프티콘은담기지않아요", "기프티콘지금내위치는담기지않아요", "쯤끝나는코스로담겨요", "qr이미지보내기", "앱의갤러리로넣어")
+private val SHARE_WORDS = listOf("snapspot의카메라나갤러리", "snapspot에서찍거나갤러리에서고르면", "알림반경만담겨요", "방문시각만담겨요", "기프티콘은담기지않아요", "기프티콘지금내위치는담기지않아요", "쯤끝나는코스로담겨요", "qr이미지보내기", "앱의갤러리로넣어")
 
 /** Whether [text] comes from a photo of SnapSpot's share screen, whatever the code itself looks like. */
 fun looksLikeShare(text: String): Boolean = normalizeName(text).let { t -> SHARE_WORDS.any { it in t } }
