@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 빠른 실행: one 4x1 strip of four buttons; not resizable, so it stays the designed size. minWidth/minHeight follow 70n-30dp so Android 8 launchers pick exactly 4x1. -->
+<!-- 빠른 실행: a fixed 2x2 grid of four buttons; not resizable, so it stays the designed size. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:description="@string/widget_quick_description"
     android:initialLayout="@layout/glance_default_loading_layout"
-    android:minWidth="250dp"
-    android:minHeight="40dp"
-    android:minResizeWidth="250dp"
-    android:minResizeHeight="40dp"
+    android:minWidth="110dp"
+    android:minHeight="110dp"
+    android:minResizeWidth="110dp"
+    android:minResizeHeight="110dp"
     tools:targetApi="31"
-    android:targetCellWidth="4"
-    android:targetCellHeight="1"
+    android:targetCellWidth="2"
+    android:targetCellHeight="2"
     android:resizeMode="none"
     android:updatePeriodMillis="1800000"
     android:previewImage="@drawable/widget_preview_quick"
