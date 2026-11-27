@@ -579,6 +579,8 @@ docs/alerts/refresh-radius.md  갱신 반경을 1km로 고른 근거 (통제 실
 cp local.properties.example local.properties   # Windows: copy local.properties.example local.properties
 ```
 `local.properties`에 `GEMINI_API_KEY`, `KAKAO_REST_KEY`, `KAKAO_NATIVE_KEY`, `TMAP_APP_KEY`를 넣어요. TMAP 키는 [TMAP API](https://tmapapi.tmapmobility.com/)에서 앱을 등록하고 받아요(동네 묶음의 걷는 길). 이 파일은 gitignore돼 있어서 커밋되지 않아요.
+
+학교 BAZE 게이트웨이로 캡처를 읽으려면 `GEMINI_GATEWAY=baze`와 `BAZE_API_KEY`를 넣어요. 같은 Gemini 모델을 쓰고, 요금은 학교 계정으로 나가요. 키가 APK에 들어가니 팀원 폰에 설치할 빌드에만 써요.
 키가 없어도 빌드는 돼요(빈 문자열). 그때는 스크린샷 읽기와 지도가 동작하지 않고, TMAP 키가 없으면 동선을 직선으로 그려요.
 
 ### 3. 빌드하고 설치
