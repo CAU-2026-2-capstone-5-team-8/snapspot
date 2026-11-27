@@ -28,7 +28,6 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.capstone.snapspot.core.REGION_HOURS_MAX
@@ -63,6 +62,10 @@ fun wheelSelected(scrollPx: Float, itemPx: Float, count: Int): Int =
 fun wheelEmphasis(distanceRows: Float): Float = (1f - abs(distanceRows) / 3f).coerceIn(0f, 1f)
 
 private val ROW_HEIGHT = 44.dp
+private val WHEEL_WIDTH = 180.dp
+
+/** Numbers end here from the wheel's left edge: right-aligned, so the unit sits right after one digit or two. */
+private val NUMBER_END = 96.dp
 
 /**
  * An iPhone-style wheel for picking a whole number (hours by default; `unit` and `label` change the words, as for
@@ -111,7 +114,7 @@ fun HoursWheel(
 
     Box(
         modifier
-            .width(180.dp)
+            .width(WHEEL_WIDTH)
             .height(ROW_HEIGHT * (2 * WHEEL_SIDE_ROWS + 1))
             .semantics {
                 contentDescription = label
@@ -137,7 +140,7 @@ fun HoursWheel(
                     Modifier.fillMaxWidth().height(ROW_HEIGHT).clickable(onClickLabel = "${wheelHours(i, min, max)}$unit 고르기") {
                         change(wheelHours(i, min, max))
                     },
-                    contentAlignment = Alignment.Center,
+                    contentAlignment = Alignment.CenterEnd,
                 ) {
                     Text(
                         "${wheelHours(i, min, max)}",
@@ -145,13 +148,15 @@ fun HoursWheel(
                             fontSize = (20 + 16 * e).sp,
                             color = SnapColors.ink.copy(alpha = 0.25f + 0.75f * e),
                         ),
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(end = 56.dp),
+                        modifier = Modifier.padding(end = WHEEL_WIDTH - NUMBER_END),
                     )
                 }
             }
         }
-        // The unit stays beside the picked row, like "hours" in the iPhone timer.
-        Text(unit, style = SnapType.label, modifier = Modifier.align(Alignment.Center).padding(start = 64.dp))
+        // The unit stays right after the picked number, like "hours" in the iPhone timer; nudged down toward its baseline.
+        Text(
+            unit, style = SnapType.label.copy(color = SnapColors.ink),
+            modifier = Modifier.align(Alignment.CenterStart).padding(start = NUMBER_END + 4.dp, top = 8.dp),
+        )
     }
 }

@@ -2,6 +2,7 @@ package com.capstone.snapspot
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -9,11 +10,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.graphics.toArgb
 import com.capstone.snapspot.share.ACTION_REVIEW
 import com.capstone.snapspot.share.EXTRA_SHOTS
 import com.capstone.snapspot.ui.SnapSpotNav
-import com.capstone.snapspot.ui.theme.SnapColors
 import com.capstone.snapspot.ui.theme.SnapTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -26,9 +25,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(SnapColors.bg.toArgb(), SnapColors.bg.toArgb()),
+            // Clear, so a white screen (a gifticon, a card over the map) runs to the bottom edge with no grey band under it.
+            navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        // Android 10+ would otherwise put its own scrim behind a clear three-button bar.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
         if (savedInstanceState == null) receive(intent)
         setContent {
             val link by deepLink.collectAsState()

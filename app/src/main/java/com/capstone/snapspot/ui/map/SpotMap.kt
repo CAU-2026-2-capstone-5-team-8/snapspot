@@ -349,9 +349,11 @@ private fun draw(
     }
     for (b in branches) {
         val s = branchPin(b)
-        put(b.id, s to b.at) {
+        // A branch the user can use right now sits above the photo pins (at most 10), not hidden under them; the user's dot (20) stays on top.
+        val rank = if (b.near) 15L else 0L
+        put(b.id, Triple(s, b.at, rank)) {
             LabelOptions.from("${b.id}#${o.gen}", latLng(b.at)).setStyles(LabelStyles.from(LabelStyle.from(badge(s, density, face)).setAnchorPoint(0.5f, 0.5f)))
-                .setTag(b.id).setClickable(true)
+                .setTag(b.id).setClickable(true).setRank(rank)
         }
     }
     for (p in places) {

@@ -58,7 +58,7 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = SearchState.Loading
         search = viewModelScope.launch {
             _state.value = try {
-                SearchState.Found(q, searchByName(q, c.kakao))
+                SearchState.Found(q, searchByName(q, c.kakao, here.value))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -52,10 +52,11 @@ fun deviceChecks(s: DeviceState): List<DeviceCheck> = listOf(
     else DeviceCheck("절전 모드", "켜짐", CheckLevel.WEAK, "절전 모드에서는 화면이 꺼져 있을 때 위치와 알림이 늦을 수 있어요.", DeviceFix.POWER_SAVER),
 )
 
-/** The section's one-line value: the worst that is wrong. */
+/** The section's one-line value: the worst the user can fix. A row with no fix (no step sensor) is not counted. */
 fun deviceSummary(checks: List<DeviceCheck>): String {
-    val blocked = checks.count { it.level == CheckLevel.BLOCKED }
-    val weak = checks.count { it.level == CheckLevel.WEAK }
+    val fixable = checks.filter { it.fix != null }
+    val blocked = fixable.count { it.level == CheckLevel.BLOCKED }
+    val weak = fixable.count { it.level == CheckLevel.WEAK }
     return when {
         blocked > 0 -> "알림에 필요한 것 ${blocked}개 꺼짐"
         weak > 0 -> "확인할 것 ${weak}개"

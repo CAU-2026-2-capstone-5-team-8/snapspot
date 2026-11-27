@@ -35,6 +35,12 @@ private const val TAG = "NeighborhoodMap"
 /** Widget bitmaps stay within this width (RemoteViews budget); a larger request is scaled down, keeping its shape. */
 private const val MAX_WIDTH = 720
 
+/**
+ * The picture never shows the ground closer than this (a 720 px map is at least 600 m wide). A capture at the app's
+ * follow zoom has about 0.6 px per meter and is dropped when blown up past 2.5×, which left a nearby branch on the bare dot grid.
+ */
+private const val MAX_PX_PER_METER = 1.2
+
 /** OTHER pins: muted, lightened to between [WidgetColors.faint] and muted (drawn on a white ring). */
 private val PIN_GREY = lerp(WidgetColors.muted, WidgetColors.surface, 0.45f)
 
@@ -65,7 +71,7 @@ private fun render(ctx: Context, spec: MapSpec, widthPx: Int, heightPx: Int): Bi
     val h = (heightPx * k).roundToInt().coerceAtLeast(1)
     // Marks scale with the picture, not the screen: about a 140th of the short side, i.e. 1 dp on a 140 dp map.
     val dp = (min(w, h) / 140f).coerceIn(1f, 4f)
-    val frame = mapFrame(spec, w, h, paddingPx = (16 * dp).roundToInt())
+    val frame = mapFrame(spec, w, h, paddingPx = (16 * dp).roundToInt(), minSpanMeters = maxOf(300.0, w / MAX_PX_PER_METER))
 
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val c = Canvas(bmp)

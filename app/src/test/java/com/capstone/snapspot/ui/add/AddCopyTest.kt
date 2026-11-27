@@ -58,4 +58,12 @@ class AddCopyTest {
         assertEquals("받은 장소 2곳을 저장했어요", importSummary(2))
         assertEquals("새로 저장한 곳이 없어요", importSummary(0))
     }
+
+    @Test
+    fun `the import hint does not ask to pick when every place is already saved`() {
+        assertEquals("방문 순서대로 보여 드려요. 저장하면 이 휴대폰에서도 근처 알림을 받아요. 뺄 곳은 눌러서 빼세요.", importHint(course = true, allSaved = false))
+        assertEquals("저장하면 이 휴대폰에서도 근처 알림을 받아요. 뺄 곳은 눌러서 빼세요.", importHint(course = false, allSaved = false))
+        assertEquals("방문 순서대로 보여 드려요. 모두 이미 저장한 곳이에요.", importHint(course = true, allSaved = true))
+        assertEquals("모두 이미 저장한 곳이에요.", importHint(course = false, allSaved = true))
+    }
 }

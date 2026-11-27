@@ -75,18 +75,16 @@ import com.capstone.snapspot.ui.theme.SnapSpace
 import com.capstone.snapspot.ui.theme.SnapType
 import kotlinx.coroutines.delay
 
-/** What the setting means; the first-run dialog and the settings screen say the same thing. */
+/** What the setting means. The default is not repeated here: each section's reset button says it. */
 internal const val REGION_HOURS_EXPLANATION =
-    "같은 지역(반경 1km)에서 알림을 한 번 보낸 뒤에는, 이 시간 동안 같은 지역의 알림을 다시 보내지 않아요. " +
-        "기본은 ${REGION_HOURS_DEFAULT}시간이에요."
+    "같은 지역(반경 1km)에서 알림을 한 번 보낸 뒤에는, 이 시간 동안 같은 지역의 알림을 다시 보내지 않아요."
 
 internal const val DAILY_CAP_EXPLANATION =
     "하루에 보낼 수 있는 알림의 최대 개수예요. 기프티콘 알림과 장소 알림에 각각 적용돼요. " +
-        "마감이 임박한 알림은 이 개수와 별도로 올 수 있어요. 기본은 ${DAILY_ALERT_CAP}개예요."
+        "마감이 임박한 알림은 이 개수와 별도로 올 수 있어요."
 
 internal const val GAP_HOURS_EXPLANATION =
-    "같은 종류의 알림 사이에 두는 최소 시간이에요. 같은 지역 알림 간격보다 길게 정하면 이 간격이 먼저 적용돼요. " +
-        "기본은 ${GAP_HOURS_DEFAULT}시간이에요."
+    "같은 종류의 알림 사이에 두는 최소 시간이에요. 같은 지역 알림 간격보다 길게 정하면 이 간격이 먼저 적용돼요."
 
 /**
  * Settings: resting alerts, the alert limits, what the user switched off or disliked, what the phone allows, and the
@@ -120,7 +118,7 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                 Text(REGION_HOURS_EXPLANATION, style = SnapType.meta)
                 HoursWheel(settings.regionHours, vm::setRegionHours, Modifier.align(Alignment.CenterHorizontally))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                    QuietButton("기본값(${REGION_HOURS_DEFAULT}시간)으로", vm::resetRegionHours)
+                    QuietButton("기본값(${REGION_HOURS_DEFAULT}시간)으로 되돌리기", vm::resetRegionHours)
                 }
             }
             SettingSection("하루 최대 알림 개수", "${settings.dailyCap}개") {
@@ -130,7 +128,7 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                     min = DAILY_CAP_MIN, max = DAILY_CAP_MAX, label = "하루 최대 알림 개수", unit = "개",
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                    QuietButton("기본값(${DAILY_ALERT_CAP}개)으로", vm::resetDailyCap)
+                    QuietButton("기본값(${DAILY_ALERT_CAP}개)으로 되돌리기", vm::resetDailyCap)
                 }
             }
             SettingSection("알림 사이 최소 간격", "${settings.gapHours}시간") {
@@ -140,7 +138,7 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                     min = GAP_HOURS_MIN, max = GAP_HOURS_MAX, label = "알림 사이 최소 간격", unit = "시간",
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                    QuietButton("기본값(${GAP_HOURS_DEFAULT}시간)으로", vm::resetGapHours)
+                    QuietButton("기본값(${GAP_HOURS_DEFAULT}시간)으로 되돌리기", vm::resetGapHours)
                 }
             }
             SettingSection("알림 끈 곳", countValue(muted.size)) {
@@ -154,7 +152,7 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
             Card {
                 Row(Modifier.fillMaxWidth().padding(SnapSpace.card), verticalAlignment = Alignment.CenterVertically) {
                     Text("앱 버전", style = SnapType.title, modifier = Modifier.weight(1f))
-                    Text("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", style = SnapType.label)
+                    Text(BuildConfig.VERSION_NAME, style = SnapType.label)
                 }
             }
         }
@@ -209,7 +207,16 @@ private fun DeviceRow(check: DeviceCheck, onFix: (DeviceFix) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(check.label, style = SnapType.body, modifier = Modifier.weight(1f))
-            Text(check.value, style = SnapType.label.copy(color = if (check.level == CheckLevel.BLOCKED) SnapColors.urgent else SnapColors.ink2))
+            // A normal value stays quiet, so the rows that need a look stand out.
+            Text(
+                check.value,
+                // Nothing to fix (a phone without a step sensor) stays quiet too, matching "모두 정상" above.
+                style = when {
+                    check.level == CheckLevel.OK || check.fix == null && check.level == CheckLevel.WEAK -> SnapType.label.copy(color = SnapColors.muted)
+                    check.level == CheckLevel.WEAK -> SnapType.label.copy(color = SnapColors.ink, fontWeight = FontWeight.Bold)
+                    else -> SnapType.label.copy(color = SnapColors.urgent, fontWeight = FontWeight.Bold)
+                },
+            )
         }
         check.hint?.let { Text(it, style = SnapType.meta) }
         check.fix?.let { fix ->
@@ -283,7 +290,8 @@ fun IntroDialog(onDone: (hours: Int) -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(REGION_HOURS_EXPLANATION + " 나중에 설정에서 바꿀 수 있어요.", style = SnapType.body)
+                // No reset button here, so the dialog says the default itself.
+                Text("$REGION_HOURS_EXPLANATION 기본은 ${REGION_HOURS_DEFAULT}시간이에요. 나중에 설정에서 바꿀 수 있어요.", style = SnapType.body)
                 HoursWheel(hours, { hours = it })
             }
         },

@@ -14,7 +14,7 @@ class FixWaveTest {
     }
 
     @Test fun kakaoLabelIsNotACount() {
-        assertEquals("저장해 둔 결과 사용", kakaoSearchLabel(0))
+        assertEquals("저장해 둔 결과를 썼어요", kakaoSearchLabel(0))
         assertEquals("새로 검색했어요", kakaoSearchLabel(3))
     }
 }

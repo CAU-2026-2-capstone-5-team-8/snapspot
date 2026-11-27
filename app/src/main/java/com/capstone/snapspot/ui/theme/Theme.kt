@@ -34,6 +34,8 @@ object SnapColors {
     val danger = Color(0xFFC9252D)
     /** Coupons that end within 3 days. */
     val urgent = Color(0xFFC2410C)
+    /** Orange for "임박" on an ink chip: urgent itself is too dark there. */
+    val urgentOnInk = Color(0xFFFDBA74)
     /**
      * One color per gifticon brand on the map (gift pins, route squares, route numbers), in the order the brands were
      * first saved. White icons sit on them, so each is at least 3:1 against white; none is close to lime, urgent orange
