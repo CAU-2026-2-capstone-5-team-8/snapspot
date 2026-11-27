@@ -52,7 +52,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusTarget
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -358,8 +357,8 @@ private fun CouponForm(vm: AddViewModel, d: Draft) {
     val busy by vm.busy.collectAsState()
     FormCard {
         Field("브랜드", d.brand, { v -> vm.update { it.copy(brand = v) } }, large = true)
-        Field("받을 수 있는 것", d.benefit, { v -> vm.update { it.copy(benefit = v) } })
-        Field("유효기간 마지막 날", d.endDate, { v -> vm.update { it.copy(endDate = v) } }, placeholder = "예: 2026-12-31 (없으면 비워 두세요)")
+        Field("상품", d.benefit, { v -> vm.update { it.copy(benefit = v) } })
+        Field("유효기간", d.endDate, { v -> vm.update { it.copy(endDate = v) } }, placeholder = "예: 2026-12-31 (없으면 비워 두세요)")
     }
     FormCard {
         Text("알림이 울릴 지점", style = SnapType.label)
@@ -370,15 +369,12 @@ private fun CouponForm(vm: AddViewModel, d: Draft) {
             branches == null -> Preview("근처 지점을 찾는 중이에요", null)
             branches.isEmpty() -> Notice("근처에서 ${d.brand.ifBlank { "이 브랜드" }} 지점을 못 찾았어요. 브랜드 이름을 고친 뒤 다시 찾아 보세요. 멀리 가면 그곳 지점을 다시 찾아요.")
             else -> {
-                val shown = branches.take(7)
-                Preview(
-                    "근처 ${d.brand}에 가면 알려 드려요",
-                    "가장 가까운 곳은 ${shown[0].name}(${formatDistance(distanceMeters(at, Coords(shown[0].latitude, shown[0].longitude)))})이에요. 이동하면 그 근처 지점으로 바꿔 가며 알려 드려요.",
-                )
+                // The nearest branch and its distance are the first row of the list right below.
+                Preview("근처 ${d.brand}에 가면 알려 드려요", "이동하면 그 근처 지점으로 바꿔 가며 알려 드려요.")
                 Column {
-                    shown.take(3).forEachIndexed { i, b ->
+                    branches.take(3).forEachIndexed { i, b ->
                         if (i > 0) HorizontalDivider(color = SnapColors.line)
-                        Row(Modifier.padding(vertical = 10.dp)) {
+                        Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(b.name, style = SnapType.body, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(formatDistance(distanceMeters(at, Coords(b.latitude, b.longitude))), style = SnapType.label)
                         }
@@ -422,7 +418,7 @@ private fun Reading(d: Draft, key: Any, onTypeInstead: () -> Unit) {
     ) {
         BigTitle(null, "사진 읽는 중", Modifier.fillMaxWidth())
         BoxWithConstraints(Modifier.fillMaxWidth(0.62f).aspectRatio(9f / 16f).clip(SnapShapes.card)) {
-            Shot(d.imageUri, maxWidth, maxHeight, shape = RectangleShape)
+            Shot(d.imageUri, maxWidth, maxHeight, shape = SnapShapes.card)
             Box(Modifier.fillMaxWidth().height(40.dp).offset(y = (maxHeight + 40.dp) * sweep - 40.dp).background(SnapColors.ink.copy(alpha = 0.14f)))
         }
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {

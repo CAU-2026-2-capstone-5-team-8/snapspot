@@ -34,12 +34,13 @@ internal fun RouteStartNotice(includesCurrentLocation: Boolean, locationKnown: B
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(36.dp).background(SnapColors.bg, CircleShape), contentAlignment = Alignment.Center) {
+        // As wide as the numbered checks in the rows below, so the two columns of circles line up.
+        Box(Modifier.size(28.dp).background(SnapColors.bg, CircleShape), contentAlignment = Alignment.Center) {
             Icon(
                 if (includesCurrentLocation) Icons.Filled.MyLocation else Icons.Filled.Flag,
                 contentDescription = null,
                 tint = if (includesCurrentLocation) SnapColors.me else SnapColors.ink2,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(16.dp),
             )
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {

@@ -96,7 +96,8 @@ fun MonoCard(modifier: GlanceModifier = GlanceModifier, padding: Dp = Mono.pad, 
 fun PageDots(count: Int, current: Int, onDot: (Int) -> Action) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         repeat(count) { i ->
-            Box(modifier = GlanceModifier.padding(horizontal = 3.dp, vertical = 6.dp).clickable(onDot(i)), contentAlignment = Alignment.Center) {
+            // 16x24dp to tap: the pages reserve 24dp for this row, so the padding fills it without taking page room.
+            Box(modifier = GlanceModifier.padding(horizontal = 6.dp, vertical = 10.dp).clickable(onDot(i)), contentAlignment = Alignment.Center) {
                 Spacer(
                     GlanceModifier
                         .width(if (i == current) 14.dp else 4.dp).height(4.dp)

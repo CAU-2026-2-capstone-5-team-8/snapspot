@@ -115,7 +115,7 @@ class AlertServiceTest {
         val svc = AlertService(repo, notifier, bundleName = { "성수동" }) { NOW }
         seongsuBundle(repo)
         assertTrue(svc.onPlaceEnter("a"))
-        assertEquals(Triple("📍 성수동에 가 볼 곳 3곳이 있어요", "어니언 성수, 로우키 외 1곳", "snapspot://bundle/a"), notifier.shown.single())
+        assertEquals(Triple("📍 성수동에 가 볼 곳이 3곳 있어요", "어니언 성수, 로우키 외 1곳", "snapspot://bundle/a"), notifier.shown.single())
         assertTrue(repo.places.value.filter { it.id in setOf("a", "b", "c") }.all { it.lastNotifiedAt == NOW })
         assertFalse(svc.onPlaceEnter("b"))
         assertEquals(1, notifier.shown.size)
@@ -158,7 +158,7 @@ class AlertServiceTest {
         val svc = AlertService(repo, notifier, onScreen = { true }, bundleName = { "성수동" }) { NOW }
         seongsuBundle(repo, lastNotifiedC = NOW - 60_000)
         assertTrue(svc.onPlaceEnter("a", force = true))
-        assertEquals("📍 성수동에 가 볼 곳 3곳이 있어요", notifier.shown.single().first)
+        assertEquals("📍 성수동에 가 볼 곳이 3곳 있어요", notifier.shown.single().first)
     }
     @Test
     fun `blocked and failed posts never consume place bundle or brand cooldown`() = runTest {

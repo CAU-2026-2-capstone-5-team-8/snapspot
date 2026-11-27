@@ -30,12 +30,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.capstone.snapspot.core.BRANCH_RADIUS_M
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.brandKey
@@ -49,6 +49,7 @@ import com.capstone.snapspot.core.model.Coupon
 import com.capstone.snapspot.core.swipeGroup
 import com.capstone.snapspot.core.untilLabel
 import com.capstone.snapspot.ui.components.BigTitle
+import com.capstone.snapspot.ui.components.Card
 import com.capstone.snapspot.ui.components.ConfirmDelete
 import com.capstone.snapspot.ui.components.Dot
 import com.capstone.snapspot.ui.components.Gap
@@ -90,7 +91,7 @@ fun CouponScreen(vm: HomeViewModel, id: String, onClose: () -> Unit) {
     // coupons should keep the screen bright without a flicker.
     val shown = group[pager.currentPage].let { g -> all.firstOrNull { it.id == g.id } ?: g }
     FullBrightness(isActive(shown, System.currentTimeMillis()))
-    HorizontalPager(pager, Modifier.fillMaxSize().background(SnapColors.surface), key = { group[it].id }) { page ->
+    HorizontalPager(pager, Modifier.fillMaxSize().background(SnapColors.bg), key = { group[it].id }) { page ->
         CouponPage(vm, all.firstOrNull { it.id == group[page].id } ?: group[page], onClose, page to group.size)
     }
 }
@@ -121,7 +122,7 @@ private fun AlertSwitch(checked: Boolean, label: String, enabled: Boolean = true
         modifier = Modifier.semantics { contentDescription = label },
         colors = SwitchDefaults.colors(
             checkedThumbColor = SnapColors.lime, checkedTrackColor = SnapColors.ink, checkedBorderColor = SnapColors.ink,
-            uncheckedThumbColor = SnapColors.surface, uncheckedTrackColor = SnapColors.line, uncheckedBorderColor = SnapColors.line,
+            uncheckedThumbColor = SnapColors.muted, uncheckedTrackColor = SnapColors.surface, uncheckedBorderColor = SnapColors.muted,
         ),
     )
 }
@@ -149,7 +150,8 @@ private fun CouponPage(vm: HomeViewModel, c: Coupon?, onClose: () -> Unit, posit
         .filter { (id, _) -> id in mutedBranches && nearBranches.none { it.first == id } }
         .map { (id, b) -> Triple(id, b.name, Double.MAX_VALUE) }
 
-    Column(Modifier.fillMaxSize().background(SnapColors.surface).statusBarsPadding().navigationBarsPadding()) {
+    // Grey behind white cards, like every other screen; the top bar and the button row sit on the same grey.
+    Column(Modifier.fillMaxSize().background(SnapColors.bg).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconTap(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", onClose)
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
@@ -192,15 +194,16 @@ private fun CouponPage(vm: HomeViewModel, c: Coupon?, onClose: () -> Unit, posit
                     Text(it, style = SnapType.title.copy(color = if (isUrgent(c, now)) SnapColors.urgent else SnapColors.ink))
                 }
             }
-            Box(Modifier.fillMaxWidth().clip(SnapShapes.card).background(SnapColors.bg).padding(12.dp)) {
-                LargeShot(c.imageUri)
+            Card {
+                Box(Modifier.fillMaxWidth().padding(12.dp)) { LargeShot(c.imageUri) }
             }
-            if (active) {
+            if (active) Card {
                 val key = brandKey(c.brand)
                 val anyBranchMuted = brandBranches.any { it.key in mutedBranches }
-                Column(Modifier.fillMaxWidth().clip(SnapShapes.card).background(SnapColors.bg).padding(horizontal = SnapSpace.card, vertical = 6.dp)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = SnapSpace.card, vertical = 6.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(couponAlertSwitch(c.brand), style = SnapType.body, modifier = Modifier.weight(1f))
+                        // Bold: the whole brand's switch, above the per-branch ones.
+                        Text(couponAlertSwitch(c.brand), style = SnapType.title.copy(fontSize = 15.sp), modifier = Modifier.weight(1f))
                         AlertSwitch(!brandMuted, couponAlertSwitch(c.brand)) { vm.setBrandMuted(key, !it) }
                     }
                     couponAlertHint(brandMuted, anyBranchMuted)?.let {
@@ -208,9 +211,10 @@ private fun CouponPage(vm: HomeViewModel, c: Coupon?, onClose: () -> Unit, posit
                     }
                 }
             }
-            if (active && branches.isNotEmpty()) {
-                Column(Modifier.fillMaxWidth().clip(SnapShapes.card).background(SnapColors.bg).padding(horizontal = SnapSpace.card, vertical = 6.dp)) {
-                    Text("가까운 지점 알림", style = SnapType.label, modifier = Modifier.padding(vertical = 6.dp))
+            if (active && branches.isNotEmpty()) Card {
+                Column(Modifier.fillMaxWidth().padding(horizontal = SnapSpace.card, vertical = 6.dp)) {
+                    // No bottom padding: the first row's 48dp switch already leaves space above its text.
+                    Text("가까운 지점 알림", style = SnapType.label, modifier = Modifier.padding(top = 12.dp))
                     branches.forEach { (regionId, name, d) ->
                         val on = branchAlertsOn(brandMuted, regionId, mutedBranches)
                         Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {

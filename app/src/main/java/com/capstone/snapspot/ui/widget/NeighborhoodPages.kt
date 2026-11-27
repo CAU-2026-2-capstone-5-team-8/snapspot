@@ -288,17 +288,22 @@ private fun CoursePage(content: NeighborhoodContent, pageW: Float, pageH: Float)
     Row(modifier = GlanceModifier.fillMaxSize().padding(bottom = 2.dp)) {
         Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight().padding(end = 10.dp).clickable(openApp(ctx, courseLink(course)))) {
             Text("가 볼 곳", maxLines = 1, style = MonoText.muted(11.sp))
-            Text(course.title, maxLines = 2, style = MonoText.title(16.sp))
+            Text(course.title, maxLines = 2, style = MonoText.title(COURSE_TITLE_SP.sp))
             Spacer(GlanceModifier.height(4.dp))
             Text(courseStats(course), maxLines = 1, style = MonoText.muted(11.sp))
             courseGifticons(course)?.let { Text(it, maxLines = 1, style = MonoText.muted(11.sp)) }
             // The places on the way, in walking order, in whatever room is left above 출발 (no numbers: the dots
-            // match the map's pins).
-            val room = ((pageH - COURSE_TEXT_DP - (if (courseGifticons(course) != null) 15f else 0f)) / STOP_LINE_DP).toInt()
-            val names = course.stopNames.take(room.coerceIn(0, 4))
+            // match the map's pins). Glance cannot say how the title wrapped, so its height is worked out from its length.
+            val titleSize = COURSE_TITLE_SP * ctx.resources.configuration.fontScale
+            val titleDp = if (fitsOneLine(course.title, titleSize, pageW - mapW - 10f)) TITLE_LINE_DP else 2 * TITLE_LINE_DP
+            val room = ((pageH - COURSE_TEXT_DP - titleDp - (if (courseGifticons(course) != null) 15f else 0f)) / STOP_LINE_DP).toInt()
+            val (names, more) = stopLines(course.stopNames, room.coerceAtMost(STOP_LINES_MAX))
             if (names.isNotEmpty()) {
-                Spacer(GlanceModifier.height(6.dp))
-                names.forEachIndexed { i, name -> StopLine(name, main = i == 0) }
+                // Their own column: Glance caps children per container, and four names here would push 출발 past it.
+                Column(modifier = GlanceModifier.fillMaxWidth().padding(top = 6.dp)) {
+                    names.forEachIndexed { i, name -> StopLine(name, main = i == 0) }
+                    more?.let { StopLine(it, main = false, dot = false) }
+                }
             }
             Spacer(GlanceModifier.defaultWeight())
             InkPill("출발", openApp(ctx, courseLink(course)), R.drawable.ic_w_nb_walk)
@@ -312,15 +317,33 @@ private fun CoursePage(content: NeighborhoodContent, pageW: Float, pageH: Float)
     }
 }
 
-/** Label, a two-line title, the stats line, the gaps and the 출발 pill: what the left column needs before the names. */
-private const val COURSE_TEXT_DP = 15f + 44f + 4f + 15f + 6f + 40f
+/** Label, the stats line, the gaps and the 출발 pill: what the left column needs besides the title and the names. */
+private const val COURSE_TEXT_DP = 15f + 4f + 15f + 6f + 40f
+private const val COURSE_TITLE_SP = 16f
+/** One line of the title. */
+private const val TITLE_LINE_DP = 22f
 private const val STOP_LINE_DP = 17f
+/** The names share one column, and Glance keeps ten children at most. */
+private const val STOP_LINES_MAX = 8
 
-/** One place on the way: a small dot (ink for the first stop, like its pin) and the name, muted. */
+/** Counts Hangul a full em and the rest 0.7em, wide on purpose: a wrongly guessed second line only costs a name, a missed one pushes 출발 out. */
+internal fun fitsOneLine(text: String, sizeDp: Float, widthDp: Float): Boolean =
+    text.sumOf { c -> if (c == ' ') 0.3 else if (c.code < 0x2E80) 0.7 else 1.0 } * sizeDp <= widthDp
+
+/** The stop names for [room] lines, and the last line when they do not all fit: "외 N곳" for the ones left out. */
+internal fun stopLines(names: List<String>, room: Int): Pair<List<String>, String?> = when {
+    room <= 0 -> emptyList<String>() to null
+    names.size <= room -> names to null
+    // One line cannot hold a name and the count: the first stop alone, as before.
+    room == 1 -> names.take(1) to null
+    else -> names.take(room - 1) to "외 ${names.size - (room - 1)}곳"
+}
+
+/** One place on the way: a small dot (ink for the first stop, like its pin) and the name, muted. No [dot] for the "외 N곳" line. */
 @Composable
-private fun StopLine(name: String, main: Boolean) {
+private fun StopLine(name: String, main: Boolean, dot: Boolean = true) {
     Row(modifier = GlanceModifier.fillMaxWidth().height(STOP_LINE_DP.dp), verticalAlignment = Alignment.CenterVertically) {
-        Spacer(GlanceModifier.size(5.dp).background(if (main) MonoBg.circleInk else MonoBg.circleOutline))
+        Spacer(GlanceModifier.size(5.dp).let { if (dot) it.background(if (main) MonoBg.circleInk else MonoBg.circleOutline) else it })
         Spacer(GlanceModifier.width(6.dp))
         Text(name, maxLines = 1, style = MonoText.muted(11.sp))
     }

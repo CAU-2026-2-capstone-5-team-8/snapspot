@@ -52,10 +52,12 @@ import com.capstone.snapspot.core.placeEnded
 import com.capstone.snapspot.core.qrMatrix
 import com.capstone.snapspot.core.shareLink
 import com.capstone.snapspot.image.QrImage
+import com.capstone.snapspot.ui.components.BigTitle
 import com.capstone.snapspot.ui.components.CheckMark
 import com.capstone.snapspot.ui.components.IconTap
 import com.capstone.snapspot.ui.components.Notice
 import com.capstone.snapspot.ui.components.PrimaryButton
+import com.capstone.snapspot.ui.components.Shot
 import com.capstone.snapspot.ui.coupon.FullBrightness
 import com.capstone.snapspot.ui.theme.SnapColors
 import com.capstone.snapspot.ui.theme.SnapShapes
@@ -65,9 +67,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 internal const val SHARE_PRIVACY = "장소 정보만 담겨요. 사진, 메모, 기프티콘은 담기지 않아요."
-internal const val SHARE_PRIVACY_COURSE = "장소 정보와 방문 시각만 담겨요. 사진, 메모, 기프티콘, 내 위치는 담기지 않아요."
+// One sentence per line: wrapped freely, the last line was a stray "요.".
+internal const val SHARE_PRIVACY_COURSE = "장소 정보와 방문 시각만 담겨요.\n사진, 메모, 기프티콘, 내 위치는 담기지 않아요."
 internal const val SHARE_SEND = "QR 이미지 보내기"
-internal const val SHARE_HOW = "SnapSpot에서 찍거나 갤러리에서 고르면 저장할 수 있어요. 앱이 없으면 휴대폰 카메라로 찍어 지도에서 볼 수 있어요."
+internal const val SHARE_HOW = "SnapSpot에서 찍거나 갤러리에서 고르면 저장할 수 있어요.\n앱이 없으면 휴대폰 카메라로 찍어 지도에서 볼 수 있어요."
 
 /**
  * A QR code of the picked places. Opened from a place's card or a course ([initialIds], in that order, [start] then says
@@ -112,15 +115,16 @@ fun ShareScreen(places: List<Place>, initialIds: List<String>, start: CourseStar
     }
 
     Column(Modifier.fillMaxSize().background(SnapColors.bg).statusBarsPadding().navigationBarsPadding()) {
-        Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconTap(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", onBack)
-            Text(if (course) "코스 공유" else "장소 공유", style = SnapType.title)
-        }
+        // Same header as settings: only back in the bar, the title big under it and scrolling with the list.
+        Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) { IconTap(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", onBack) }
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(start = SnapSpace.gutter, end = SnapSpace.gutter, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(SnapSpace.gap),
         ) {
+            item(key = "title") {
+                BigTitle(null, if (course) "코스 공유" else "장소 공유", Modifier.padding(start = 4.dp, top = 4.dp, bottom = 8.dp))
+            }
             item(key = "qr") {
                 Column(
                     Modifier.fillMaxWidth().clip(SnapShapes.card).background(SnapColors.surface).padding(SnapSpace.card),
@@ -182,6 +186,8 @@ private fun PickRow(p: Place, number: Int?, course: Boolean, onToggle: () -> Uni
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         CheckMark(on = number != null, number = number.takeIf { course })
+        // A place found by name has no photo: no grey square for it.
+        p.imageUri?.takeIf { it.isNotBlank() }?.let { Shot(it, 40.dp, 40.dp) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(p.name, style = SnapType.title.copy(fontSize = 15.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(p.address.ifBlank { p.category }, style = SnapType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)

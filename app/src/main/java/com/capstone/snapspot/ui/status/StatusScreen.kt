@@ -1,10 +1,12 @@
 package com.capstone.snapspot.ui.status
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import com.capstone.snapspot.geofence.RegistrationPhase
 import com.capstone.snapspot.geofence.RequestOutcome
 import com.capstone.snapspot.geofence.registrationErrorLabel
+import com.capstone.snapspot.core.CheckLevel
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.MAX_REGIONS
 import com.capstone.snapspot.core.PLACE_GROUP
@@ -82,21 +85,22 @@ fun StatusScreen(vm: HomeViewModel, onBack: () -> Unit, onAskPermissions: () -> 
     // Same brand colors as the home map.
     val tones = brandToneIndex(coupons.map { it.coupon }.sortedBy { it.createdAt }.map { brandKey(it.brand) })
 
-    // Places in ink, each brand's branches in its map pin color (urgent ones only say so), the refresh region in grey.
+    // Places in ink, each brand's branches in its map pin color (urgent ones only say so), the refresh region in ink2.
     val parts = buildList {
         add(SlotPart("저장한 장소", win?.byGroup?.get(PLACE_GROUP) ?: 0, SnapColors.ink))
         win?.byGroup.orEmpty().filterKeys { it != PLACE_GROUP }.forEach { (g, n) ->
             val urgent = win?.branches?.values?.any { it.brandKey == g && it.urgent } == true
             add(SlotPart("${brandNames[g] ?: g} 지점", n, brandTone(tones[g] ?: 0), urgent))
         }
-        if (win?.here != null) add(SlotPart("다시 고르는 범위 (${(REFRESH_RADIUS_M / 1000).toInt()}km)", 1, SnapColors.muted.copy(alpha = 0.45f)))
+        if (win?.here != null) add(SlotPart("다시 고르는 범위 (${(REFRESH_RADIUS_M / 1000).toInt()}km)", 1, SnapColors.ink2))
     }
     val used = parts.sumOf { it.count }
 
-    Column(Modifier.fillMaxSize().background(SnapColors.bg).statusBarsPadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(SnapColors.bg).statusBarsPadding()) {
         Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) { IconTap(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", onBack) }
         Column(
-            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = SnapSpace.gutter).padding(bottom = 32.dp),
+            // The bar's inset is inside the scroll, so cards pass behind the bar instead of being cut above it.
+            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = SnapSpace.gutter).padding(bottom = 32.dp).navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(SnapSpace.gap),
         ) {
             BigTitle(
@@ -136,7 +140,8 @@ fun StatusScreen(vm: HomeViewModel, onBack: () -> Unit, onAskPermissions: () -> 
                     here = here,
                     focus = MapFocus(center, 0, 14),
                     refresh = center to REFRESH_RADIUS_M,
-                    modifier = Modifier.fillMaxWidth().height(220.dp),
+                    // Square: the refresh circle is about as wide as the map, so a shorter map cut its top and bottom off.
+                    modifier = Modifier.fillMaxWidth().aspectRatio(1f),
                     cornerRadius = 10.dp,
                     maskColor = SnapColors.bg,
                 )
@@ -150,11 +155,14 @@ fun StatusScreen(vm: HomeViewModel, onBack: () -> Unit, onAskPermissions: () -> 
                         Text("아직 고른 적이 없어요. 위치 권한을 허용하면 바로 시작해요.", style = SnapType.meta)
                     } else {
                         FactRow("목록을 고른 때", ago(attempt?.plannedAt ?: w.at))
-                        FactRow("등록 상태", attempt?.let { registrationPhaseLabel(it.phase) } ?: "아직 확인하지 못했어요")
-                        FactRow("등록 완료", attempt?.addCompletedAt?.let(::ago) ?: "완료 기록이 없어요")
-                        Text("등록 완료는 휴대폰이 요청을 받았다는 뜻이고, 알림을 보장하지는 않아요.", style = SnapType.meta)
+                        FactRow("등록 상태", attempt?.let { registrationPhaseLabel(it.phase) } ?: "아직 확인하지 못했어요", registrationLevel(attempt?.phase))
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            val doneAt = attempt?.addCompletedAt
+                            FactRow("등록 완료", doneAt?.let(::ago) ?: "완료 기록이 없어요", if (doneAt != null) CheckLevel.OK else CheckLevel.WEAK)
+                            Text("등록 완료는 휴대폰이 요청을 받았다는 뜻이고, 알림을 보장하지는 않아요.", style = SnapType.meta)
+                        }
                         FactRow("지점 검색", kakaoSearchLabel(w.requests))
-                        FactRow("내 위치", if (w.here != null) "확인했어요" else "아직 몰라요")
+                        FactRow("내 위치", if (w.here != null) "확인했어요" else "아직 몰라요", if (w.here != null) CheckLevel.OK else CheckLevel.WEAK)
                     }
                 }
             }
@@ -185,25 +193,42 @@ private fun SlotRows(total: Int, parts: List<SlotPart>) {
             }
             SlotRow(label, p.count, p.tone, SnapColors.ink)
         }
-        SlotRow(AnnotatedString("비어 있음"), left, SnapColors.line, SnapColors.muted)
+        // The bar's empty color is too faint for a 10dp dot on a white card, so the dot gets an outline.
+        SlotRow(AnnotatedString("비어 있음"), left, SnapColors.line, SnapColors.muted, outline = SnapColors.muted)
     }
 }
 
 @Composable
-private fun SlotRow(label: AnnotatedString, count: Int, tone: Color, text: Color) {
+private fun SlotRow(label: AnnotatedString, count: Int, tone: Color, text: Color, outline: Color? = null) {
+    val dot = RoundedCornerShape(3.dp)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(tone))
+        Box(Modifier.size(10.dp).clip(dot).background(tone).then(if (outline != null) Modifier.border(1.dp, outline, dot) else Modifier))
         Text(label, style = SnapType.body.copy(color = text), modifier = Modifier.weight(1f))
         Text("${count}칸", style = SnapType.label.copy(color = text, fontWeight = FontWeight.Bold))
     }
 }
 
+/** Looks like a 휴대폰 상태 row in settings: a normal value stays quiet so the ones that need a look stand out. */
 @Composable
-private fun FactRow(label: String, value: String) {
-    Row(Modifier.fillMaxWidth()) {
-        Text(label, style = SnapType.body.copy(color = SnapColors.ink2), modifier = Modifier.weight(1f))
-        Text(value, style = SnapType.body.copy(fontWeight = FontWeight.Bold))
+private fun FactRow(label: String, value: String, level: CheckLevel = CheckLevel.OK) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, style = SnapType.body, modifier = Modifier.weight(1f))
+        Text(
+            value,
+            style = when (level) {
+                CheckLevel.OK -> SnapType.label.copy(color = SnapColors.muted)
+                CheckLevel.WEAK -> SnapType.label.copy(color = SnapColors.ink, fontWeight = FontWeight.Bold)
+                CheckLevel.BLOCKED -> SnapType.label.copy(color = SnapColors.urgent, fontWeight = FontWeight.Bold)
+            },
+        )
     }
+}
+
+/** Requested is the normal end; a step still running or never seen is worth a look; a stopped one needs fixing. */
+internal fun registrationLevel(phase: RegistrationPhase?): CheckLevel = when (phase) {
+    RegistrationPhase.REGISTERED -> CheckLevel.OK
+    RegistrationPhase.FAILED, RegistrationPhase.CANCELLED, RegistrationPhase.INVALIDATED -> CheckLevel.BLOCKED
+    else -> CheckLevel.WEAK
 }
 
 /** Card 3 says whether Kakao was searched, not how many requests it took. */

@@ -87,8 +87,8 @@ fun PhotoSourceFab(onCamera: () -> Unit, onGallery: () -> Unit, onSearch: () -> 
             ) {
                 Column(Modifier.padding(bottom = 12.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SourceAction("이름으로 찾기", Icons.Outlined.Search, expanded) { expanded = false; onSearch() }
-                    SourceAction("카메라", Icons.Outlined.CameraAlt, expanded) { expanded = false; onCamera() }
-                    SourceAction("갤러리", Icons.Outlined.PhotoLibrary, expanded) { expanded = false; onGallery() }
+                    SourceAction("카메라로 찍기", Icons.Outlined.CameraAlt, expanded) { expanded = false; onCamera() }
+                    SourceAction("갤러리에서 고르기", Icons.Outlined.PhotoLibrary, expanded) { expanded = false; onGallery() }
                 }
             }
             AnimatedVisibility(

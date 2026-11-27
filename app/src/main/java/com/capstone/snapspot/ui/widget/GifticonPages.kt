@@ -267,8 +267,8 @@ private val EDGE = 14.dp
 private const val MEDIUM_WELL_DP = 220
 
 /**
- * Height the page content gets: the widget's height minus the top padding and the page dots, with a little slack
- * because launchers report the cell size loosely and a large system font makes rows taller.
+ * Height the page content gets: the widget's height minus the top padding and the page dots' 24dp row. The slack
+ * for launchers that report the cell size loosely and for a large system font is in each page's row heights.
  */
 @Composable
 private fun pageHeight(): Float = LocalSize.current.height.value - 12f - 24f
@@ -277,6 +277,10 @@ private const val HEADER_DP = 26f
 /** A list row (30dp) and its divider, plus slack for a large system font. */
 private const val ROW_DP = 33f
 private const val DAY_ROW_DP = 24f
+/** The barcode well's own padding, plus slack for a large system font. */
+private const val WELL_PAD_DP = 23f
+/** The gap and the number line under the bars. */
+private const val WELL_NUMBER_DP = 17f
 
 @Composable
 private fun Header(title: String, trailing: (@Composable () -> Unit)? = null) {
@@ -336,14 +340,16 @@ private fun UseNowPage(coupons: List<Coupon>, now: Long) {
     }
     Column(modifier = GlanceModifier.fillMaxWidth().padding(bottom = 6.dp).clickable(openGifticon(ctx, row.id))) {
         Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(row.brand, maxLines = 1, modifier = GlanceModifier.defaultWeight(), style = MonoText.body(14.sp, bold = true))
+            // Larger than the page title beside it: the brand is what this page is about.
+            Text(row.brand, maxLines = 1, modifier = GlanceModifier.defaultWeight(), style = MonoText.title(16.sp))
             row.dDay?.let { Text(it, style = MonoText.dDay(row.urgent)) }
         }
         val detail = listOfNotNull(row.benefit.takeIf { it.isNotBlank() }, untilText(coupon)).joinToString(" · ")
         if (detail.isNotEmpty()) Text(detail, maxLines = 1, style = MonoText.muted(11.sp))
     }
-    // Header, the two lines above and the well's number and padding; the bars get the rest.
-    val bars = (pageHeight() - HEADER_DP - 40f - 40f).coerceIn(40f, 110f)
+    // Header, the two lines above and the well's padding, plus its number line only when there is one; the bars get the rest.
+    val well = if (coupon.barcode.isNullOrBlank()) WELL_PAD_DP else WELL_PAD_DP + WELL_NUMBER_DP
+    val bars = (pageHeight() - HEADER_DP - 43f - well).coerceIn(40f, 110f)
     BarcodeWell(coupon, barcodeHeight = bars.dp, widthDp = MEDIUM_WELL_DP)
 }
 

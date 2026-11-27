@@ -69,7 +69,7 @@ fun bundleAlertText(name: String, b: Bundle, enteredId: String, now: Long = Syst
     val ordered = urgent.sortedBy { placeDaysLeft(it, now) ?: Int.MAX_VALUE } + others
     val body = ordered.take(2).joinToString(", ") { withDeadline(it.name, placeDeadline(it, now)) } +
         if (b.places.size > 2) " 외 ${b.places.size - 2}곳" else ""
-    return alertTitle("📍", "${name}에 가 볼 곳 ${b.places.size}곳이 있어요", urgent.isNotEmpty()) to body
+    return alertTitle("📍", "${name}에 가 볼 곳이 ${b.places.size}곳 있어요", urgent.isNotEmpty()) to body
 }
 
 /**

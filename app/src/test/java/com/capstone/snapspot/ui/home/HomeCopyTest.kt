@@ -3,6 +3,7 @@ package com.capstone.snapspot.ui.home
 import com.capstone.snapspot.core.AlertMode
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.NOW
+import com.capstone.snapspot.core.Suggestion
 import com.capstone.snapspot.core.coupon
 import com.capstone.snapspot.core.formatDistance
 import com.capstone.snapspot.core.place
@@ -68,6 +69,9 @@ class HomeCopyTest {
     fun `coupon meta prefers the nearest branch`() {
         val c = coupon(benefit = "아메리카노 1+1")
         assertEquals("아메리카노 1+1 · 성수역점 ${formatDistance(320.0)}", couponMeta(CouponItem(c, active = true, urgent = false, nearest = "성수역점" to 320.0)))
+        // The branch's name loses the brand the row already shows.
+        val mega = coupon(brand = "메가MGC커피", benefit = "(ICE)메가리카노")
+        assertEquals("(ICE)메가리카노 · 성수일로점 ${formatDistance(202.0)}", couponMeta(CouponItem(mega, active = true, urgent = false, nearest = "메가MGC커피 성수일로점" to 202.0)))
         assertEquals("사용한 기프티콘이에요", couponMeta(CouponItem(coupon(usedAt = 1L), active = false, urgent = false, nearest = null)))
         assertEquals("기간이 지났어요", couponMeta(CouponItem(c, active = false, urgent = false, nearest = null)))
         assertEquals("아메리카노 1+1 · 12월 31일까지", couponMeta(CouponItem(coupon(benefit = "아메리카노 1+1", expiresAt = "2026-12-31"), active = true, urgent = false, nearest = null)))
@@ -135,6 +139,14 @@ class HomeCopyTest {
     fun `a course with gifticon branches counts them apart from its places`() {
         assertEquals("가 볼 곳 4곳", courseStopsText(places = 4, gifticons = 0))
         assertEquals("장소 4곳 · 기프티콘 4곳", courseStopsText(places = 4, gifticons = 4))
+    }
+
+    @Test
+    fun `a suggestion's card joins its category and address on one line`() {
+        fun s(category: String, address: String) = Suggestion("1", "스탠드업플리즈", category, "", address, 0.0, 0.0, null, 0.0)
+        assertEquals("카페 · 서울 성동구 연무장3길 14", suggestionPlaceLine(s("카페", "서울 성동구 연무장3길 14")))
+        assertEquals("카페", suggestionPlaceLine(s("카페", "")))
+        assertEquals("장소 · 서울 성동구 연무장3길 14", suggestionPlaceLine(s("", "서울 성동구 연무장3길 14")))
     }
 
     @Test

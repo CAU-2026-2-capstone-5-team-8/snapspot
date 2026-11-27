@@ -91,7 +91,7 @@ private fun Tile(icon: Int, label: String, action: Action, modifier: GlanceModif
         modifier
             .fillMaxHeight()
             .background(ImageProvider(if (on) R.drawable.ic_w_quick_tile_on else R.drawable.widget_fill))
-            .padding(horizontal = 5.dp, vertical = 8.dp)
+            .padding(horizontal = 8.dp, vertical = 8.dp)
             .clickable(action),
     ) {
         Image(ImageProvider(icon), contentDescription = null, modifier = GlanceModifier.size(18.dp))

@@ -10,6 +10,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.capstone.snapspot.R
@@ -57,14 +59,20 @@ object SnapFonts {
 
 private val tight = (-0.3).sp
 
+/** Wraps at spaces, not inside a Korean word. Android 13+ only; older phones ignore it. Simple, since body is typed into too. */
+private val byWord = LineBreak(LineBreak.Strategy.Simple, LineBreak.Strictness.Strict, LineBreak.WordBreak.Phrase)
+
+/** Phrase breaking follows the text's language, and the copy is Korean whatever language the phone is set to. */
+private val korean = LocaleList("ko-KR")
+
 object SnapType {
     /** The big sentence on top of a screen or sheet. */
     val display = TextStyle(fontFamily = SnapFonts.sans, fontWeight = FontWeight.ExtraBold, fontSize = 24.sp, lineHeight = 32.sp, letterSpacing = tight, color = SnapColors.ink)
     val logo = TextStyle(fontFamily = SnapFonts.sans, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, lineHeight = 24.sp, letterSpacing = tight, color = SnapColors.ink)
     val title = TextStyle(fontFamily = SnapFonts.sans, fontWeight = FontWeight.Bold, fontSize = 17.sp, lineHeight = 24.sp, letterSpacing = tight, color = SnapColors.ink)
-    val body = TextStyle(fontFamily = SnapFonts.sans, fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 22.sp, letterSpacing = tight, color = SnapColors.ink)
+    val body = TextStyle(fontFamily = SnapFonts.sans, fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 22.sp, letterSpacing = tight, color = SnapColors.ink, lineBreak = byWord, localeList = korean)
     val label = TextStyle(fontFamily = SnapFonts.sans, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = tight, color = SnapColors.ink2)
-    val meta = TextStyle(fontFamily = SnapFonts.sans, fontWeight = FontWeight.Normal, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = tight, color = SnapColors.muted)
+    val meta = TextStyle(fontFamily = SnapFonts.sans, fontWeight = FontWeight.Normal, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = tight, color = SnapColors.muted, lineBreak = byWord, localeList = korean)
     /** Button text: no color, the button decides. */
     val button = TextStyle(fontFamily = SnapFonts.sans, fontWeight = FontWeight.Bold, fontSize = 15.sp, lineHeight = 20.sp, letterSpacing = tight)
 
