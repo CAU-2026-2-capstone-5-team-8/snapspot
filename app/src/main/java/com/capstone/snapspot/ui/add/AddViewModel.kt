@@ -64,6 +64,9 @@ class AddViewModel(app: Application) : AndroidViewModel(app) {
     private val _importing = MutableStateFlow(false)
     /** Received places are being saved: the form waits. */
     val importing: StateFlow<Boolean> = _importing.asStateFlow()
+    private val _saving = MutableStateFlow(false)
+    /** The screenshot on screen is being saved: a second tap on the save button does nothing. */
+    val saving: StateFlow<Boolean> = _saving.asStateFlow()
     private val _error = MutableStateFlow<String?>(null)
     /** Shown once as a dialog, then cleared. */
     val error: StateFlow<String?> = _error.asStateFlow()
@@ -302,6 +305,15 @@ class AddViewModel(app: Application) : AndroidViewModel(app) {
      * saved unless `allowDuplicate` (coupons only). Geofences follow the saved data on their own.
      */
     suspend fun save(allowDuplicate: Boolean = false): SaveResult {
+        if (!_saving.compareAndSet(expect = false, update = true)) return SaveResult.NotReady
+        try {
+            return saveNow(allowDuplicate)
+        } finally {
+            _saving.value = false
+        }
+    }
+
+    private suspend fun saveNow(allowDuplicate: Boolean): SaveResult {
         val d = draft.value ?: return SaveResult.NotReady
         val now = System.currentTimeMillis()
         val result = if (d.kind == "coupon") {

@@ -159,6 +159,7 @@ fun AddScreen(
                 )
             }
         } else {
+            val saving by vm.saving.collectAsState()
             Column(
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = SnapSpace.gutter),
                 verticalArrangement = Arrangement.spacedBy(SnapSpace.gap),
@@ -185,6 +186,7 @@ fun AddScreen(
                     if (isCoupon) "기프티콘 저장" else "지도에 저장",
                     onClick = { save() },
                     enabled = if (isCoupon) d.brand.isNotBlank() else d.coords != null,
+                    busy = saving,
                     modifier = Modifier.weight(2f),
                 )
             }
