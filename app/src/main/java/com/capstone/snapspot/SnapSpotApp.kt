@@ -62,7 +62,10 @@ class AppContainer(ctx: Context) {
     val registration = RegistrationStore(dir, bootCount)
     val kakao = KakaoHttp(BuildConfig.KAKAO_REST_KEY, http)
     val walk = TmapWalk(BuildConfig.TMAP_APP_KEY, http)
-    val gemini = GeminiClient(BuildConfig.GEMINI_API_KEY, BuildConfig.GEMINI_MODEL.ifEmpty { "gemini-3.5-flash-lite" }, http)
+    val gemini = GeminiClient(
+        BuildConfig.GEMINI_API_KEY, BuildConfig.GEMINI_MODEL.ifEmpty { "gemini-3.5-flash-lite" }, http,
+        base = BuildConfig.GEMINI_BASE, embedUrl = BuildConfig.GEMINI_EMBED_URL,
+    )
     /** Reads screenshots on the device first and hides personal information before Gemini sees any of it. */
     val reader = ShotReader(gemini)
     val branchCache = FileBranchCache(dir)

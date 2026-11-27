@@ -5,12 +5,14 @@ import com.capstone.snapspot.core.model.Extracted
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.float
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -75,6 +77,13 @@ fun parseExtracted(text: String): Extracted {
 }
 
 /** Gemini answered with an error status. */
+/** `data[i].embedding` of an OpenAI-style embeddings answer, put back in input order by `index`. */
+internal fun parseOpenAiEmbeddings(raw: String): List<FloatArray> =
+    Json.parseToJsonElement(raw).jsonObject["data"]?.jsonArray.orEmpty()
+        .map { it.jsonObject }
+        .sortedBy { it["index"]?.jsonPrimitive?.intOrNull ?: 0 }
+        .map { o -> o["embedding"]?.jsonArray.orEmpty().let { v -> FloatArray(v.size) { v[it].jsonPrimitive.float } } }
+
 class GeminiHttpException(val code: Int, body: String) : Exception("Gemini 요청 실패 ($code): ${body.take(200)}")
 
 /** Bounds each attempt, including waiting for slow response headers. */
@@ -103,6 +112,8 @@ class GeminiClient(
     timeoutMs: Long = GEMINI_TIMEOUT_MS,
     private val retryDelayMs: Long = 1_000,
     private val embedModel: String = GEMINI_EMBED_MODEL,
+    /** An OpenAI-style embeddings endpoint (the BAZE gateway has no native batchEmbedContents); empty = native. */
+    private val embedUrl: String = "",
 ) {
     private val client = client.newBuilder()
         .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
@@ -120,6 +131,7 @@ class GeminiClient(
     }
 
     private suspend fun embedBatch(texts: List<String>): List<FloatArray> {
+        if (embedUrl.isNotEmpty()) return embedBatchOpenAi(texts)
         val body = buildJsonObject {
             putJsonArray("requests") {
                 for (t in texts) add(
@@ -144,6 +156,26 @@ class GeminiClient(
             }.orEmpty()
         }
         check(vectors.size == texts.size) { "Gemini 임베딩 응답이 모자라요 (${vectors.size}/${texts.size})." }
+        return vectors
+    }
+
+    /** The same vectors through an OpenAI-style `/embeddings` endpoint: `data[i].embedding`, ordered by `index`. */
+    private suspend fun embedBatchOpenAi(texts: List<String>): List<FloatArray> {
+        val body = buildJsonObject {
+            put("model", embedModel)
+            putJsonArray("input") { texts.forEach { add(it) } }
+        }
+        val req = Request.Builder()
+            .url(embedUrl)
+            .header("Authorization", "Bearer $key")
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        val vectors = client.newCall(req).await().use { res ->
+            val raw = withContext(Dispatchers.IO) { res.body?.string().orEmpty() }
+            if (!res.isSuccessful) throw GeminiHttpException(res.code, raw)
+            parseOpenAiEmbeddings(raw)
+        }
+        check(vectors.size == texts.size) { "임베딩 개수가 맞지 않아요 (${vectors.size}/${texts.size})." }
         return vectors
     }
 
