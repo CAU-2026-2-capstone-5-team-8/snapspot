@@ -14,12 +14,15 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -80,8 +83,7 @@ internal const val REGION_HOURS_EXPLANATION =
     "같은 지역(반경 1km)에서 알림을 한 번 보낸 뒤에는, 이 시간 동안 같은 지역의 알림을 다시 보내지 않아요."
 
 internal const val DAILY_CAP_EXPLANATION =
-    "하루에 보낼 수 있는 알림의 최대 개수예요. 기프티콘 알림과 장소 알림에 각각 적용돼요. " +
-        "마감이 임박한 알림은 이 개수와 별도로 올 수 있어요."
+    "하루에 보낼 수 있는 알림의 최대 개수예요. 기프티콘 알림과 장소 알림에 각각 적용돼요."
 
 internal const val GAP_HOURS_EXPLANATION =
     "같은 종류의 알림 사이에 두는 최소 시간이에요. 같은 지역 알림 간격보다 길게 정하면 이 간격이 먼저 적용돼요."
@@ -141,6 +143,7 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                     QuietButton("기본값(${GAP_HOURS_DEFAULT}시간)으로 되돌리기", vm::resetGapHours)
                 }
             }
+            SettingSwitch(MORNING_TITLE, MORNING_EXPLANATION, settings.morningAlert, vm::setMorningAlert)
             SettingSection("알림 끈 곳", countValue(muted.size)) {
                 Text(if (muted.isEmpty()) MUTED_EMPTY else MUTED_EXPLANATION, style = SnapType.meta)
                 muted.forEach { item -> ActionRow(item.name, item.detail, "다시 켜기") { vm.unmute(item) } }
@@ -270,6 +273,30 @@ private fun SettingSection(title: String, value: String, urgent: Boolean = false
                     content = content,
                 )
             }
+        }
+    }
+}
+
+/** A setting that is only on or off: one tap anywhere on it, nothing to unfold. */
+@Composable
+private fun SettingSwitch(title: String, explanation: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    Card {
+        Row(
+            Modifier.fillMaxWidth().toggleable(value = on, role = Role.Switch, onValueChange = onChange).padding(SnapSpace.card),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, style = SnapType.title)
+                Text(explanation, style = SnapType.meta)
+            }
+            Switch(
+                checked = on, onCheckedChange = null,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = SnapColors.lime, checkedTrackColor = SnapColors.ink, checkedBorderColor = SnapColors.ink,
+                    uncheckedThumbColor = SnapColors.surface, uncheckedTrackColor = SnapColors.line, uncheckedBorderColor = SnapColors.line,
+                ),
+            )
         }
     }
 }

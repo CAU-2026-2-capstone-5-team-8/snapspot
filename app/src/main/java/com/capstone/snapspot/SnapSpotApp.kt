@@ -15,6 +15,7 @@ import com.capstone.snapspot.core.regionLimitMs
 import com.capstone.snapspot.data.AlertLogStore
 import com.capstone.snapspot.data.FileBranchCache
 import com.capstone.snapspot.data.LastFixStore
+import com.capstone.snapspot.data.MorningStore
 import com.capstone.snapspot.data.PendingStore
 import com.capstone.snapspot.data.RegionNames
 import com.capstone.snapspot.data.SettingsStore
@@ -32,6 +33,9 @@ import com.capstone.snapspot.net.KakaoHttp
 import com.capstone.snapspot.net.TmapWalk
 import com.capstone.snapspot.notify.AlertService
 import com.capstone.snapspot.notify.AndroidNotifier
+import com.capstone.snapspot.notify.MORNING_CHANNEL_ID
+import com.capstone.snapspot.notify.MorningAlertService
+import com.capstone.snapspot.notify.MorningWorker
 import com.capstone.snapspot.notify.ensureChannel
 import androidx.glance.appwidget.updateAll
 import com.capstone.snapspot.ui.widget.NearbyWidget
@@ -96,6 +100,12 @@ class AppContainer(ctx: Context) {
         mutedPlaceIds = { settings.state.value.mutedPlaceIds },
         mutedBrandKeys = { settings.state.value.mutedBrandKeys },
         mutedBranchIds = { settings.state.value.mutedBranchIds })
+    /** The one alert a morning about what ends soon; on its own channel and no limit. */
+    val morning = MorningAlertService(repo, AndroidNotifier(ctx, MORNING_CHANNEL_ID), MorningStore(dir), history,
+        enabled = { settings.state.value.morningAlert },
+        pausedUntil = { settings.state.value.alertsPausedUntil },
+        mutedPlaceIds = { settings.state.value.mutedPlaceIds },
+        mutedBrandKeys = { settings.state.value.mutedBrandKeys })
     val geofenceSync = GeofenceSync(ctx, repo, kakao, branchCache, registration, history)
     val location = LocationTracker(ctx)
     /**
@@ -119,6 +129,7 @@ class SnapSpotApp : Application() {
         ensureChannel(this)
         mapReady = BuildConfig.KAKAO_NATIVE_KEY.isNotEmpty() &&
             runCatching { KakaoMapSdk.init(this, BuildConfig.KAKAO_NATIVE_KEY) }.isSuccess
+        if (container.settings.state.value.morningAlert) MorningWorker.schedule(this)
         // Every write to gifticons or the alert window passes through these flows, so the widgets follow them.
         CoroutineScope(SupervisorJob() + Dispatchers.Default)
             .refreshWidgetsOn(container.repo.coupons, container.repo.window) { updateAllWidgets(this@SnapSpotApp) }

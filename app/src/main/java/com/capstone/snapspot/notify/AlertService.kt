@@ -33,7 +33,6 @@ import com.capstone.snapspot.core.model.Place
 import com.capstone.snapspot.core.placeAlertText
 import com.capstone.snapspot.core.regionDigest
 import com.capstone.snapspot.core.suppressReason
-import com.capstone.snapspot.core.usesUrgentQuota
 import com.capstone.snapspot.core.withoutMuted
 import com.capstone.snapspot.data.AlertLogStore
 import com.capstone.snapspot.data.Repository
@@ -112,22 +111,20 @@ class AlertService(
         val region = regionLimitMs()
         val cap = dailyCap()
         val gap = minGapMs()
-        val reason = limitReason(records, here, now, urgent, created, place, region, dailyCap = cap, minGapMs = gap)
-        val urgentQuota = reason == null && usesUrgentQuota(records, here, now, urgent, created, place, region, dailyCap = cap, minGapMs = gap)
-        val evidence = limitEvidence(records, here, now, place, urgent, coupons.size, places.size, region, dailyCap = cap, minGapMs = gap).copy(urgentQuota = urgentQuota)
-        return Limit(reason, urgentQuota, place, evidence)
+        val reason = limitReason(records, here, now, created, place, region, dailyCap = cap, minGapMs = gap)
+        val evidence = limitEvidence(records, here, now, place, urgent, coupons.size, places.size, region, dailyCap = cap, minGapMs = gap)
+        return Limit(reason, place, evidence)
     }
 
     /**
-     * `reason` null = may go out; `urgentQuota` = it goes out only on the extra allowance for urgent items;
-     * `place` = which kind of alert it is (a place alert or a coupon alert), counted against its own limits;
-     * `evidence` = what the limits saw, for the developer diagnostics (null without a log).
+     * `reason` null = may go out; `place` = which kind of alert it is (a place alert or a coupon alert), counted
+     * against its own limits; `evidence` = what the limits saw, for the developer diagnostics (null without a log).
      */
-    private class Limit(val reason: String?, val urgentQuota: Boolean = false, val place: Boolean = false, val evidence: LimitEvidence? = null)
+    private class Limit(val reason: String?, val place: Boolean = false, val evidence: LimitEvidence? = null)
 
-    /** Remembers a posted alert's position, time and kind for the limits; `urgent` when it used the urgent allowance. */
+    /** Remembers a posted alert's position, time and kind for the limits. */
     private suspend fun record(here: Coords?, now: Long, limit: Limit) {
-        log?.add(AlertRecord(now, here?.latitude, here?.longitude, limit.urgentQuota, limit.place))
+        log?.add(AlertRecord(now, here?.latitude, here?.longitude, place = limit.place))
     }
 
     /** Brands that have a registered, not muted branch within the region radius of `entry` (a muted branch does not bring its brand along). */

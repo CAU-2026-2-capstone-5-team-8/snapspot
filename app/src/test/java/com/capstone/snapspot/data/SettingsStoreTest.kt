@@ -53,6 +53,18 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun `the morning alert is on until it is switched off, for files from before it too`() = runTest {
+        assertTrue(SettingsStore(dir).state.value.morningAlert)
+        File(dir, "settings.json").writeText("""{"regionHours":9,"introSeen":true}""")
+        val store = SettingsStore(dir)
+        assertTrue(store.state.value.morningAlert)
+        store.setMorningAlert(false)
+        val reopened = SettingsStore(dir).state.value
+        assertFalse(reopened.morningAlert)
+        assertEquals(9, reopened.regionHours)
+    }
+
+    @Test
     fun `a new install starts with a cap of 3 alerts and a gap of 3 hours`() {
         val s = SettingsStore(dir).state.value
         assertEquals(3, DAILY_ALERT_CAP)

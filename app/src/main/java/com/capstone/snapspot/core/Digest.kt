@@ -41,12 +41,15 @@ private fun entries(d: Digest, now: Long): List<Entry> {
     return urgent.sortedBy { it.days } + rest
 }
 
+/** The digest's names in that order, "이름(D-2)" when they end soon. */
+fun digestNames(d: Digest, now: Long): List<String> = entries(d, now).map { withDeadline(it.name, it.label) }
+
 fun digestText(d: Digest, now: Long): Pair<String, String> {
     val parts = listOfNotNull(
         d.coupons.size.takeIf { it > 0 }?.let { "기프티콘 ${it}장" },
         d.places.size.takeIf { it > 0 }?.let { "저장한 곳 ${it}곳" },
     )
-    val names = entries(d, now).map { withDeadline(it.name, it.label) }
+    val names = digestNames(d, now)
     val body = names.take(2).joinToString(", ") + if (names.size > 2) " 외 ${names.size - 2}개" else ""
     return alertTitle("📍", "근처예요: ${parts.joinToString(", ")}", digestHasUrgent(d, now)) to body
 }

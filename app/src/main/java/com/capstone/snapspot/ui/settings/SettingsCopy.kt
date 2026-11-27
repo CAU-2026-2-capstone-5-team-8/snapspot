@@ -5,7 +5,9 @@ import com.capstone.snapspot.core.AlertMode
 import com.capstone.snapspot.core.AlertPauseState
 import com.capstone.snapspot.core.DISLIKE_DAYS
 import com.capstone.snapspot.core.DeviceFix
+import com.capstone.snapspot.core.MORNING_HOUR
 import com.capstone.snapspot.core.TasteDislike
+import com.capstone.snapspot.core.URGENT_DAYS
 import com.capstone.snapspot.core.recentDislikes
 import java.time.Instant
 import java.time.ZoneId
@@ -13,6 +15,10 @@ import java.time.temporal.ChronoUnit
 
 internal const val PAUSE_EXPLANATION =
     "쉬는 동안에는 장소와 기프티콘 알림을 보내지 않아요. 알림 위젯에서도 바꿀 수 있어요."
+
+internal const val MORNING_TITLE = "마감 임박 아침 알림"
+internal const val MORNING_EXPLANATION =
+    "매일 오전 ${MORNING_HOUR}시쯤, ${URGENT_DAYS}일 안에 끝나는 기프티콘과 저장한 곳을 한 번에 알려 드려요. 하루 알림 개수에는 들어가지 않아요."
 
 internal const val MUTED_EXPLANATION = "장소 카드와 기프티콘 화면에서 알림을 끈 곳이에요. 여기서 다시 켤 수 있어요."
 internal const val MUTED_EMPTY = "알림을 끈 곳이 없어요. 장소 카드나 기프티콘 화면에서 하나씩 끌 수 있어요."

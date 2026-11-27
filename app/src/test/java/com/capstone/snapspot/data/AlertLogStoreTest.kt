@@ -14,25 +14,17 @@ class AlertLogStoreTest {
     lateinit var dir: File
 
     @Test
-    fun `a log written before the urgent allowance existed still loads, as normal alerts`() = runTest {
-        File(dir, "alert_log.json").writeText("""[{"at":$NOW,"latitude":37.5,"longitude":127.0}]""")
-        val record = AlertLogStore(dir).all().single()
-        assertEquals(false, record.urgent)
-        assertEquals(37.5, record.latitude)
+    fun `a log from when ending items had an extra allowance still loads, its alerts counted like the rest`() = runTest {
+        File(dir, "alert_log.json").writeText("""[{"at":$NOW,"latitude":37.5,"longitude":127.0,"urgent":true,"place":true}]""")
+        assertEquals(AlertRecord(NOW, 37.5, 127.0, place = true), AlertLogStore(dir).all().single())
     }
 
     @Test
     fun `a log without the kind of alert reads as coupon alerts, and the place kind is kept across a restart`() = runTest {
-        File(dir, "alert_log.json").writeText("""[{"at":$NOW,"latitude":37.5,"longitude":127.0,"urgent":false}]""")
+        File(dir, "alert_log.json").writeText("""[{"at":$NOW,"latitude":37.5,"longitude":127.0}]""")
         assertEquals(false, AlertLogStore(dir).all().single().place)
         AlertLogStore(dir).add(AlertRecord(NOW + 1000, 37.5, 127.0, place = true))
         assertEquals(listOf(false, true), AlertLogStore(dir).all().map { it.place })
-    }
-
-    @Test
-    fun `the urgent flag is kept across a restart`() = runTest {
-        AlertLogStore(dir).add(AlertRecord(NOW, 37.5, 127.0, urgent = true))
-        assertEquals(true, AlertLogStore(dir).all().single().urgent)
     }
 
     @Test
