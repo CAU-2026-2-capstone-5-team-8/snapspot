@@ -95,9 +95,10 @@ data class MapBranch(val id: String, val at: Coords, val urgent: Boolean, val ne
 
 /**
  * Where the camera should go; `seq` changes for every request so the same spot can be re-focused.
- * Without a `zoom`, the map keeps its own, zooming in only as far as [FOLLOW_ZOOM] (following the user).
+ * Without a `zoom`, the map keeps its own, zooming in only as far as [FOLLOW_ZOOM] (following the user);
+ * with `keepZoom` it only moves, so a view the user widened (a brand's branches spread out) stays wide.
  */
-data class MapFocus(val at: Coords, val seq: Long, val zoom: Int? = 16)
+data class MapFocus(val at: Coords, val seq: Long, val zoom: Int? = 16, val keepZoom: Boolean = false)
 
 /** Points the camera should bring into view; `seq` changes for every request. */
 data class MapFit(val points: List<Coords>, val seq: Long)
@@ -133,6 +134,10 @@ fun SpotMap(
     onPinClick: (String) -> Unit = {},
     /** The camera came to rest: its center, its zoom, and whether a hand moved it (not the app). */
     onCameraRest: (Coords, Int, Boolean) -> Unit = { _, _, _ -> },
+    /** Where a new map starts (center, zoom): the last camera, so coming back to a screen keeps its view. */
+    start: Pair<Coords, Int>? = null,
+    /** A focus was applied; the caller drops it so a map made again later does not replay it. */
+    onFocusDone: (Long) -> Unit = {},
 ) {
     val ctx = LocalContext.current
     if (!(ctx.applicationContext as SnapSpotApp).mapReady) {
@@ -144,7 +149,8 @@ fun SpotMap(
     var failed by remember { mutableStateOf<String?>(null) }
     val onPin by rememberUpdatedState(onPinClick)
     val onRest by rememberUpdatedState(onCameraRest)
-    val startAt = remember { focus?.at ?: here ?: places.firstOrNull()?.at ?: SEOUL }
+    val startAt = remember { start?.first ?: focus?.at ?: here ?: places.firstOrNull()?.at ?: SEOUL }
+    val startZoom = remember { start?.second ?: FOLLOW_ZOOM }
     val density = LocalDensity.current.density
     val face = remember { ResourcesCompat.getFont(ctx, R.font.pretendard_bold) ?: Typeface.DEFAULT_BOLD }
     // The 동네 widget's map background: a copy of this map once the camera rests (image/MapCapture.kt).
@@ -179,7 +185,7 @@ fun SpotMap(
                     }
 
                     override fun getPosition(): LatLng = LatLng.from(startAt.latitude, startAt.longitude)
-                    override fun getZoomLevel(): Int = 15
+                    override fun getZoomLevel(): Int = startZoom
                 },
             )
         }
@@ -233,7 +239,9 @@ fun SpotMap(
     LaunchedEffect(map, focus) {
         val m = map ?: return@LaunchedEffect
         val f = focus ?: return@LaunchedEffect
-        m.moveCamera(CameraUpdateFactory.newCenterPosition(LatLng.from(f.at.latitude, f.at.longitude), f.zoom ?: maxOf(m.zoomLevel, FOLLOW_ZOOM)), CameraAnimation.from(350))
+        val zoom = f.zoom ?: if (f.keepZoom) m.zoomLevel else maxOf(m.zoomLevel, FOLLOW_ZOOM)
+        m.moveCamera(CameraUpdateFactory.newCenterPosition(LatLng.from(f.at.latitude, f.at.longitude), zoom), CameraAnimation.from(350))
+        onFocusDone(f.seq)
     }
 
     LaunchedEffect(map, fit) {

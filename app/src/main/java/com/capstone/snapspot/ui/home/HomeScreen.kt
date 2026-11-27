@@ -295,7 +295,10 @@ fun HomeScreen(
         val spot = center?.let { c ->
             limitBranches(branchPins.mapValues { it.value.first }, c, key).mapNotNull { branchPins[it]?.first }
         }.orEmpty()
-        if (center != null && spot.isNotEmpty()) fit = MapFit(fitAround(center, spot), System.nanoTime())
+        if (center != null && spot.isNotEmpty()) {
+            fit = MapFit(fitAround(center, spot), System.nanoTime())
+            vm.holdZoom(true)
+        }
         if (vm.takeSpreadHint()) Toast.makeText(ctx, "같은 핀을 한 번 더 누르면 기프티콘을 열어요", Toast.LENGTH_SHORT).show()
     }
     val mapBranches = branchPins.filterKeys { it in shown }.map { (id, v) ->
@@ -481,6 +484,8 @@ fun HomeScreen(
                     route = routeLine,
                     padBottom = peek,
                     onCameraRest = vm::onCameraRest,
+                    start = camera,
+                    onFocusDone = vm::focusDone,
                     onPinClick = { id ->
                         // A gifticon pin (a branch, or a coupon stop on the route) opens its brand's soonest-expiring gifticon.
                         val brand = when {
@@ -540,7 +545,9 @@ fun HomeScreen(
                 val withChips = openBundle == null && brands.isNotEmpty()
                 if (withChips) {
                     BrandChips(
-                        brands, view, tones, onPick = { v -> if (v == BRANCHES_ALL || v == BRANCHES_NONE) branchView = v else spreadBrand(v) },
+                        brands, view, tones, onPick = { v ->
+                            if (v == BRANCHES_ALL || v == BRANCHES_NONE) { branchView = v; vm.holdZoom(false) } else spreadBrand(v)
+                        },
                         modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(top = 60.dp, end = 64.dp),
                     )
                 }

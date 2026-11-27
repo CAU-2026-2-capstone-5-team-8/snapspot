@@ -168,7 +168,7 @@ class CouponMuteServiceTest {
         mutedBrands = setOf(star)
         assertTrue(svc.onBranchEnter(e1))
         val shown = notifier.shown.single()
-        assertFalse(shown.first.contains("쿠폰 2장"))
+        assertFalse(shown.first.contains("기프티콘 2장"))
         assertEquals("snapspot://coupon/e", shown.third)
         assertNull(lastNotified(repo, "s"))
         assertEquals(NOW, lastNotified(repo, "e"))
@@ -182,7 +182,7 @@ class CouponMuteServiceTest {
         bothCoupons(repo)
         window(repo, s1 to branch("스타벅스 성수점", "스타벅스", near1), e1 to branch("이디야 성수점", "이디야", near2))
         assertTrue(svc.onBranchEnter(e1))
-        assertTrue(notifier.shown.single().first.contains("쿠폰 2장"))
+        assertTrue(notifier.shown.single().first.contains("기프티콘 2장"))
         assertEquals(NOW, lastNotified(repo, "s"))
         assertEquals(NOW, lastNotified(repo, "e"))
     }
@@ -198,8 +198,8 @@ class CouponMuteServiceTest {
         mutedBrands = setOf(star)
         assertTrue(svc.onPlaceEnter("near"))
         val title = notifier.shown.single().first
-        assertTrue(title.contains("쿠폰 1장"))
-        assertFalse(title.contains("쿠폰 2장"))
+        assertTrue(title.contains("기프티콘 1장"))
+        assertFalse(title.contains("기프티콘 2장"))
         assertNull(lastNotified(repo, "s"))
         assertEquals(NOW, lastNotified(repo, "e"))
     }
@@ -213,7 +213,7 @@ class CouponMuteServiceTest {
         repo.upsertPlace(place(id = "near", name = "어니언 성수", latitude = 37.5446, longitude = 127.0560))
         window(repo, s1 to branch("스타벅스 성수점", "스타벅스", near1), e1 to branch("이디야 성수점", "이디야", near2))
         assertTrue(svc.onPlaceEnter("near"))
-        assertTrue(notifier.shown.single().first.contains("쿠폰 2장"))
+        assertTrue(notifier.shown.single().first.contains("기프티콘 2장"))
         assertEquals(NOW, lastNotified(repo, "s"))
     }
 
@@ -230,7 +230,7 @@ class CouponMuteServiceTest {
             e1 to branch("이디야 성수점", "이디야", near2))
         mutedBranches = setOf(s1)
         assertTrue(svc.onBranchEnter(e1))
-        assertFalse(notifier.shown.single().first.contains("쿠폰 2장"))
+        assertFalse(notifier.shown.single().first.contains("기프티콘 2장"))
         assertNull(lastNotified(repo, "s"))
     }
 
@@ -246,7 +246,7 @@ class CouponMuteServiceTest {
             e1 to branch("이디야 성수점", "이디야", near2))
         mutedBranches = setOf(s1)
         assertTrue(svc.onBranchEnter(e1))
-        assertTrue(notifier.shown.single().first.contains("쿠폰 2장"))
+        assertTrue(notifier.shown.single().first.contains("기프티콘 2장"))
         assertEquals(NOW, lastNotified(repo, "s"))
     }
 
@@ -260,7 +260,7 @@ class CouponMuteServiceTest {
         window(repo, s1 to branch("스타벅스 성수점", "스타벅스", near1), e1 to branch("이디야 성수점", "이디야", near2))
         mutedBranches = setOf(s1)
         assertTrue(svc.onPlaceEnter("near"))
-        assertTrue(notifier.shown.single().first.contains("쿠폰 1장"))
+        assertTrue(notifier.shown.single().first.contains("기프티콘 1장"))
         assertNull(lastNotified(repo, "s"))
         assertEquals(NOW, lastNotified(repo, "e"))
     }

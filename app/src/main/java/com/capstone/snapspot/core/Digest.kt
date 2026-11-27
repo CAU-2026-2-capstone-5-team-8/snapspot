@@ -43,7 +43,7 @@ private fun entries(d: Digest, now: Long): List<Entry> {
 
 fun digestText(d: Digest, now: Long): Pair<String, String> {
     val parts = listOfNotNull(
-        d.coupons.size.takeIf { it > 0 }?.let { "쿠폰 ${it}장" },
+        d.coupons.size.takeIf { it > 0 }?.let { "기프티콘 ${it}장" },
         d.places.size.takeIf { it > 0 }?.let { "저장한 곳 ${it}곳" },
     )
     val names = entries(d, now).map { withDeadline(it.name, it.label) }
