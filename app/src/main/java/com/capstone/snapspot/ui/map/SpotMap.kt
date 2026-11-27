@@ -232,9 +232,16 @@ fun SpotMap(
             ).forEach { m.setGestureEnable(it, false) }
         }
     }
+    // A map made again at the last camera starts with that spot at the screen's middle; the bottom padding moves the
+    // visible middle up, so once it is set the spot goes back there (otherwise the view slides behind the sheet).
+    var startCentered by remember { mutableStateOf(start == null) }
     LaunchedEffect(map, padBottom) {
         val m = map ?: return@LaunchedEffect
         m.setPadding(0, 0, 0, (padBottom.value * density).toInt())
+        if (!startCentered && start != null && padBottom > 0.dp) {
+            startCentered = true
+            m.moveCamera(CameraUpdateFactory.newCenterPosition(latLng(start.first), startZoom))
+        }
     }
     LaunchedEffect(map, focus) {
         val m = map ?: return@LaunchedEffect
