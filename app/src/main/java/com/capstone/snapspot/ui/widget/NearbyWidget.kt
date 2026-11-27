@@ -16,6 +16,7 @@ import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.KnownBranch
 import com.capstone.snapspot.core.Suggestion
 import com.capstone.snapspot.core.neighborhoodContent
+import com.capstone.snapspot.core.widgetPosition
 
 /** 4x4: map, course and suggestions together. Chosen once the widget is at least this tall; below it, three pages. */
 private val NEIGHBORHOOD_LARGE_HEIGHT = 300.dp
@@ -38,13 +39,12 @@ class NearbyWidget : GlanceAppWidget() {
             val places by repo.places.collectAsState()
             val coupons by repo.coupons.collectAsState()
             val window by repo.window.collectAsState()
-            val live by c.location.here.collectAsState()
+            val live by c.location.live.collectAsState()
             // Read in composition so a newly cached region name redraws the header.
             c.regionNames.names.collectAsState().value
             val now = System.currentTimeMillis()
             val branches = window?.branches?.values.orEmpty().map { KnownBranch(it.name, it.brandKey, Coords(it.latitude, it.longitude)) }
-            val here = live ?: window?.here
-            val fixAt = if (live != null) now else window?.at
+            val (here, fixAt) = widgetPosition(live, window?.here, window?.at)
             val content = neighborhoodContent(
                 places = places,
                 coupons = coupons,

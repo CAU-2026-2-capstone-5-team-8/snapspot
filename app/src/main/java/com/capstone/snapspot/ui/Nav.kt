@@ -245,8 +245,14 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
             }
             "route" -> {
                 nav.popBackStack("home", inclusive = false)
-                // Bundles are worked out in the background; on a cold start they may take a moment.
-                val first = withTimeoutOrNull(3_000) { home.bundles.first { it.isNotEmpty() } }?.firstOrNull()
+                // Bundles are worked out in the background; on a cold start they may take a moment. The 동네 widget
+                // names the course it shows; without one (빠른 실행) the nearest, so wait a little for a position too.
+                val wanted = id
+                val ready = if (wanted != null) withTimeoutOrNull(3_000) { home.bundles.first { l -> l.any { it.bundle.id == wanted } } }
+                else withTimeoutOrNull(3_000) { home.bundles.first { it.isNotEmpty() && home.here.value != null } }
+                // The named course is gone, or no position came: any course, once there is one.
+                val list = ready ?: withTimeoutOrNull(1_000) { home.bundles.first { it.isNotEmpty() } }.orEmpty()
+                val first = list.firstOrNull { it.bundle.id == wanted } ?: list.firstOrNull()
                 if (first != null) home.chooseRoutePlaces(first.bundle.id)
                 else Toast.makeText(ctx, "코스로 묶을 저장 장소가 아직 없어요.", Toast.LENGTH_LONG).show()
             }

@@ -38,6 +38,7 @@ import com.capstone.snapspot.core.alertPauseState
 import com.capstone.snapspot.core.alertsToday
 import com.capstone.snapspot.core.aroundCount
 import com.capstone.snapspot.core.aroundText
+import com.capstone.snapspot.core.widgetPosition
 import com.capstone.snapspot.data.AlertLogStore
 
 /**
@@ -58,10 +59,11 @@ class AlertWidget : GlanceAppWidget() {
             val reg by c.registration.state.collectAsState()
             val places by repo.places.collectAsState()
             val window by repo.window.collectAsState()
-            val live by c.location.here.collectAsState()
+            val live by c.location.live.collectAsState()
             val now = System.currentTimeMillis()
-            // The live fix is current while the app tracks it; otherwise the position the last plan was made at.
-            val around = if (live != null) aroundCount(places, live, now, now) else aroundCount(places, window?.here, window?.at, now)
+            // The app's live fix while it tracks one, else the last plan's position, whichever is newer.
+            val (here, fixAt) = widgetPosition(live, window?.here, window?.at)
+            val around = aroundCount(places, here, fixAt, now)
             // Re-read whenever the widget redraws for a pause or registration change; the log has no flow of its own.
             val today by produceState(firstToday, s, reg) { value = todayCount(c.alertLog) }
             AlertBody(context, around, today, s.alertsPausedUntil)
