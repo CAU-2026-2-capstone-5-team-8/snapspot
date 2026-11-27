@@ -329,15 +329,17 @@
 
 ![같은 후보에서 3곳을 고르면, 취향에 맞는 비율](docs/recommend/taste/baseline.svg)
 
-가상 사용자 11명(한 취향 5명, 섞인 취향, 경계 사용자: 딱 3곳, 세 취향, 잡음 저장, 프랜차이즈만, 카카오에 없는 곳만)을 13개 동네(서울 핫플·주거지역, 부산 서면, 대전 둔산)에 세워 실제 카카오 데이터로 143번 추천했어요([`docs/recommend/taste-live.md`](docs/recommend/taste-live.md), `-PtasteLive -PtasteLiveWrite`, 약 12분). 사람 두 가지, 규칙 하나, AI 두 가지로 판정했어요.
+가상 사용자 11명(한 취향 5명, 섞인 취향, 경계 사용자: 딱 3곳, 세 취향, 잡음 저장, 프랜차이즈만, 카카오에 없는 곳만)을 13개 동네(서울 핫플·주거지역, 부산 서면, 대전 둔산)에 세워 실제 카카오 데이터로 143번 추천했어요([`docs/recommend/taste-live.md`](docs/recommend/taste-live.md), `-PtasteLive -PtasteLiveWrite`, 약 12분). 사람 두 가지, 규칙 하나, AI 여러 모델로 판정했어요.
 
 | 판정 | 방법 | 결과 (지금 앱) | 한계 |
 |---|---|---|---|
 | **사람 정답표** ([`docs/recommend/taste-human.tsv`](docs/recommend/taste-human.tsv)) | 사람이 직접 본 188곳을 괜찮아요 / 애매로 표시 | 표에 있는 145곳 중 **137곳(94%)** 괜찮아요 | 한 사람(만든 사람) 판정. 표에 없는 추천은 못 잼 |
 | **팀원 블라인드** ([`docs/recommend/taste-team.md`](docs/recommend/taste-team.md)) | 팀원 2명이 15문제에서 앱 추천 3곳과 가까운 순 3곳을 이름표 없이 섞어 보고 "이 사람이라면 가 보고 싶어 할 곳"을 고름 | 앱 추천 **92%**, 가까운 순 18%. 두 사람 판단 일치 92% | 2명 × 15문제(90곳). 가상 사용자를 대신 판단 |
 | 분류 규칙 | 취향마다 미리 정한 분류 단어(디저트 = 베이커리·디저트·제과…) | 96%, 가까운 순 14%, 무작위 30% | 앱과 같은 분류 글자를 봐서 앱에 유리 |
-| Gemini 블라인드 (11/08 앱) | 세 방식의 추천을 섞어 이름표 없이 맞는 곳을 고르게 함(측정할 때만) | 62~74% (공원 면적·전시 정리 전) | 같은 추천도 다시 물으면 12%가 뒤집힘. 결제가 막혀 지금 앱으로는 다시 못 쟀어요 |
-| 다른 모델 블라인드 | 같은 질문을 Mistral Large 4(엔비디아 무료 API, [`docs/recommend/taste-live-nvidia.md`](docs/recommend/taste-live-nvidia.md))와 Claude Fable 5.2(에이전트가 파일로 답함, [`docs/recommend/taste-live-claude.md`](docs/recommend/taste-live-claude.md))에게. 공원은 공원 표의 넓이도 보여 줘요 | Mistral 75%, Fable **88%** (둘 다 지금 앱, 같은 질문. Mistral은 128문항 중 11개가 시간 초과로 빠짐) | 팀원과 같은 판단: Fable 84~87%, Mistral 76~78%(사람끼리는 98%). 둘 다 사람보다 근린공원에 엄격하고, Mistral은 이름만으로 모르는 칵테일바·곰탕집도 빼요 |
+| **AI 블라인드** (사람과 잘 맞는 판정) | 앱 추천과 다른 방식의 추천을 섞어 이름표 없이 "이 사람이 가 보고 싶어 할 곳"을 고르게 함(측정할 때만, 128문항). Claude Opus 5.5·GPT-6.2 Sol은 학교 게이트웨이(`-PtasteJudge=baze`), Fable 5.2는 에이전트가 파일로 답함 | Opus 5.5 **92%**, GPT-6.2 Sol **95%**, Fable **88%** ([Opus](docs/recommend/taste-live-baze-claude-opus-5-5.md), [GPT](docs/recommend/taste-live-baze-gpt-6.2-sol.md), [Fable](docs/recommend/taste-live-claude.md)) | 팀원과 같은 판단: Opus 88~91%, GPT 86~88%, Fable 84~87%(사람끼리는 98%) |
+| AI 블라인드 (사람과 덜 맞는 판정) | 같은 질문을 Mistral Large 4(엔비디아 무료 API), Gemini 3.1 Pro·3.5 Flash(학교 게이트웨이)에게 | Mistral 75%, Gemini 3.1 Pro 75%, Gemini 3.5 Flash 72% ([Mistral](docs/recommend/taste-live-nvidia.md), [3.1 Pro](docs/recommend/taste-live-baze-gemini-3.1-pro-preview.md), [3.5 Flash](docs/recommend/taste-live-baze-gemini-3.5-flash.md)) | 팀원과 같은 판단: Mistral 76~78%, Gemini 63~65%. 팀원은 앱 추천 45곳 중 41~42곳을 골랐는데 Gemini는 29곳만 골랐어요. 이름을 모르는 체인 곰탕집·근린공원·작은 칵테일바를 빼요 |
+
+사람과 판단이 잘 맞는 판정기일수록 앱 추천을 높게 봤어요. 그래서 AI 숫자는 사람 판단에 가까운 Opus·GPT·Fable을 기준으로 봐요.
 
 바꾼 효과는 흔들리지 않는 사람 정답표로 봐요. 처음엔 어린이공원·공연장도 "괜찮아요"로 눌렀는데, 다시 보니 서울숲·미술관 좋아하는 사람에게는 덜 보여 주는 게 낫다고 정해서 그 11곳은 "애매"로 바꿨어요(표의 메모 칸).
 
@@ -600,6 +602,8 @@ Android Studio로 프로젝트를 열고 실행하거나, 명령줄에서:
 ./gradlew :app:testDebugUnitTest -PtasteLive -PtasteLiveWrite # 취향 추천 실측(실제 카카오, 11명 × 13동네, 사람 정답표·블라인드 판정) → docs/recommend/taste-live.md
 ./gradlew :app:testDebugUnitTest -PtasteLive -PtasteLiveOffline -PtasteJudge=nvidia -PtasteLiveWrite # 판정을 엔비디아 무료 API(NVIDIA_API_KEY)로 → docs/recommend/taste-live-nvidia.md
 ./gradlew :app:testDebugUnitTest -PtasteLive -PtasteLiveOffline -PtasteJudge=file -PtasteLiveWrite   # 질문을 app/build/sim-judge/pending에 쓰고 answers/의 답을 읽음(에이전트 판정) → docs/recommend/taste-live-claude.md
+./gradlew :app:testDebugUnitTest -PtasteLive -PtasteLiveOffline -PtasteJudge=baze -PtasteJudgeModel=claude-opus-5-5 -PtasteLiveWrite # 학교 BAZE 게이트웨이 모델로 판정(BAZE_API_KEY 환경 변수) → docs/recommend/taste-live-baze-<모델>.md
+python eval/read_bench.py gemini-3.5-flash-lite=app-1 && python eval/read_score.py   # 캡처 읽기 정확도(기프티콘 샘플 20장 + 장소 캡처 2장, BAZE_API_KEY) → docs/samples/read-bench.md
                                                               # -PtasteFileModel=<이름>을 붙이면 sim-judge-<이름>/, docs/taste-live-<이름>.md에 따로(다른 채팅 모델)
 ./gradlew :app:testDebugUnitTest -PtasteKinds -PtasteKindsWrite # 분류 이름 유사도 표(단어 벡터) → app/src/main/resources/taste-kinds.tsv
 ./gradlew :app:testDebugUnitTest -PtasteLive -PtasteLiveOffline -PtasteKindsDir=<폴더> # 다른 taste-kinds.tsv로 취향 추천 실측(오픈 모델 비교: docs/recommend/taste-kinds-open.md)
@@ -613,8 +617,8 @@ GitHub Actions가 push와 PR마다 단위 테스트와 디버그 빌드를 돌�
 | 지오펜스 전략별 방문 놓침률 | 시뮬레이션 완료 (위 표) |
 | 꺼진 앱에서 이동 후 기프티콘 알림 | 에뮬레이터에서 확인 (위 "실제 동작 확인") |
 | 장소 진입 → 알림 지연 | 에뮬레이터 3~4분 (Android 지오펜스 특성) |
-| 취향 추천 적중률 | 가상 사용자 13개 동네 × 11명, 사람 정답표에 있는 추천 중 94% 괜찮음, 분류 규칙 96% (가까운 순 14%, 무작위 30%). 팀원 2명 블라인드: 앱 추천 92%, 가까운 순 18%. 실제 사용자 테스트는 아직 |
-| 장소 매칭 정확도 | 정답 스크린샷이 2장뿐이라 실제 스크린샷 50~100장이 필요해요 |
+| 취향 추천 적중률 | 가상 사용자 13개 동네 × 11명, 사람 정답표에 있는 추천 중 94% 괜찮음, 분류 규칙 96% (가까운 순 14%, 무작위 30%). 팀원 2명 블라인드: 앱 추천 92%, 가까운 순 18%. 사람과 잘 맞는 AI 블라인드: 88~95%. 실제 사용자 테스트는 아직 |
+| 캡처 읽기 정확도 | 앱 모델(gemini-3.5-flash-lite)이 기프티콘 샘플 20장의 브랜드·상품·유효기간을 3번 모두 20/20, 장소 캡처 2장도 3번 모두 맞힘([`docs/samples/read-bench.md`](docs/samples/read-bench.md)). 샘플은 만든 화면이라 실제 캡처 50~100장으로 다시 재야 해요 |
 | 실제 폰 알림 성공률 · 배터리 | 아직 안 함 |
 
 ## 시연 시나리오

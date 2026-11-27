@@ -327,7 +327,10 @@ private class GeminiJudge(private val key: String, model: String, private val ht
  * An open model on NVIDIA's free API (build.nvidia.com, OpenAI-style chat) as the judge, so measuring needs no
  * Gemini quota. About 40 requests a minute and 20 to 60 seconds an answer, so several are asked at once.
  */
-private class NvidiaJudge(private val key: String, model: String, private val http: OkHttpClient, cache: DiskCache) : BlindJudge(model, cache) {
+private class NvidiaJudge(
+    private val key: String, model: String, private val http: OkHttpClient, cache: DiskCache,
+    private val url: String = "https://integrate.api.nvidia.com/v1/chat/completions",
+) : BlindJudge(model, cache) {
     override fun ask(prompt: String): String {
         val body = buildJsonObject {
             put("model", model)
@@ -336,7 +339,7 @@ private class NvidiaJudge(private val key: String, model: String, private val ht
             put("max_tokens", 4096)
         }
         val req = Request.Builder()
-            .url("https://integrate.api.nvidia.com/v1/chat/completions")
+            .url(url)
             .header("Authorization", "Bearer $key")
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()
@@ -397,6 +400,11 @@ class TasteLive {
         val nvidia = System.getProperty("taste.judge") == "nvidia"
         // -PtasteJudge=file: questions go to files and agents answer them (see FileJudge), no API at all.
         val byFile = System.getProperty("taste.judge") == "file"
+        // -PtasteJudge=baze -PtasteJudgeModel=<id>: any model on the school's BAZE gateway (BAZE_API_KEY), OpenAI-style chat.
+        val baze = System.getProperty("taste.judge") == "baze"
+        val bazeKey = System.getProperty("taste.baze.key").orEmpty()
+        val bazeModel = System.getProperty("taste.baze.model").orEmpty().ifEmpty { "gemini-3.5-flash" }
+        assumeTrue(!baze || bazeKey.isNotEmpty(), "BAZE 판정에는 BAZE_API_KEY가 있어야 해요.")
         val nKey = System.getProperty("taste.nvidia.key").orEmpty()
         assumeTrue(kKey.isNotEmpty() && (gKey.isNotEmpty() || !useGemini), "KAKAO_REST_KEY가 있어야 해요 (Gemini를 쓰면 GEMINI_API_KEY도).")
         assumeTrue(!nvidia || nKey.isNotEmpty(), "엔비디아 판정에는 NVIDIA_API_KEY가 있어야 해요.")
@@ -416,6 +424,10 @@ class TasteLive {
             nvidia -> NvidiaJudge(
                 nKey, System.getProperty("taste.nvidia.model").orEmpty().ifEmpty { NVIDIA_JUDGE_MODEL },
                 http.newBuilder().callTimeout(300, TimeUnit.SECONDS).readTimeout(300, TimeUnit.SECONDS).build(), cache,
+            )
+            baze -> NvidiaJudge(
+                bazeKey, bazeModel, http.newBuilder().callTimeout(300, TimeUnit.SECONDS).readTimeout(300, TimeUnit.SECONDS).build(), cache,
+                url = "https://api.baze.co/v1/gateway/chat/completions",
             )
             useGemini -> GeminiJudge(gKey, System.getProperty("taste.judge.model").orEmpty().ifEmpty { "gemini-3.5-flash" }, http, cache)
             else -> null
@@ -510,6 +522,7 @@ class TasteLive {
         // An NVIDIA-judged report goes next to the Gemini one instead of over it.
         val out = System.getProperty("taste.live.out").let { when {
             nvidia -> it.replace("taste-live.md", "taste-live-nvidia.md")
+            baze -> it.replace("taste-live.md", "taste-live-baze-$bazeModel.md")
             byFile -> it.replace("taste-live.md", if (fileModel == FILE_JUDGE_MODEL) "taste-live-claude.md" else "taste-live-$fileModel.md")
             else -> it
         } }

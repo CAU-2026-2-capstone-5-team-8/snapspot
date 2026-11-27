@@ -118,6 +118,9 @@ android {
                 it.systemProperty("taste.nvidia.key", localProps.getProperty("NVIDIA_API_KEY") ?: System.getenv("NVIDIA_API_KEY") ?: "")
                 it.systemProperty("taste.nvidia.model", localProps.getProperty("NVIDIA_JUDGE_MODEL") ?: "")
                 it.systemProperty("taste.file.model", project.findProperty("tasteFileModel")?.toString() ?: "")
+                // -PtasteJudge=baze -PtasteJudgeModel=<id>: the school's BAZE gateway judges (BAZE_API_KEY env); writes taste-live-baze-<id>.md.
+                it.systemProperty("taste.baze.key", System.getenv("BAZE_API_KEY") ?: "")
+                it.systemProperty("taste.baze.model", project.findProperty("tasteJudgeModel")?.toString() ?: "")
                 // -PtasteTeamOut=<file>: app and nearest picks as JSON for the teammate test page.
                 it.systemProperty("taste.team.out", project.findProperty("tasteTeamOut")?.toString() ?: "")
                 // -PtasteLiveOffline: no Gemini calls (rule and human sheet only). Gemini answers are cached in build/sim-cache.
