@@ -16,8 +16,24 @@ import java.util.zip.Deflater
 import java.util.zip.Inflater
 import kotlin.math.roundToInt
 
-/** Places in one code. More makes the squares too small to photograph reliably (ShareCodeTest measures it). */
-const val MAX_SHARE = 10
+/** Places one code holds at most; the page reads as many (its `MAX`). How many really fit depends on their names: [placesThatFit]. */
+const val MAX_SHARE = 20
+
+/**
+ * Squares a side a share code may have. A photo is read at 1024px wide, and a code across half of it still gets 4 pixels
+ * a square. Seongsu places fit about seventeen to a code (ShareCodeTest).
+ */
+const val QR_MAX_SIDE = 120
+
+/** The code for [link] when it can still be read from a photo; null when it is larger, or too long for any code. */
+fun shareQr(link: String): QrMatrix? = qrMatrix(link)?.takeIf { it.size <= QR_MAX_SIDE }
+
+/** How many of [places], from the first, one code holds: at most [MAX_SHARE], and small enough to photograph. [link] makes the link for some of them. */
+fun placesThatFit(places: List<Place>, link: (List<Place>) -> String): Int {
+    var n = minOf(places.size, MAX_SHARE)
+    while (n > 0 && shareQr(link(places.take(n))) == null) n--
+    return n
+}
 
 /** Version 1 is a bare deflate stream; 2 adds a checksum, so a changed link is refused instead of read garbled. */
 private const val VERSION = 2

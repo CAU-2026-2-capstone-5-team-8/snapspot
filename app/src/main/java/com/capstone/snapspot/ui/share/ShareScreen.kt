@@ -49,8 +49,9 @@ import com.capstone.snapspot.core.courseTimes
 import com.capstone.snapspot.core.minuteText
 import com.capstone.snapspot.core.model.Place
 import com.capstone.snapspot.core.placeEnded
-import com.capstone.snapspot.core.qrMatrix
+import com.capstone.snapspot.core.placesThatFit
 import com.capstone.snapspot.core.shareLink
+import com.capstone.snapspot.core.shareQr
 import com.capstone.snapspot.image.QrImage
 import com.capstone.snapspot.ui.components.BigTitle
 import com.capstone.snapspot.ui.components.CheckMark
@@ -70,12 +71,14 @@ internal const val SHARE_PRIVACY = "장소 정보만 담겨요. 사진, 메모, 
 // One sentence per line: wrapped freely, the last line was a stray "요.".
 internal const val SHARE_PRIVACY_COURSE = "장소 정보와 방문 시각만 담겨요.\n사진, 메모, 기프티콘, 내 위치는 담기지 않아요."
 internal const val SHARE_SEND = "QR 이미지 보내기"
+// A toast shows two lines at most.
+internal const val SHARE_FULL = "QR이 너무 촘촘해져서 더 담을 수 없어요. 다른 곳을 빼 주세요."
 internal const val SHARE_HOW = "SnapSpot에서 찍거나 갤러리에서 고르면 저장할 수 있어요.\n앱이 없으면 휴대폰 카메라로 찍어 지도에서 볼 수 있어요."
 
 /**
  * A QR code of the picked places. Opened from a place's card or a course ([initialIds], in that order, [start] then says
- * when it begins); more places can be added from the list, up to [MAX_SHARE]. The code is worked out on the phone and
- * sent nowhere.
+ * when it begins); more places can be added from the list while the code can still be photographed ([placesThatFit]).
+ * The code is worked out on the phone and sent nowhere.
  */
 @Composable
 fun ShareScreen(places: List<Place>, initialIds: List<String>, start: CourseStart?, onBack: () -> Unit) {
@@ -83,24 +86,35 @@ fun ShareScreen(places: List<Place>, initialIds: List<String>, start: CourseStar
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val now = remember { System.currentTimeMillis() }
-    val open = places.filter { !placeEnded(it, now) }
+    val open = remember(places) { places.filter { !placeEnded(it, now) } }
     val byId = open.associateBy { it.id }
-    var chosen by rememberSaveable { mutableStateOf(initialIds.distinct().take(MAX_SHARE)) }
-    val picked = chosen.mapNotNull { byId[it] }
     // The street path's time is for the course as it was opened; with other places the walk is an estimate.
-    val times = remember(picked, start) {
-        start?.let { s -> courseTimes(picked, s.startAt, s.walkSeconds.takeIf { picked.map { p -> p.id } == initialIds }, s.movedMeals) }
-    }
-    val qr = remember(picked, times) { if (picked.isEmpty()) null else qrMatrix(shareLink(picked, course, times)) }
+    fun timesFor(ps: List<Place>) = start?.let { s -> courseTimes(ps, s.startAt, s.walkSeconds.takeIf { ps.map { p -> p.id } == initialIds }, s.movedMeals) }
+    fun linkFor(ps: List<Place>) = shareLink(ps, course, timesFor(ps))
+    // Of the places it was opened with, as many from the first as one code holds; a longer course is cut and says so.
+    val opened = remember(open) { initialIds.distinct().mapNotNull { byId[it] } }
+    val fit = remember(opened) { placesThatFit(opened) { linkFor(it) } }
+    // Null until places are taken out or added here.
+    var edited by rememberSaveable { mutableStateOf<List<String>?>(null) }
+    val chosen = edited ?: opened.take(fit).map { it.id }
+    val picked = chosen.mapNotNull { byId[it] }
+    val times = remember(picked, start) { timesFor(picked) }
+    // Taking a stop out can make the code larger (a course back under a day carries its times again): too large shows the notice.
+    val qr = remember(picked, times) { if (picked.isEmpty()) null else shareQr(shareLink(picked, course, times)) }
     val others = open.filter { it.id !in chosen }
     // Another phone's camera reads it from this screen.
     FullBrightness(qr != null)
 
     fun toggle(id: String) {
+        if (id in chosen) {
+            edited = chosen - id
+            return
+        }
+        val p = byId[id] ?: return
         when {
-            id in chosen -> chosen = chosen - id
             picked.size >= MAX_SHARE -> Toast.makeText(ctx, "한 번에 ${MAX_SHARE}곳까지 담을 수 있어요.", Toast.LENGTH_SHORT).show()
-            else -> chosen = chosen + id
+            shareQr(linkFor(picked + p)) == null -> Toast.makeText(ctx, SHARE_FULL, Toast.LENGTH_LONG).show()
+            else -> edited = chosen + id
         }
     }
     fun send(code: QrMatrix) = scope.launch {
@@ -125,6 +139,7 @@ fun ShareScreen(places: List<Place>, initialIds: List<String>, start: CourseStar
             item(key = "title") {
                 BigTitle(null, if (course) "코스 공유" else "장소 공유", Modifier.padding(start = 4.dp, top = 4.dp, bottom = 8.dp))
             }
+            if (edited == null && fit in 1 until opened.size) item(key = "cut") { Notice(shareCutText(opened.size, fit, course)) }
             item(key = "qr") {
                 Column(
                     Modifier.fillMaxWidth().clip(SnapShapes.card).background(SnapColors.surface).padding(SnapSpace.card),
@@ -142,7 +157,7 @@ fun ShareScreen(places: List<Place>, initialIds: List<String>, start: CourseStar
                 }
             }
             item(key = "head") {
-                Text("${picked.size}곳을 담았어요 · ${MAX_SHARE}곳까지 담을 수 있어요", style = SnapType.label, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
+                Text(sharedCountText(picked.size), style = SnapType.label, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
             }
             items(picked, key = { it.id }) { p -> PickRow(p, chosen.indexOf(p.id) + 1, course) { toggle(p.id) } }
             if (others.isNotEmpty()) item(key = "others") {
@@ -155,6 +170,13 @@ fun ShareScreen(places: List<Place>, initialIds: List<String>, start: CourseStar
         }
     }
 }
+
+/** Over the list of picked places. */
+internal fun sharedCountText(count: Int): String = "${count}곳을 담았어요 · QR을 찍어서 읽을 수 있는 만큼 담겨요"
+
+/** Over the code when the course it was opened with did not all fit, by its length or by [MAX_SHARE]. */
+internal fun shareCutText(total: Int, fit: Int, course: Boolean): String =
+    "${if (course) "코스" else "고른 장소"} ${total}곳 중 앞의 ${fit}곳만 담았어요. 더 담으면 QR이 너무 촘촘해져서 찍어도 읽히지 않아요."
 
 /** Under the code in the sent picture, where there is no app around it to explain. */
 internal fun shareCaption(count: Int, course: Boolean): String =

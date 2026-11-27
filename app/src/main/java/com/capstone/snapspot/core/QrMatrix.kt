@@ -12,9 +12,12 @@ class QrMatrix(val size: Int, private val dark: BooleanArray) {
 /** White squares a QR code needs on each side to be found. */
 const val QR_QUIET = 4
 
-/** The QR code for [text] (medium error correction), or null when it is too long for one. */
+/**
+ * The QR code for [text], or null when it is too long for one. Low error correction: the code is shown on a screen or
+ * sent as a picture, where nothing covers part of it, and the same squares then hold about a quarter more.
+ */
 fun qrMatrix(text: String): QrMatrix? = try {
-    val m = Encoder.encode(text, ErrorCorrectionLevel.M).matrix
+    val m = Encoder.encode(text, ErrorCorrectionLevel.L).matrix
     QrMatrix(m.width, BooleanArray(m.width * m.width) { m[it % m.width, it / m.width].toInt() == 1 })
 } catch (_: WriterException) {
     null
