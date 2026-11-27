@@ -47,6 +47,7 @@ import com.kakao.vectormap.KakaoMapSdk
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.map
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -131,7 +132,7 @@ class SnapSpotApp : Application() {
             .refreshWidgetsOn(container.repo.coupons, container.repo.window) { updateAllWidgets(this@SnapSpotApp) }
         // The 알림 and 동네 widgets follow the saved places, the geofence plan and the live fix.
         CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            .refreshAroundOn(container.repo.places, container.repo.window, container.location.here) {
+            .refreshAroundOn(container.repo.places, container.repo.window, container.location.live.map { it?.at }) {
                 updateSmallWidgets(this@SnapSpotApp)
                 // The 동네 widget's course, nearest branch and distances follow the same position.
                 NearbyWidget().updateAll(this@SnapSpotApp)

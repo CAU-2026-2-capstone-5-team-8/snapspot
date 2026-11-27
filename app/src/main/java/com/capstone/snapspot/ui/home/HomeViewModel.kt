@@ -90,6 +90,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -304,7 +305,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         // While following, the map keeps the user in view and searches again after moving 1.5km.
         viewModelScope.launch {
             combine(here, _following) { at, on -> at.takeIf { on } }.filterNotNull().collect { at ->
-                _focus.value = MapFocus(at, System.nanoTime(), zoom = null)
+                _focus.value = MapFocus(at, System.nanoTime(), zoom = null, keepZoom = holdZoom)
                 if (needsMapSearch(_mapSearchAt.value, at)) searchMap(at)
             }
         }
@@ -626,7 +627,20 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         return true
     }
 
+    /** A brand's branches are spread out: following moves the map without zooming back in. */
+    @Volatile private var holdZoom = false
+
+    fun holdZoom(on: Boolean) {
+        holdZoom = on
+    }
+
+    /** The map applied this focus; dropping it keeps a map made again later (back from a gifticon) where it was. */
+    fun focusDone(seq: Long) {
+        _focus.update { if (it?.seq == seq) null else it }
+    }
+
     fun focusHere() {
+        holdZoom = false
         _selected.value = null
         _following.value = true
         here.value?.let { _focus.value = MapFocus(it, System.nanoTime(), 15) }

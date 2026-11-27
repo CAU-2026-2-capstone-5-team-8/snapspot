@@ -14,31 +14,62 @@ data class Visit(val arriveAt: Long, val leaveAt: Long)
 /** Picking up a gifticon order at a branch. */
 const val STAY_COUPON_MIN = 10
 
-/** A category none of [STAYS] recognizes (팝업, 쇼핑, 기타, a blank or a hand-typed one). */
+/** A category no [Kind] recognizes (팝업, 쇼핑, 기타, a blank or a hand-typed one). */
 const val STAY_DEFAULT_MIN = 30
 
 /**
  * Minutes by a word in the category. The category is one of Gemini's nine (카페, 식당, 술집, ...),
- * the last level of a Kakao category (한식, 커피전문점, 호프,요리주점, ...) or typed by the user, so
- * this matches words instead of whole names. The first row with a word in the category wins:
- * bars come before meals because "요리주점" is a bar.
+ * a level of a Kakao path (한식, 감자탕, 커피전문점, 호프,요리주점, ...; [shortCategory]) or typed by
+ * the user, so this matches words instead of whole names. The first kind with a word in the category
+ * wins: bars come before meals because "요리주점" is a bar.
+ *
+ * Kakao publishes no list of its categories. The restaurant kinds (한식 > 감자탕) are the ones its
+ * search gave around 23 spots in Korea on 2026-11-26 (22,775 places). What is a meal follows Kakao's
+ * own second level: all of 음식점 but 카페, 술집 and 간식 (닭강정, 토스트, 떡,한과).
+ *
+ * [names] are kinds too short to look for inside another name: 가죽공예 is not 죽, 교회 is not 회.
  */
-private val BAR = listOf("술집", "주점", "호프", "포차", "이자카야", "와인", "칵테일", "펍")
-private val CAFE = listOf("카페", "커피", "디저트", "베이커리", "제과", "빵", "찻집", "아이스크림", "도넛")
-private val MEAL = listOf("식당", "음식", "한식", "일식", "중식", "양식", "분식", "아시아", "뷔페", "레스토랑", "고기", "맛집")
-private val SHOW = listOf("전시", "미술관", "박물관", "갤러리", "기념관", "화랑", "공연", "영화")
-private val SIGHT = listOf("관광", "명소", "공원", "고궁", "유적")
-private val STAYS: List<Pair<Int, List<String>>> = listOf(90 to BAR, 40 to CAFE, 60 to MEAL, 60 to SHOW, 40 to SIGHT)
+private enum class Kind(val minutes: Int, val words: List<String>, val names: Set<String> = emptySet()) {
+    BAR(90, listOf("술집", "주점", "호프", "포차", "포장마차", "이자카야", "와인", "칵테일", "오뎅바", "펍")),
+    CAFE(40, listOf("카페", "커피", "디저트", "베이커리", "제과", "빵", "찻집", "다방", "생과일", "아이스크림", "도넛")),
+    MEAL(
+        60,
+        listOf(
+            "식당", "음식", "한식", "일식", "중식", "양식", "분식", "아시아", "뷔페", "레스토랑", "고기", "맛집",
+            "감자탕", "곰탕", "설렁탕", "삼계탕", "해장국", "영양탕", "국밥", "쌈밥", "주먹밥", "한정식", "국수", "냉면", "수제비",
+            "순대", "찌개", "두부전문점", "닭요리", "갈비", "삼겹살", "곱창", "족발", "해물", "대게", "전복",
+            "초밥", "돈까스", "라면", "참치", "중국요리", "양꼬치", "떡볶이", "피자", "버거", "스테이크", "이탈리안", "멕시칸", "바닷가재",
+            "치킨", "도시락", "샐러드", "샌드위치", "샤브", "패스트푸드", "푸드코트", "철판요리", "퓨전요리", "야식",
+        ),
+        setOf("죽", "회", "오리", "조개", "아구", "장어", "복어", "추어", "해산물"),
+    ),
+    SHOW(60, listOf("전시", "미술관", "박물관", "갤러리", "기념관", "화랑", "공연", "영화")),
+    SIGHT(40, listOf("관광", "명소", "공원", "고궁", "유적")),
+}
 
-private fun kindOf(category: String): Pair<Int, List<String>>? = STAYS.firstOrNull { (_, words) -> words.any { it in category } }
+private fun kindOf(category: String): Kind? = Kind.entries.firstOrNull { k -> category in k.names || k.words.any { it in category } }
+
+/**
+ * The category to save for a Kakao path: its last level ("음식점 > 한식 > 감자탕" → 감자탕). A chain's last
+ * level is its brand ("음식점 > 패스트푸드 > 맥도날드"), which says nothing or something else ("술집 >
+ * 호프,요리주점 > 구도로통닭"), and there are too many to list: 703 of the 820 paths found under 음식점. So
+ * for those, the deepest level that is the kind Kakao files the place under (패스트푸드, 호프,요리주점).
+ */
+fun shortCategory(path: String): String {
+    val levels = categoryLevels(path)
+    if (levels.size < 3 || levels[0] != "음식점") return levels.lastOrNull().orEmpty()
+    // 간식 alone is no kind: 제과,베이커리 under it is a café, 닭강정 is not.
+    val kind = kindOf(levels[1]) ?: kindOf(levels[2])
+    return levels.drop(1).last { kindOf(it) == kind }
+}
 
 /** Somewhere to have a meal: a restaurant, not a café or a bar (core/Meals.kt times these). */
-fun isMeal(category: String): Boolean = kindOf(category)?.second === MEAL
+fun isMeal(category: String): Boolean = kindOf(category) == Kind.MEAL
 
 /** How long a stop is expected to take. A coupon stop has no category of its own. */
 fun stayMinutes(category: String, isCoupon: Boolean = false): Int =
     if (isCoupon) STAY_COUPON_MIN
-    else kindOf(category)?.first ?: STAY_DEFAULT_MIN
+    else kindOf(category)?.minutes ?: STAY_DEFAULT_MIN
 
 /**
  * Walking seconds to each stop from the one before it; the first from [start], or 0 without one

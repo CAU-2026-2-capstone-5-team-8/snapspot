@@ -30,3 +30,17 @@ fun aroundText(count: Int?, pausedCaption: String?): AroundText = when {
     count == 0 -> AroundText("주위에 알림 장소가 없어요", pausedCaption ?: "근처에 가면 알려 드려요")
     else -> AroundText("주위 ${count}곳", pausedCaption ?: "근처에 가면 알려 드려요")
 }
+
+/** A position the app is tracking right now, with when it was taken (wall clock ms). */
+data class LiveFix(val at: Coords, val timeMs: Long)
+
+/**
+ * Where the widgets should count "around" from, and when that position was taken: the app's live fix while it
+ * tracks one, else the position the last alert plan was made at, whichever is newer. A fix the app took before it
+ * closed is not "now": the plan follows the user in the background, so it may be the newer one.
+ */
+fun widgetPosition(live: LiveFix?, planHere: Coords?, planAt: Long?): Pair<Coords?, Long?> = when {
+    live == null -> planHere to planAt
+    planHere == null || planAt == null || live.timeMs >= planAt -> live.at to live.timeMs
+    else -> planHere to planAt
+}

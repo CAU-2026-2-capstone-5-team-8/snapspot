@@ -118,11 +118,21 @@ android {
                 it.systemProperty("taste.nvidia.key", localProps.getProperty("NVIDIA_API_KEY") ?: System.getenv("NVIDIA_API_KEY") ?: "")
                 it.systemProperty("taste.nvidia.model", localProps.getProperty("NVIDIA_JUDGE_MODEL") ?: "")
                 it.systemProperty("taste.file.model", project.findProperty("tasteFileModel")?.toString() ?: "")
+                // -PtasteJudge=baze -PtasteJudgeModel=<id>: the school's BAZE gateway judges (BAZE_API_KEY env); writes taste-live-baze-<id>.md.
+                it.systemProperty("taste.baze.key", System.getenv("BAZE_API_KEY") ?: "")
+                it.systemProperty("taste.baze.model", project.findProperty("tasteJudgeModel")?.toString() ?: "")
                 // -PtasteTeamOut=<file>: app and nearest picks as JSON for the teammate test page.
                 it.systemProperty("taste.team.out", project.findProperty("tasteTeamOut")?.toString() ?: "")
                 // -PtasteLiveOffline: no Gemini calls (rule and human sheet only). Gemini answers are cached in build/sim-cache.
                 it.systemProperty("taste.live.gemini", (!project.hasProperty("tasteLiveOffline")).toString())
                 it.systemProperty("sim.cache", layout.buildDirectory.dir("sim-cache").get().asFile.absolutePath)
+                // -PtasteKindsDir=<dir>: a folder holding another taste-kinds.tsv, found before the app's own (docs/recommend/kinds-open/).
+                // Stops when the file is missing, so a wrong path never measures the app's own table under another name.
+                project.findProperty("tasteKindsDir")?.let { dir ->
+                    val table = file("$dir/taste-kinds.tsv")
+                    require(table.isFile) { "-PtasteKindsDir: no taste-kinds.tsv in $dir" }
+                    it.classpath = files(dir) + it.classpath
+                }
                 it.testLogging.showStandardStreams = true
                 it.outputs.upToDateWhen { false }
             }

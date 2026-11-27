@@ -86,9 +86,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.capstone.snapspot.core.BRANCH_RADIUS_M
 import com.capstone.snapspot.core.Coords
+import com.capstone.snapspot.core.CourseStart
 import com.capstone.snapspot.core.MAP_MIN_SEARCH_ZOOM
 import com.capstone.snapspot.core.URGENT_DAYS
 import com.capstone.snapspot.core.BrandChoice
+import com.capstone.snapspot.core.Visit
 import com.capstone.snapspot.core.brandKey
 import com.capstone.snapspot.core.brandKeyOfRegion
 import com.capstone.snapspot.core.couponsForBrand
@@ -102,6 +104,7 @@ import com.capstone.snapspot.core.alertPauseState
 import com.capstone.snapspot.core.isMeal
 import com.capstone.snapspot.core.legSeconds
 import com.capstone.snapspot.core.mealWindowAt
+import com.capstone.snapspot.core.placeWalkSeconds
 import com.capstone.snapspot.core.roundedTime
 import com.capstone.snapspot.core.schedule
 import com.capstone.snapspot.core.stayMinutes
@@ -185,7 +188,8 @@ fun HomeScreen(
     onSettings: () -> Unit,
     onCoupon: (String) -> Unit,
     /** Place ids in order, and whether the order is a course's. */
-    onShare: (List<String>, Boolean) -> Unit,
+    /** Places by id, in order; with the second argument they are a course, and it says when it starts. */
+    onShare: (List<String>, CourseStart?) -> Unit,
     onAskPermissions: () -> Unit,
 ) {
     val places by vm.places.collectAsState()
@@ -291,7 +295,10 @@ fun HomeScreen(
         val spot = center?.let { c ->
             limitBranches(branchPins.mapValues { it.value.first }, c, key).mapNotNull { branchPins[it]?.first }
         }.orEmpty()
-        if (center != null && spot.isNotEmpty()) fit = MapFit(fitAround(center, spot), System.nanoTime())
+        if (center != null && spot.isNotEmpty()) {
+            fit = MapFit(fitAround(center, spot), System.nanoTime())
+            vm.holdZoom(true)
+        }
         if (vm.takeSpreadHint()) Toast.makeText(ctx, "같은 핀을 한 번 더 누르면 기프티콘을 열어요", Toast.LENGTH_SHORT).show()
     }
     val mapBranches = branchPins.filterKeys { it in shown }.map { (id, v) ->
@@ -410,7 +417,7 @@ fun HomeScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(SnapSpace.gap)) {
                                     SecondaryButton("코스 변경", { info = null; vm.chooseRoutePlaces(open.bundle.id) }, Modifier.weight(1f))
                                     // The walking order on screen; gifticon stops stay out of it.
-                                    SecondaryButton("QR로 공유", { info = null; onShare(stops.mapNotNull { it.placeId }, true) }, Modifier.weight(1f))
+                                    SecondaryButton("QR로 공유", { info = null; onShare(stops.mapNotNull { it.placeId }, courseStart(open, stops, visits, walks[open.walkKey]?.seconds)) }, Modifier.weight(1f))
                                 }
                                 Text("골라 둔 ${open.routePlaces.size}곳으로 만든 이번 코스예요.", style = SnapType.meta)
                                 if (open.orderedPlaceIds.isNotEmpty()) {
@@ -477,6 +484,8 @@ fun HomeScreen(
                     route = routeLine,
                     padBottom = peek,
                     onCameraRest = vm::onCameraRest,
+                    start = camera,
+                    onFocusDone = vm::focusDone,
                     onPinClick = { id ->
                         // A gifticon pin (a branch, or a coupon stop on the route) opens its brand's soonest-expiring gifticon.
                         val brand = when {
@@ -536,7 +545,9 @@ fun HomeScreen(
                 val withChips = openBundle == null && brands.isNotEmpty()
                 if (withChips) {
                     BrandChips(
-                        brands, view, tones, onPick = { v -> if (v == BRANCHES_ALL || v == BRANCHES_NONE) branchView = v else spreadBrand(v) },
+                        brands, view, tones, onPick = { v ->
+                            if (v == BRANCHES_ALL || v == BRANCHES_NONE) { branchView = v; vm.holdZoom(false) } else spreadBrand(v)
+                        },
                         modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(top = 60.dp, end = 64.dp),
                     )
                 }
@@ -566,7 +577,7 @@ fun HomeScreen(
                 muted = p.id in mutedIds,
                 onToggleMute = { vm.setPlaceMuted(p, p.id !in mutedIds) },
                 onRoute = bundle?.takeIf { it.bundle.id != openBundle }?.let { b -> { info = null; vm.chooseRoutePlaces(b.bundle.id) } },
-                onShare = { info = null; onShare(listOf(p.id), false) }.takeIf { !placeEnded(p, now) },
+                onShare = { info = null; onShare(listOf(p.id), null) }.takeIf { !placeEnded(p, now) },
                 onClose = { info = null },
             )
         }
@@ -856,6 +867,16 @@ private fun routeStops(b: BundleItem): List<RouteStop> = b.route.order.indices.m
         val br = cs.branches[k]
         RouteStop(null, br.name, Coords(br.latitude, br.longitude), cs.brand)
     }
+}
+
+/** The course on screen from its first saved place on, for sharing: the walk there and gifticon stops stay out of it. */
+private fun courseStart(b: BundleItem, stops: List<RouteStop>, visits: List<Visit>, walkSeconds: Int?): CourseStart {
+    val places = stops.filter { it.placeId != null }.map { it.at }
+    return CourseStart(
+        startAt = visits.getOrNull(stops.indexOfFirst { it.placeId != null })?.arriveAt ?: System.currentTimeMillis(),
+        walkSeconds = placeWalkSeconds(b.start, stops.map { it.at }, places, walkSeconds),
+        movedMeals = b.selection?.mealFits.orEmpty(),
+    )
 }
 
 @Composable

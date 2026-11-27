@@ -57,7 +57,10 @@ import com.capstone.snapspot.ui.home.HomeViewModel
 import com.capstone.snapspot.ui.settings.IntroDialog
 import com.capstone.snapspot.ui.settings.SettingsScreen
 import com.capstone.snapspot.ui.settings.SettingsViewModel
+import com.capstone.snapspot.ui.share.SHARE_ROUTE
 import com.capstone.snapspot.ui.share.ShareScreen
+import com.capstone.snapspot.ui.share.shareRoute
+import com.capstone.snapspot.ui.share.sharedStart
 import com.capstone.snapspot.ui.status.StatusScreen
 import com.capstone.snapspot.ui.theme.SnapColors
 import com.capstone.snapspot.ui.theme.SnapShapes
@@ -242,8 +245,14 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
             }
             "route" -> {
                 nav.popBackStack("home", inclusive = false)
-                // Bundles are worked out in the background; on a cold start they may take a moment.
-                val first = withTimeoutOrNull(3_000) { home.bundles.first { it.isNotEmpty() } }?.firstOrNull()
+                // Bundles are worked out in the background; on a cold start they may take a moment. The 동네 widget
+                // names the course it shows; without one (빠른 실행) the nearest, so wait a little for a position too.
+                val wanted = id
+                val ready = if (wanted != null) withTimeoutOrNull(3_000) { home.bundles.first { l -> l.any { it.bundle.id == wanted } } }
+                else withTimeoutOrNull(3_000) { home.bundles.first { it.isNotEmpty() && home.here.value != null } }
+                // The named course is gone, or no position came: any course, once there is one.
+                val list = ready ?: withTimeoutOrNull(1_000) { home.bundles.first { it.isNotEmpty() } }.orEmpty()
+                val first = list.firstOrNull { it.bundle.id == wanted } ?: list.firstOrNull()
                 if (first != null) home.chooseRoutePlaces(first.bundle.id)
                 else Toast.makeText(ctx, "코스로 묶을 저장 장소가 아직 없어요.", Toast.LENGTH_LONG).show()
             }
@@ -282,7 +291,7 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
                 onStatus = { nav.navigate("status") },
                 onSettings = { nav.navigate("settings") },
                 onCoupon = { nav.navigate("coupon/$it") },
-                onShare = { ids, course -> nav.navigate("share?ids=${ids.joinToString(",")}&course=$course") },
+                onShare = { ids, start -> nav.navigate(shareRoute(ids, start)) },
                 onAskPermissions = ::askPermissions,
             )
         }
@@ -323,13 +332,13 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
             )
         }
         composable(
-            "share?ids={ids}&course={course}",
-            arguments = listOf(navArgument("ids") { type = NavType.StringType; defaultValue = "" }, navArgument("course") { type = NavType.BoolType; defaultValue = false }),
+            SHARE_ROUTE,
+            arguments = listOf("ids", "at", "walk", "meals").map { navArgument(it) { type = NavType.StringType; defaultValue = "" } },
         ) { entry ->
             val places by home.places.collectAsState()
             ShareScreen(
                 places, entry.arguments?.getString("ids").orEmpty().split(",").filter { it.isNotEmpty() },
-                course = entry.arguments?.getBoolean("course") == true, onBack = { nav.popBackStack() },
+                start = remember(entry) { sharedStart { entry.arguments?.getString(it).orEmpty() } }, onBack = { nav.popBackStack() },
             )
         }
         composable("status") {

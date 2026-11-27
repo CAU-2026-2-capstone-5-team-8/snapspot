@@ -7,7 +7,9 @@ import com.capstone.snapspot.core.KakaoDoc
 import com.capstone.snapspot.core.KakaoException
 import com.capstone.snapspot.core.NOW
 import com.capstone.snapspot.core.AddressDoc
+import com.capstone.snapspot.core.CourseTimes
 import com.capstone.snapspot.core.ShareRead
+import com.capstone.snapspot.core.StopTime
 import com.capstone.snapspot.core.SharedPlace
 import com.capstone.snapspot.core.toPlace
 import com.capstone.snapspot.core.KakaoApi
@@ -111,6 +113,19 @@ class AddLogicTest {
         val mine = shared.places[1].toPlace("mine", 0)
         assertEquals(setOf(0, 2), sharedImport(shared, listOf(mine)).picked)
         assertEquals(setOf(0), sharedImport(shared, listOf(mine)).toggle(2).picked)
+    }
+
+    @Test
+    fun `the sender's times come with the places`() {
+        val times = CourseTimes(630, 21, listOf(StopTime(0, 40), StopTime(50, 40), StopTime(112, 60, "점심", moved = true)))
+        assertEquals(times, sharedImport(shared.copy(times = times), emptyList()).toggle(0).times)
+        assertNull(sharedImport(shared, emptyList()).times)
+        assertEquals("보낸 사람의 코스는 오전 10:30쯤 시작해서 오후 1:20쯤 끝나요. 머무는 시간은 어림한 값이에요.", receivedTimesText(times))
+        assertEquals("오전 10:30쯤 · 40분 머묾", receivedTimeText(630, times.stops[0]))
+        assertEquals("오후 12:20쯤 · 60분 머묾 · 점심 시간", receivedTimeText(630, times.stops[2]))
+        assertNull(receivedMealReason(times.stops[0]))
+        assertEquals("점심 시간(11:30~13:30)에 도착하도록 순서를 조정한 곳이에요.", receivedMealReason(times.stops[2]))
+        assertNull(receivedMealReason(times.stops[2].copy(moved = false)))
     }
 
     @Test

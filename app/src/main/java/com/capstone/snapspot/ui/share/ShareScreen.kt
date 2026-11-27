@@ -40,9 +40,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.capstone.snapspot.core.CourseStart
+import com.capstone.snapspot.core.CourseTimes
 import com.capstone.snapspot.core.MAX_SHARE
 import com.capstone.snapspot.core.QR_QUIET
 import com.capstone.snapspot.core.QrMatrix
+import com.capstone.snapspot.core.courseTimes
+import com.capstone.snapspot.core.minuteText
 import com.capstone.snapspot.core.model.Place
 import com.capstone.snapspot.core.placeEnded
 import com.capstone.snapspot.core.qrMatrix
@@ -61,15 +65,18 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 internal const val SHARE_PRIVACY = "이름, 주소, 위치, 분류, 종료일, 알림 반경만 담겨요. 사진, 메모, 기프티콘은 담기지 않아요."
+internal const val SHARE_PRIVACY_COURSE = "이름, 주소, 위치, 분류, 종료일, 알림 반경, 방문 시각만 담겨요. 사진, 메모, 기프티콘, 지금 내 위치는 담기지 않아요."
 internal const val SHARE_SEND = "QR 이미지 보내기"
-internal const val SHARE_HOW = "받는 사람은 SnapSpot의 카메라나 갤러리로 이 QR을 넣으면 돼요."
+internal const val SHARE_HOW = "SnapSpot의 카메라나 갤러리로 넣으면 저장할 수 있고, 앱이 없으면 휴대폰 카메라로 찍어 지도로 볼 수 있어요."
 
 /**
- * A QR code of the picked places. Opened from a place's card or a course ([initialIds], in that order); more places
- * can be added from the list, up to [MAX_SHARE]. The code is worked out on the phone and sent nowhere.
+ * A QR code of the picked places. Opened from a place's card or a course ([initialIds], in that order, [start] then says
+ * when it begins); more places can be added from the list, up to [MAX_SHARE]. The code is worked out on the phone and
+ * sent nowhere.
  */
 @Composable
-fun ShareScreen(places: List<Place>, initialIds: List<String>, course: Boolean, onBack: () -> Unit) {
+fun ShareScreen(places: List<Place>, initialIds: List<String>, start: CourseStart?, onBack: () -> Unit) {
+    val course = start != null
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val now = remember { System.currentTimeMillis() }
@@ -77,7 +84,11 @@ fun ShareScreen(places: List<Place>, initialIds: List<String>, course: Boolean, 
     val byId = open.associateBy { it.id }
     var chosen by rememberSaveable { mutableStateOf(initialIds.distinct().take(MAX_SHARE)) }
     val picked = chosen.mapNotNull { byId[it] }
-    val qr = remember(picked) { if (picked.isEmpty()) null else qrMatrix(shareLink(picked, course)) }
+    // The street path's time is for the course as it was opened; with other places the walk is an estimate.
+    val times = remember(picked, start) {
+        start?.let { s -> courseTimes(picked, s.startAt, s.walkSeconds.takeIf { picked.map { p -> p.id } == initialIds }, s.movedMeals) }
+    }
+    val qr = remember(picked, times) { if (picked.isEmpty()) null else qrMatrix(shareLink(picked, course, times)) }
     val others = open.filter { it.id !in chosen }
     // Another phone's camera reads it from this screen.
     FullBrightness(qr != null)
@@ -120,8 +131,9 @@ fun ShareScreen(places: List<Place>, initialIds: List<String>, course: Boolean, 
                         qr == null -> Notice("담을 내용이 너무 길어요. 장소를 몇 곳 빼 주세요.")
                         else -> QrView(qr, "장소 ${picked.size}곳이 담긴 QR")
                     }
-                    Text(SHARE_HOW, style = SnapType.body.copy(fontSize = 14.sp))
-                    Text(SHARE_PRIVACY, style = SnapType.meta)
+                    Text(SHARE_HOW, Modifier.fillMaxWidth(), style = SnapType.body.copy(fontSize = 14.sp))
+                    if (times != null) Text(sharedTimesText(times), Modifier.fillMaxWidth(), style = SnapType.body.copy(fontSize = 14.sp))
+                    Text(if (course) SHARE_PRIVACY_COURSE else SHARE_PRIVACY, Modifier.fillMaxWidth(), style = SnapType.meta)
                 }
             }
             item(key = "head") {
@@ -141,7 +153,11 @@ fun ShareScreen(places: List<Place>, initialIds: List<String>, course: Boolean, 
 
 /** Under the code in the sent picture, where there is no app around it to explain. */
 internal fun shareCaption(count: Int, course: Boolean): String =
-    "SnapSpot ${if (course) "코스" else "장소"} ${count}곳 · 앱의 갤러리로 넣어 주세요"
+    "SnapSpot ${if (course) "코스" else "장소"} ${count}곳 · 카메라로 찍거나 앱의 갤러리로 넣어 주세요"
+
+/** The times the code carries, so the sender knows what the others will see. */
+internal fun sharedTimesText(t: CourseTimes): String =
+    "${minuteText(t.startMinute)}쯤 시작해서 ${minuteText(t.endMinute)}쯤 끝나는 코스로 담겨요."
 
 @Composable
 private fun QrView(qr: QrMatrix, description: String) {

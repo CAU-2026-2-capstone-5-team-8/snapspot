@@ -2,7 +2,12 @@ package com.capstone.snapspot.ui.add
 
 import com.capstone.snapspot.core.CONFIDENT
 import com.capstone.snapspot.core.Candidate
+import com.capstone.snapspot.core.CourseTimes
 import com.capstone.snapspot.core.ShareRead
+import com.capstone.snapspot.core.StopTime
+import com.capstone.snapspot.core.hours
+import com.capstone.snapspot.core.mealWindow
+import com.capstone.snapspot.core.minuteText
 import com.capstone.snapspot.image.RedactionFailed
 import java.io.FileNotFoundException
 import java.io.InterruptedIOException
@@ -30,6 +35,18 @@ fun shareErrorMessage(share: ShareRead): String = when (share) {
     ShareRead.TooNew -> "더 새로운 SnapSpot에서 만든 QR이에요. 앱을 업데이트한 뒤 다시 넣어 주세요."
     else -> "QR이 잘렸거나 흐려요. 화면을 밝게 하고 다시 찍거나 이미지로 받아 주세요."
 }
+
+/** Over a received course: whose times they are. */
+fun receivedTimesText(t: CourseTimes): String =
+    "보낸 사람의 코스는 ${minuteText(t.startMinute)}쯤 시작해서 ${minuteText(t.endMinute)}쯤 끝나요. 머무는 시간은 어림한 값이에요."
+
+/** A received place's time, and its meal when the course reaches it at one. */
+fun receivedTimeText(startMinute: Int, t: StopTime): String =
+    listOfNotNull("${minuteText(startMinute + t.after)}쯤", "${t.stay}분 머묾", t.meal?.let { "$it 시간" }).joinToString(" · ")
+
+/** Why a received place is where it is in the order; null when nothing was changed for it. */
+fun receivedMealReason(t: StopTime): String? =
+    t.meal?.takeIf { t.moved }?.let(::mealWindow)?.let { "${it.name} 시간(${it.hours})에 도착하도록 순서를 조정한 곳이에요." }
 
 /** The import button: how many places it saves, or that there is nothing new. */
 fun importButton(picked: Int, course: Boolean): String = when {

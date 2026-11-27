@@ -54,6 +54,9 @@ internal const val SUGGEST_EMPTY = "앱에서 취향 추천을 보면 여기에�
 /** Pages 2 and 3 when the last position is too old to say what is around. */
 internal const val STALE_LINE = "앱을 열면 주위를 다시 볼게요"
 
+/** The app link that opens this course: the bundle the widget shows, not the app's first one. */
+internal fun courseLink(c: CourseCard): String = "route/${c.bundleId}"
+
 internal fun courseStats(c: CourseCard): String = "${c.placeCount}곳 · 걸어서 ${c.walkMinutes}분"
 internal fun courseGifticons(c: CourseCard): String? = c.gifticonCount.takeIf { it > 0 }?.let { "기프티콘 ${it}장 같이 써요" }
 
@@ -283,7 +286,7 @@ private fun CoursePage(content: NeighborhoodContent, pageW: Float, pageH: Float)
     }
     val mapW = (pageW * 0.52f).coerceAtLeast(100f)
     Row(modifier = GlanceModifier.fillMaxSize().padding(bottom = 2.dp)) {
-        Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight().padding(end = 10.dp).clickable(openApp(ctx, "route"))) {
+        Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight().padding(end = 10.dp).clickable(openApp(ctx, courseLink(course)))) {
             Text("가 볼 곳", maxLines = 1, style = MonoText.muted(11.sp))
             Text(course.title, maxLines = 2, style = MonoText.title(16.sp))
             Spacer(GlanceModifier.height(4.dp))
@@ -298,13 +301,13 @@ private fun CoursePage(content: NeighborhoodContent, pageW: Float, pageH: Float)
                 names.forEachIndexed { i, name -> StopLine(name, main = i == 0) }
             }
             Spacer(GlanceModifier.defaultWeight())
-            InkPill("출발", openApp(ctx, "route"), R.drawable.ic_w_nb_walk)
+            InkPill("출발", openApp(ctx, courseLink(course)), R.drawable.ic_w_nb_walk)
         }
         NeighborhoodMapBox(
             courseMap(content, course),
             widthDp = mapW,
             heightDp = pageH - 2f,
-            modifier = GlanceModifier.width(mapW.dp).fillMaxHeight().clickable(openApp(ctx, "route")),
+            modifier = GlanceModifier.width(mapW.dp).fillMaxHeight().clickable(openApp(ctx, courseLink(course))),
         )
     }
 }

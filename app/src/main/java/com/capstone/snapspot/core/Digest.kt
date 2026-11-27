@@ -46,7 +46,7 @@ fun digestNames(d: Digest, now: Long): List<String> = entries(d, now).map { with
 
 fun digestText(d: Digest, now: Long): Pair<String, String> {
     val parts = listOfNotNull(
-        d.coupons.size.takeIf { it > 0 }?.let { "쿠폰 ${it}장" },
+        d.coupons.size.takeIf { it > 0 }?.let { "기프티콘 ${it}장" },
         d.places.size.takeIf { it > 0 }?.let { "저장한 곳 ${it}곳" },
     )
     val names = digestNames(d, now)

@@ -467,7 +467,7 @@ class AlertLimitsServiceTest {
         window(repo, Triple("b|$sb|1", "스타벅스", 37.5446 to 127.0565), Triple("b|$ed|2", "이디야", 37.5450 to 127.0570))
         assertTrue(svc.onBranchEnter("b|$sb|1"))
         assertEquals(1, notifier.shown.size)
-        assertEquals("📍 근처예요: 쿠폰 2장", notifier.shown.single().first)
+        assertEquals("📍 근처예요: 기프티콘 2장", notifier.shown.single().first)
         assertEquals("snapspot://coupon/c2", notifier.shown.single().third) // the one ending first
         assertTrue(repo.coupons.value.all { it.lastNotifiedAt == now })
         assertFalse(svc.onBranchEnter("b|$ed|2")) // already told: brand cooldown, no second alert
@@ -483,7 +483,7 @@ class AlertLimitsServiceTest {
         repo.upsertPlace(place(id = "p1", latitude = 37.5450, longitude = 127.0570))
         window(repo, Triple("b|$sb|1", "스타벅스", 37.5446 to 127.0565))
         assertTrue(svc.onBranchEnter("b|$sb|1"))
-        assertEquals("📍 근처예요: 쿠폰 1장, 저장한 곳 1곳", notifier.shown.single().first)
+        assertEquals("📍 근처예요: 기프티콘 1장, 저장한 곳 1곳", notifier.shown.single().first)
         assertEquals(now, repo.places.value.single().lastNotifiedAt)
     }
 

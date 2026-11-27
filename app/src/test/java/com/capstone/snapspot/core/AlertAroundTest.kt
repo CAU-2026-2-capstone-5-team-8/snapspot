@@ -43,4 +43,18 @@ class AlertAroundTest {
         assertEquals(AroundText("앱을 열면 주위를 다시 볼게요", null), aroundText(null, null))
         assertEquals(AroundText("주위 2곳", "오늘은 쉬어요"), aroundText(2, "오늘은 쉬어요"))
     }
+
+    @Test
+    fun `a widget counts from the live fix only while it is newer than the plan`() {
+        val plan = Coords(37.50, 127.00)
+        // Tracking, fresher than the plan: the live fix and when it was taken (not "now").
+        assertEquals(inside to NOW - 5_000, widgetPosition(LiveFix(inside, NOW - 5_000), plan, NOW - 60_000))
+        // A fix taken before the background plan moved on: the plan wins.
+        assertEquals(plan to NOW - 60_000, widgetPosition(LiveFix(inside, NOW - 3_600_000), plan, NOW - 60_000))
+        // Not tracking (the app closed): the plan, even when the app still remembers a position.
+        assertEquals(plan to NOW - 60_000, widgetPosition(null, plan, NOW - 60_000))
+        // No plan yet: whatever is live.
+        assertEquals(inside to NOW, widgetPosition(LiveFix(inside, NOW), null, null))
+        assertEquals(null to null, widgetPosition(null, null, null))
+    }
 }

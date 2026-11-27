@@ -93,6 +93,38 @@ class ScheduleTest {
     }
 
     @Test
+    fun `every kind of restaurant Kakao has lasts a meal`() {
+        assertEquals(emptyList<String>(), KAKAO_MEALS.filter { stayMinutes(shortCategory(it)) != 60 })
+        assertEquals(emptyList<String>(), KAKAO_BARS.filter { stayMinutes(shortCategory(it)) != 90 })
+        assertEquals(emptyList<String>(), KAKAO_CAFES.filter { stayMinutes(shortCategory(it)) != 40 })
+        assertEquals(emptyList<String>(), KAKAO_SNACKS.filter { stayMinutes(shortCategory(it)) != STAY_DEFAULT_MIN })
+    }
+
+    @Test
+    fun `a Kakao kind is saved by its own name`() {
+        val kinds = KAKAO_MEALS + KAKAO_BARS + KAKAO_CAFES + KAKAO_SNACKS + KAKAO_NOT_FOOD
+        assertEquals(kinds.map { it.substringAfterLast(" > ") }, kinds.map { shortCategory(it) })
+        assertEquals("음식점", shortCategory("음식점"))
+        assertEquals("", shortCategory(""))
+    }
+
+    @Test
+    fun `a chain is saved by its kind, not by a brand that says nothing or something else`() {
+        assertEquals(KAKAO_BRANDS, KAKAO_BRANDS.mapValues { shortCategory(it.key) })
+        assertEquals(60, stayMinutes(shortCategory("음식점 > 패스트푸드 > 맥도날드")))
+        assertEquals(40, stayMinutes(shortCategory("음식점 > 카페 > 커피전문점 > 스타벅스")))
+        assertEquals(90, stayMinutes(shortCategory("음식점 > 술집 > 호프,요리주점 > 생활맥주")))
+        // Outside 음식점 the last level is kept as it is.
+        assertEquals("GS25", shortCategory("가정,생활 > 편의점 > GS25"))
+    }
+
+    @Test
+    fun `a kind Kakao adds later counts as the kind above it`() {
+        assertEquals("한식", shortCategory("음식점 > 한식 > 처음 보는 분류"))
+        assertEquals("처음 보는 분류", shortCategory("음식점 > 처음 보는 분류"))
+    }
+
+    @Test
     fun `an unknown or blank category gets the default`() {
         assertEquals(STAY_DEFAULT_MIN, stayMinutes(""))
         assertEquals(STAY_DEFAULT_MIN, stayMinutes("문구점"))
