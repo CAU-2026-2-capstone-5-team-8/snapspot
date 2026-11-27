@@ -24,8 +24,20 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.2.0"
+        // GEMINI_GATEWAY=baze in local.properties: screenshot reads and taste embeddings go through the school's BAZE
+        // gateway with BAZE_API_KEY (same Gemini models, billed to the school) instead of Google with GEMINI_API_KEY.
+        // The key ends up in the APK either way: build such an APK only for the team's own phones.
+        val viaBaze = localProps.getProperty("GEMINI_GATEWAY") == "baze"
         // -PnoGemini: build without the Gemini key (device tests that must not spend Gemini quota).
-        buildConfigField("String", "GEMINI_API_KEY", if (project.hasProperty("noGemini")) "\"\"" else key("GEMINI_API_KEY"))
+        buildConfigField(
+            "String", "GEMINI_API_KEY",
+            if (project.hasProperty("noGemini")) "\"\"" else key(if (viaBaze) "BAZE_API_KEY" else "GEMINI_API_KEY"),
+        )
+        buildConfigField(
+            "String", "GEMINI_BASE",
+            if (viaBaze) "\"https://api.baze.co/v1/gateway/gemini/v1beta\"" else "\"https://generativelanguage.googleapis.com/v1beta\"",
+        )
+        buildConfigField("String", "GEMINI_EMBED_URL", if (viaBaze) "\"https://api.baze.co/v1/gateway/embeddings\"" else "\"\"")
         buildConfigField("String", "GEMINI_MODEL", key("GEMINI_MODEL", "gemini-3.5-flash-lite"))
         buildConfigField("String", "KAKAO_REST_KEY", key("KAKAO_REST_KEY"))
         buildConfigField("String", "KAKAO_NATIVE_KEY", key("KAKAO_NATIVE_KEY"))
