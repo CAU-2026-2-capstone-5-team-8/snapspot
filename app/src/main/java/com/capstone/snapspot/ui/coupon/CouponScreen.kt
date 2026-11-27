@@ -61,6 +61,7 @@ import com.capstone.snapspot.ui.home.COUPON_ALERT_OFF_CHIP
 import com.capstone.snapspot.ui.home.HomeViewModel
 import com.capstone.snapspot.ui.home.branchAlertLabel
 import com.capstone.snapspot.ui.home.branchAlertsOn
+import com.capstone.snapspot.ui.home.branchShortName
 import com.capstone.snapspot.ui.home.couponAlertHint
 import com.capstone.snapspot.ui.home.couponAlertSwitch
 import com.capstone.snapspot.ui.theme.SnapColors
@@ -152,7 +153,7 @@ private fun CouponPage(vm: HomeViewModel, c: Coupon?, onClose: () -> Unit, posit
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconTap(Icons.AutoMirrored.Filled.ArrowBack, "뒤로", onClose)
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                nearest?.let { (_, name, d) -> NearChip("지금 근처 · $name ${formatDistance(d)}") }
+                nearest?.let { (_, name, d) -> NearChip("지금 근처 · ${branchShortName(name, c?.brand.orEmpty())} ${formatDistance(d)}") }
             }
             if (c != null) Box {
                 IconTap(Icons.Filled.MoreVert, "더 보기", { menu = true })
@@ -209,12 +210,12 @@ private fun CouponPage(vm: HomeViewModel, c: Coupon?, onClose: () -> Unit, posit
             }
             if (active && branches.isNotEmpty()) {
                 Column(Modifier.fillMaxWidth().clip(SnapShapes.card).background(SnapColors.bg).padding(horizontal = SnapSpace.card, vertical = 6.dp)) {
-                    Text("가까운 지점", style = SnapType.label, modifier = Modifier.padding(vertical = 6.dp))
+                    Text("가까운 지점 알림", style = SnapType.label, modifier = Modifier.padding(vertical = 6.dp))
                     branches.forEach { (regionId, name, d) ->
                         val on = branchAlertsOn(brandMuted, regionId, mutedBranches)
                         Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                name, style = SnapType.body.copy(color = if (on) SnapColors.ink else SnapColors.muted),
+                                branchShortName(name, c.brand), style = SnapType.body.copy(color = if (on) SnapColors.ink else SnapColors.muted),
                                 modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
                             Gap(8.dp)

@@ -76,7 +76,7 @@ fun GifticonLarge(coupons: List<Coupon>, now: Long) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text("이번 주에 끝나는 기프티콘은 없어요", maxLines = 1, style = MonoText.muted(12.sp))
-                    nextExpiry(coupons, now)?.let { NextExpiry(ctx, it, coupons) }
+                    nextExpiry(coupons, now)?.let { NextExpiry(ctx, it, coupons, centered = true) }
                 }
             }
             else -> {

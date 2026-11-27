@@ -58,6 +58,15 @@ class PlaceSearchTest {
     }
 
     @Test
+    fun `with a position the nearest match comes first`() = runTest {
+        val far = doc("1", "어니언 미아", "서울 강북구 솔매로50길 55").copy(x = "127.0258", y = "37.6247")
+        val near = doc("2", "어니언 성수", "서울 성동구 아차산로9길 8").copy(x = "127.0582", y = "37.5448")
+        val k = FakeKakao(any = listOf(far, near))
+        assertEquals(listOf("어니언 성수", "어니언 미아"), searchByName("어니언", k, near = Coords(37.5447, 127.0582)).map { it.name })
+        assertEquals(listOf("어니언 미아", "어니언 성수"), searchByName("어니언", k).map { it.name }, "without a position, Kakao's order")
+    }
+
+    @Test
     fun `a blank name asks Kakao nothing`() = runTest {
         val k = FakeKakao(any = listOf(doc("1", "아무 데나", "서울")))
         assertEquals(emptyList<Candidate>(), searchByName("   ", k))

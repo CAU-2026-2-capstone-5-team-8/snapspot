@@ -28,7 +28,8 @@ data class AroundText(val main: String, val sub: String?)
 fun aroundText(count: Int?, pausedCaption: String?): AroundText = when {
     count == null -> AroundText("앱을 열면 주위를 다시 볼게요", pausedCaption)
     count == 0 -> AroundText("주위에 알림 장소가 없어요", pausedCaption ?: "근처에 가면 알려 드려요")
-    else -> AroundText("주위 ${count}곳", pausedCaption ?: "근처에 가면 알려 드려요")
+    // Already near: "we'll tell you when you get close" would contradict the count.
+    else -> AroundText("주위 ${count}곳", pausedCaption ?: "저장한 곳이 가까이 있어요")
 }
 
 /** A position the app is tracking right now, with when it was taken (wall clock ms). */

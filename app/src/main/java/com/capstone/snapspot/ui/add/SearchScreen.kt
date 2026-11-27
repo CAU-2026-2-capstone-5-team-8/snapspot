@@ -41,7 +41,7 @@ import com.capstone.snapspot.core.formatDistance
 import com.capstone.snapspot.ui.components.Field
 import com.capstone.snapspot.ui.components.IconTap
 import com.capstone.snapspot.ui.components.Notice
-import com.capstone.snapspot.ui.components.SecondaryButton
+import com.capstone.snapspot.ui.components.PrimaryButton
 import com.capstone.snapspot.ui.theme.SnapColors
 import com.capstone.snapspot.ui.theme.SnapShapes
 import com.capstone.snapspot.ui.theme.SnapSpace
@@ -76,7 +76,7 @@ fun SearchScreen(vm: SearchViewModel, onPick: (Candidate) -> Unit, onOpenSaved: 
                 "장소 이름", query, vm::setQuery, Modifier.focusRequester(focus),
                 placeholder = "예: 성수 대림창고", onSearch = ::submit,
             )
-            SecondaryButton("카카오맵에서 찾기", ::submit, Modifier.fillMaxWidth(), busy = state is SearchState.Loading)
+            PrimaryButton("카카오맵에서 찾기", ::submit, Modifier.fillMaxWidth(), busy = state is SearchState.Loading)
         }
         Box(Modifier.weight(1f).fillMaxWidth().padding(top = SnapSpace.gap)) {
             when (val s = state) {
@@ -115,7 +115,7 @@ private fun ResultRow(c: Candidate, here: Coords?, saved: Boolean, onClick: () -
             Text(listOf(c.category, c.address).filter { it.isNotBlank() }.joinToString(" · "), style = SnapType.meta, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         when {
-            saved -> Text("저장됨", style = SnapType.label.copy(color = SnapColors.muted))
+            saved -> Text("저장했어요", style = SnapType.label.copy(color = SnapColors.muted))
             here != null -> Text(formatDistance(distanceMeters(here, Coords(c.latitude, c.longitude))), style = SnapType.label)
         }
     }

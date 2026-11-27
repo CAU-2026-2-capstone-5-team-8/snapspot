@@ -32,19 +32,17 @@ import com.capstone.snapspot.ui.theme.SnapType
 /** Places received through a QR code or a link: tap to leave one out. Ones already saved are shown but not saved again. */
 @Composable
 fun ImportForm(import: SharedImport, saved: List<Place>, here: Coords?, onToggle: (Int) -> Unit) {
+    val already = import.places.map { it.savedIn(saved) != null }
     Column(verticalArrangement = Arrangement.spacedBy(SnapSpace.gap)) {
         BigTitle(
             if (import.course) "공유받은 코스예요" else "공유받은 장소예요", "${import.places.size}곳을 받았어요",
             Modifier.padding(start = 4.dp, top = 4.dp),
         )
-        Text(
-            (if (import.course) "방문 순서대로 보여 드려요. " else "") + "저장하면 이 휴대폰에서도 근처 알림을 받아요. 뺄 곳은 눌러서 빼세요.",
-            style = SnapType.meta, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
-        )
+        Text(importHint(import.course, allSaved = already.all { it }), style = SnapType.meta, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp))
         import.times?.let { Text(receivedTimesText(it), style = SnapType.meta, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)) }
         import.places.forEachIndexed { i, p ->
             val time = import.times?.let { t -> t.stops.getOrNull(i)?.let { listOfNotNull(receivedTimeText(t.startMinute, it), receivedMealReason(it)) } }.orEmpty()
-            ImportRow(p, i + 1, import.course, time, picked = i in import.picked, saved = p.savedIn(saved) != null, here = here) { onToggle(i) }
+            ImportRow(p, i + 1, import.course, time, picked = i in import.picked, saved = already[i], here = here) { onToggle(i) }
         }
     }
 }
@@ -58,7 +56,8 @@ private fun ImportRow(p: SharedPlace, number: Int, course: Boolean, time: List<S
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CheckMark(on = picked, number = number.takeIf { course })
+        // A saved place still shows its stop number (or a check), in grey: it is in the course, just not saved again.
+        CheckMark(on = picked, number = number.takeIf { course }, done = saved)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(p.name, style = SnapType.title.copy(fontSize = 15.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(listOf(p.category, p.address).filter { it.isNotBlank() }.joinToString(" · "), style = SnapType.meta, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -66,7 +65,7 @@ private fun ImportRow(p: SharedPlace, number: Int, course: Boolean, time: List<S
             time.forEach { Text(it, style = SnapType.meta.copy(color = SnapColors.ink2)) }
         }
         when {
-            saved -> Text("저장됨", style = SnapType.label.copy(color = SnapColors.muted))
+            saved -> Text("저장했어요", style = SnapType.label.copy(color = SnapColors.muted))
             here != null -> Text(formatDistance(distanceMeters(here, Coords(p.latitude, p.longitude))), style = SnapType.label)
         }
     }

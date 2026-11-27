@@ -124,10 +124,23 @@ class HomeCopyTest {
 
     @Test
     fun `the map chip says when alerts are resting, unless they cannot come at all`() {
-        assertEquals("등록 6곳 ›", watchChipText(on = true, registered = true, watching = 6, pause = AlertMode.ON))
+        assertEquals("알림 6곳 ›", watchChipText(on = true, registered = true, watching = 6, pause = AlertMode.ON))
         assertEquals("등록 확인 필요 ›", watchChipText(on = true, registered = false, watching = 0, pause = AlertMode.ON))
         assertEquals("알림 쉬는 중 ›", watchChipText(on = true, registered = true, watching = 6, pause = AlertMode.PAUSED))
         assertEquals("알림 꺼 둠 ›", watchChipText(on = true, registered = false, watching = 0, pause = AlertMode.OFF))
         assertEquals("알림 꺼짐 ›", watchChipText(on = false, registered = true, watching = 6, pause = AlertMode.OFF))
+    }
+
+    @Test
+    fun `a course with gifticon branches counts them apart from its places`() {
+        assertEquals("가 볼 곳 4곳", courseStopsText(places = 4, gifticons = 0))
+        assertEquals("장소 4곳 · 기프티콘 4곳", courseStopsText(places = 4, gifticons = 4))
+    }
+
+    @Test
+    fun `a branch drops its brand on the brand's own screen`() {
+        assertEquals("성수역점", branchShortName("메가MGC커피 성수역점", "메가MGC커피"))
+        assertEquals("스타벅스", branchShortName("스타벅스", "스타벅스"))
+        assertEquals("메가MGC커피 성수역점", branchShortName("메가MGC커피 성수역점", "메가커피"))
     }
 }

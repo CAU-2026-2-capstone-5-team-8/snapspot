@@ -48,6 +48,11 @@ fun receivedTimeText(startMinute: Int, t: StopTime): String =
 fun receivedMealReason(t: StopTime): String? =
     t.meal?.takeIf { t.moved }?.let(::mealWindow)?.let { "${it.name} 시간(${it.hours})에 도착하도록 순서를 조정한 곳이에요." }
 
+/** Under the import title: what saving does and how to leave one out, or that there is nothing left to save. */
+fun importHint(course: Boolean, allSaved: Boolean): String =
+    (if (course) "방문 순서대로 보여 드려요. " else "") +
+        if (allSaved) "모두 이미 저장한 곳이에요." else "저장하면 이 휴대폰에서도 근처 알림을 받아요. 뺄 곳은 눌러서 빼세요."
+
 /** The import button: how many places it saves, or that there is nothing new. */
 fun importButton(picked: Int, course: Boolean): String = when {
     picked > 0 -> "${picked}곳 저장"
