@@ -1,20 +1,15 @@
 package com.capstone.snapspot.notify
 
 import com.capstone.snapspot.core.AlertRecord
-import com.capstone.snapspot.core.Bundle
 import com.capstone.snapspot.core.alertsPaused
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.DAILY_ALERT_CAP
 import com.capstone.snapspot.core.Digest
 import com.capstone.snapspot.core.MIN_ALERT_GAP_MS
+import com.capstone.snapspot.core.PLACE_COOLDOWN_MS
 import com.capstone.snapspot.core.REGION_LIMIT_MS
 import com.capstone.snapspot.core.REGION_RADIUS_M
 import com.capstone.snapspot.core.brandCoolingDown
-import com.capstone.snapspot.core.bundleAlertText
-import com.capstone.snapspot.core.PLACE_GAP_MS
-import com.capstone.snapspot.core.lastPlaceAlertAt
-import com.capstone.snapspot.core.placeGapReason
-import com.capstone.snapspot.core.sameSpotOf
 import com.capstone.snapspot.core.brandKey
 import com.capstone.snapspot.core.brandKeyOfRegion
 import com.capstone.snapspot.core.couponAlertText
@@ -22,7 +17,6 @@ import com.capstone.snapspot.core.couponsForBrand
 import com.capstone.snapspot.core.digestLink
 import com.capstone.snapspot.core.digestText
 import com.capstone.snapspot.core.distanceMeters
-import com.capstone.snapspot.core.fallbackBundleName
 import com.capstone.snapspot.core.isActive
 import com.capstone.snapspot.core.isBranchMuted
 import com.capstone.snapspot.core.isBranchRegion
@@ -36,7 +30,6 @@ import com.capstone.snapspot.core.model.Place
 import com.capstone.snapspot.core.placeAlertText
 import com.capstone.snapspot.core.regionDigest
 import com.capstone.snapspot.core.suppressReason
-import com.capstone.snapspot.core.withoutMuted
 import com.capstone.snapspot.data.AlertLogStore
 import com.capstone.snapspot.data.Repository
 import com.capstone.snapspot.diagnostics.EventHistory
@@ -63,7 +56,6 @@ class AlertService(
     private val repo: Repository,
     private val notifier: Notifier,
     private val onScreen: () -> Boolean = { false },
-    private val bundleName: (Bundle) -> String = ::fallbackBundleName,
     private val history: EventHistory = EventHistory(),
     private val branchName: (String, String?) -> String? = { _, _ -> null },
     /** Where and when alerts were posted, for the daily cap, minimum gap and region limit; null = no limits. */
@@ -179,44 +171,23 @@ class AlertService(
     }
 
     /**
-     * A saved place's alert, whenever the user walks past it (core/PlaceAlerts.kt): not held by the daily cap, gap and
-     * region limits, only by the place's own cooldown and [PLACE_GAP_MS] since the last place alert. Places at the same
-     * spot ([sameSpotOf]) go out as one alert. A preview (`force`) ignores both.
+     * A saved place's alert, whenever the user walks past it. This app is for not walking past the places one saved, so
+     * each place speaks for itself: no daily cap, gap or region limit (those hold gifticon alerts), only the place's
+     * own cooldown ([PLACE_COOLDOWN_MS]). Ten saved places on a walk are at most ten alerts. A preview (`force`)
+     * ignores the cooldown.
      */
     suspend fun onPlaceEnter(placeId: String, force: Boolean = false, trace: Trace = Trace()): Boolean = lock.withLock {
         val t = trace.copy(regionId = placeId)
         if (!force && alertsPaused(pausedUntil(), clock())) return@withLock suppressed(t, "paused")
         if (!force && onScreen()) return@withLock suppressed(t, "app_on_screen")
-        val all = repo.places.value
-        val place = all.firstOrNull { it.id == placeId } ?: return@withLock suppressed(t, "unknown_place")
-        val muted = if (force) emptySet() else mutedPlaceIds()
-        if (isMuted(placeId, muted)) return@withLock suppressed(t, "place_muted")
-        // Muted places neither join another place's alert nor get stamped as notified.
-        val places = withoutMuted(all, muted)
+        val place = repo.places.value.firstOrNull { it.id == placeId } ?: return@withLock suppressed(t, "unknown_place")
+        if (!force && isMuted(placeId, mutedPlaceIds())) return@withLock suppressed(t, "place_muted")
         val now = clock()
-        if (!force) {
-            if (suppressReason(place, now) != null) return@withLock suppressed(t, "place_ended_or_cooldown")
-            placeGapReason(lastPlaceAlertAt(places, now), now)?.let { return@withLock suppressed(t, it) }
-        }
-        val spot = sameSpotOf(places, place, now, withCooledDown = force)
-        if (spot.size >= 2) postSpot(spot, place, now, t, force) else postPlace(place, now, t, force)
-    }
-
-    /** Places at one spot, `place` first: one alert that names them, and all of them stamped. */
-    private suspend fun postSpot(spot: List<Place>, place: Place, now: Long, t: Trace, force: Boolean): Boolean {
-        val b = Bundle(spot.minOf { it.id }, spot.sortedBy { it.id })
-        val (title, body) = bundleAlertText(bundleName(b), b, place.id, now)
-        if (!post(b.id.hashCode(), title, body, "snapspot://bundle/${place.id}", t, force)) return false
-        if (!force) cooldown { repo.markPlacesNotified(spot.map { it.id }.toSet(), now) }
-        return true
-    }
-
-    /** One place's alert. */
-    private suspend fun postPlace(place: Place, now: Long, t: Trace, force: Boolean): Boolean {
+        if (!force && suppressReason(place, now) != null) return@withLock suppressed(t, "place_ended_or_cooldown")
         val (title, body) = placeAlertText(place, now)
-        if (!post(place.id.hashCode(), title, body, "snapspot://place/${place.id}", t, force)) return false
+        if (!post(place.id.hashCode(), title, body, "snapspot://place/${place.id}", t, force)) return@withLock false
         if (!force) cooldown { repo.markPlaceNotified(place.id, now) }
-        return true
+        true
     }
 
     suspend fun onBranchEnter(regionId: String, force: Boolean = false, trace: Trace = Trace()): Boolean = lock.withLock {
@@ -234,7 +205,7 @@ class AlertService(
         val here = branch?.let { Coords(it.latitude, it.longitude) }
         if (!force && here != null) {
             // Other brands' coupons around this branch go out together as one alert. Saved places are left out: each
-            // has an alert of its own when the user walks past it (core/PlaceAlerts.kt).
+            // has an alert of its own when the user walks past it ([onPlaceEnter]).
             val digest = regionDigest(here, emptyList(), coupons, nearBrandKeys(here) + key, now)
             if (digest.size >= 2) {
                 val digestLimit = limited(here, now, digest.coupons, digest.places, place = digest.coupons.isEmpty())

@@ -41,7 +41,7 @@ class CouponMuteServiceTest {
     private val e1 = "b|$ediya|1"
 
     private fun service(repo: Repository, notifier: Notifier) = AlertService(
-        repo, notifier, bundleName = { "성수동" }, history = history,
+        repo, notifier, history = history,
         mutedBrandKeys = { mutedBrands }, mutedBranchIds = { mutedBranches },
     ) { NOW }
 

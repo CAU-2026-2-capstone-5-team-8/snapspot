@@ -26,7 +26,7 @@ import java.io.File
 
 /**
  * Daily cap, minimum gap, region limit and the one-alert-per-region digest, through [AlertService]. They hold
- * gifticon alerts; a saved place's alert is held only by its own cooldown and the place gap (core/PlaceAlerts.kt).
+ * gifticon alerts; a saved place's alert is held only by its own cooldown (AlertService.onPlaceEnter).
  */
 class AlertLimitsServiceTest {
     @TempDir
@@ -151,7 +151,7 @@ class AlertLimitsServiceTest {
         assertEquals("📍 저장해 둔 카페 근처예요", notifier.shown.last().first)
     }
 
-    /** Three saved places at one spot (within 150 m of 어니언 성수). */
+    /** Three saved places side by side near 어니언 성수. */
     private suspend fun seongsu(repo: Repository) {
         repo.upsertPlace(place(id = "a", name = "어니언 성수", latitude = 37.5446, longitude = 127.0560))
         repo.upsertPlace(place(id = "b", name = "로우키", latitude = 37.5450, longitude = 127.0565))
@@ -167,7 +167,7 @@ class AlertLimitsServiceTest {
         repo.upsertCoupon(coupon(id = "c1", brand = "스타벅스", expiresAt = "2026-12-31"))
         window(repo, Triple("b|$sb|1", "스타벅스", 37.5446 to 127.0565))
         assertTrue(svc.onPlaceEnter("a"))
-        assertTrue(notifier.shown.single().third.startsWith("snapspot://bundle/")) // the three places at one spot
+        assertEquals("snapspot://place/a", notifier.shown.single().third)
         now += 20 * 60_000L // minutes later, inside the 3 hour gap and the 1km region
         assertTrue(svc.onBranchEnter("b|$sb|1"))
         assertEquals(2, notifier.shown.size)
@@ -195,7 +195,7 @@ class AlertLimitsServiceTest {
         val notifier = AlertServiceTest.FakeNotifier()
         val log = AlertLogStore(File(dir, "log"))
         val svc = service(repo, notifier, log)
-        // Five places in five regions, five minutes apart: past the place gap, inside every limit of the default.
+        // Five places in five regions, five minutes apart: inside every limit of the default.
         for (i in 0..4) repo.upsertPlace(spot("p$i", i * 8.0))
         for (i in 0..4) {
             assertTrue(svc.onPlaceEnter("p$i"))
@@ -220,9 +220,9 @@ class AlertLimitsServiceTest {
             assertTrue(enter(service(repo, log = store)))
             return store.all().map { it.place }
         }
-        // a place and places at one spot: nothing to count
+        // place alerts: nothing to count
         assertEquals(emptyList<Boolean>(), records("place", { it.upsertPlace(spot("p", 0.0)) }, { it.onPlaceEnter("p") }))
-        assertEquals(emptyList<Boolean>(), records("spot", { seongsu(it) }, { it.onPlaceEnter("a") }))
+        assertEquals(emptyList<Boolean>(), records("side by side", { seongsu(it) }, { it.onPlaceEnter("a") }))
         // a gifticon, also with a saved place nearby: one gifticon alert
         suspend fun addCoupon(r: Repository) = r.upsertCoupon(coupon(id = "k", brand = "스타벅스", expiresAt = "2026-12-31"))
         assertEquals(listOf(false), records("coupon", { addCoupon(it); window(it, Triple("b|$sb|1", "스타벅스", 37.5446 to 127.0565)) }, { it.onBranchEnter("b|$sb|1") }))

@@ -8,7 +8,6 @@ import com.capstone.snapspot.diagnostics.EventHistory
 import com.capstone.snapspot.diagnostics.EventSink
 import com.capstone.snapspot.diagnostics.JsonlEventSink
 import com.capstone.snapspot.geofence.RegistrationStore
-import com.capstone.snapspot.core.fallbackBundleName
 import com.capstone.snapspot.core.clampDailyCap
 import com.capstone.snapspot.core.minGapMs
 import com.capstone.snapspot.core.regionLimitMs
@@ -94,7 +93,7 @@ class AppContainer(ctx: Context) {
     val suggestionCache = SuggestionCache(dir)
     /** Set by the home screen's lifecycle; read by [AlertService]. */
     @Volatile var onScreen = false
-    val alerts = AlertService(repo, AndroidNotifier(ctx), onScreen = { onScreen }, bundleName = { b -> regionNames.cached(b.center) ?: fallbackBundleName(b) },
+    val alerts = AlertService(repo, AndroidNotifier(ctx), onScreen = { onScreen },
         history = history, branchName = registration::branchName, log = alertLog,
         regionLimitMs = { regionLimitMs(settings.state.value.regionHours) },
         pausedUntil = { settings.state.value.alertsPausedUntil },

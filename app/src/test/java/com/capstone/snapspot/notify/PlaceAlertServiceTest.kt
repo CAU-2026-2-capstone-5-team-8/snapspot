@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
-/** Walking past saved places (core/PlaceAlerts.kt), through [AlertService] with the gifticon limits at their defaults. */
+/** Walking past saved places through [AlertService], with the gifticon limits at their defaults: each place speaks. */
 class PlaceAlertServiceTest {
     @TempDir
     lateinit var dir: File
@@ -25,40 +25,39 @@ class PlaceAlertServiceTest {
     private val suppressed = mutableListOf<String?>()
     private val history = EventHistory(EventSink { if (it.type == "notification_suppressed") suppressed += it.outcome })
 
-    /** `n` places 160 m apart along one street (each its own spot), `p1` at the south end. */
-    private suspend fun street(repo: Repository, n: Int = 5) {
-        for (i in 1..n) repo.upsertPlace(place(id = "p$i", name = "가게$i", latitude = 37.5447 + (i - 1) * 160 / 111_320.0, longitude = 127.0582))
+    /** `n` places `gap` metres apart along one street, `p1` at the south end. */
+    private suspend fun street(repo: Repository, n: Int = 5, gap: Double = 160.0) {
+        for (i in 1..n) repo.upsertPlace(place(id = "p$i", name = "가게$i", latitude = 37.5447 + (i - 1) * gap / 111_320.0, longitude = 127.0582))
     }
 
     private fun service(repo: Repository, notifier: Notifier, log: AlertLogStore = AlertLogStore(File(dir, "log"))) =
-        AlertService(repo, notifier, bundleName = { "성수동" }, history = history, log = log) { now }
+        AlertService(repo, notifier, history = history, log = log) { now }
 
     @Test
-    fun `walking the street, a place speaks whenever 4 minutes have passed since the last place alert`() = runTest {
+    fun `walking the street, every saved place speaks`() = runTest {
         val repo = Repository(dir)
         val notifier = AlertServiceTest.FakeNotifier()
         val svc = service(repo, notifier)
         street(repo)
-        // About two minutes per place, as on foot.
         val sent = (1..5).map { i -> now = NOW + (i - 1) * 2 * min; svc.onPlaceEnter("p$i") }
-        assertEquals(listOf(true, false, true, false, true), sent)
-        assertEquals(listOf("snapspot://place/p1", "snapspot://place/p3", "snapspot://place/p5"), notifier.shown.map { it.third })
-        assertEquals(listOf<String?>("place_gap", "place_gap"), suppressed)
+        assertEquals(List(5) { true }, sent)
+        assertEquals((1..5).map { "snapspot://place/p$it" }, notifier.shown.map { it.third })
+        assertTrue(suppressed.isEmpty())
     }
 
     @Test
-    fun `a long walk is not cut short by the gifticon limits`() = runTest {
+    fun `ten places on a walk are ten alerts, even next door to each other and a minute apart`() = runTest {
         val repo = Repository(dir)
         val notifier = AlertServiceTest.FakeNotifier()
         val log = AlertLogStore(File(dir, "log"))
         val svc = service(repo, notifier, log)
-        street(repo, n = 12)
-        // Twelve places, five minutes apart: more than the 3 a day, inside the 3 hour gap and the 1 km region.
-        for (i in 1..12) {
-            now = NOW + (i - 1) * 5 * min
+        street(repo, n = 10, gap = 40.0)
+        for (i in 1..10) {
+            now = NOW + (i - 1) * min
             assertTrue(svc.onPlaceEnter("p$i"), "p$i")
         }
-        assertEquals(12, notifier.shown.size)
+        assertEquals(10, notifier.shown.size)
+        // Not counted against the gifticon limits either.
         assertEquals(0, log.all().size)
     }
 
@@ -77,18 +76,14 @@ class PlaceAlertServiceTest {
     }
 
     @Test
-    fun `coming back the same way an hour later, the places not yet told of still speak`() = runTest {
+    fun `coming back the same way within six hours, the places already told of stay quiet`() = runTest {
         val repo = Repository(dir)
         val notifier = AlertServiceTest.FakeNotifier()
         val svc = service(repo, notifier)
         street(repo, n = 3)
-        assertTrue(svc.onPlaceEnter("p1"))
-        now += 2 * min
-        assertFalse(svc.onPlaceEnter("p2")) // the gap
+        for (i in 1..3) assertTrue(svc.onPlaceEnter("p$i"))
         now += 60 * min
-        assertTrue(svc.onPlaceEnter("p2"))
-        now += 2 * min
-        assertFalse(svc.onPlaceEnter("p1")) // its own cooldown
-        assertEquals(2, notifier.shown.size)
+        for (i in 3 downTo 1) assertFalse(svc.onPlaceEnter("p$i"))
+        assertEquals(3, notifier.shown.size)
     }
 }

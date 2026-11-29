@@ -97,16 +97,15 @@ class AlertDryRunTest {
     }
 
     @Test
-    fun `a place right after another place alert is blocked by the place gap, and free again 4 minutes on`() = runTest {
+    fun `a place right after another place alert is not blocked, only the same place is`() = runTest {
         val repo = Repository(dir)
         repo.upsertPlace(place(id = "p1", latitude = 37.5447, longitude = 127.0582))
         repo.upsertPlace(place(id = "p2", latitude = 37.5447 + 1 / 111.32, longitude = 127.0582))
         val svc = service(repo, dailyCap = { 1 })
         assertTrue(svc.onPlaceEnter("p1"))
         now += 60_000L
-        assertEquals("place_gap", svc.blockedReason("p2"))
-        now += 3 * 60_000L
         assertNull(svc.blockedReason("p2")) // the daily cap is for gifticons only
+        assertEquals("place_ended_or_cooldown", svc.blockedReason("p1"))
         assertNull(repo.places.value.single { it.id == "p2" }.lastNotifiedAt)
     }
 
