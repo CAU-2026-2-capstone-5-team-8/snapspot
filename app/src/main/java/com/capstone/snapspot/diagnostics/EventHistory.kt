@@ -28,7 +28,19 @@ data class Trace(
     val workerId: String? = null,
     val attribution: String? = null,
     val location: LocationEvidence? = null,
+    /** What the step counter read for this decision, e.g. `steps=1234;counting=61s` (see [describeSteps]). */
+    val motion: String? = null,
 )
+
+/**
+ * One line for the diagnostic record: the step count and for how long the counter had been kept on before `now`
+ * (`counting=61s`), which is what makes two counts comparable. "none" when nothing was read.
+ */
+fun describeSteps(steps: Long?, countingSinceMs: Long?, now: Long): String = when {
+    steps == null -> "none"
+    countingSinceMs == null -> "steps=$steps"
+    else -> "steps=$steps;counting=${(now - countingSinceMs).coerceAtLeast(0) / 1000}s"
+}
 
 /**
  * What the alert limits saw when an alert was held back or sent (developer diagnostics, debug builds only).

@@ -23,6 +23,7 @@ import com.capstone.snapspot.core.distanceMeters
 import com.capstone.snapspot.core.fallbackBundleName
 import com.capstone.snapspot.core.isActive
 import com.capstone.snapspot.core.isBranchMuted
+import com.capstone.snapspot.core.isBranchRegion
 import com.capstone.snapspot.core.isPlaceUrgent
 import com.capstone.snapspot.core.isMuted
 import com.capstone.snapspot.core.isUrgent
@@ -46,6 +47,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 /** Acceptance of a post request says nothing about delivery, display or whether a human saw it. */
 enum class PostResult { REQUEST_ACCEPTED, PERMISSION_BLOCKED, CHANNEL_BLOCKED, FAILED }
@@ -80,11 +83,35 @@ class AlertService(
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = Mutex()
-    private fun suppressed(trace: Trace, reason: String, evidence: LimitEvidence? = null): Boolean {
+
+    /**
+     * Marks a dry run of [onPlaceEnter] / [onBranchEnter]: the same checks in the same order, but nothing is
+     * recorded, posted or stamped. It rides in the coroutine context, so the checks stay in one place.
+     */
+    private class DryRun : AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<DryRun>
+        /** The reason the real run would have recorded, or null when it would have posted. */
+        var blocked: String? = null
+    }
+
+    /**
+     * Why an alert for this region (a place id or a branch region id) could not go out right now: the reason an
+     * entry would record ("brand_cooldown", "daily_cap", "app_on_screen", ...), or null when it would be posted.
+     * Asked before an alert is held for a step check, so that a check which cannot end in an alert is not started.
+     */
+    suspend fun blockedReason(regionId: String): String? {
+        val dry = DryRun()
+        withContext(dry) { if (isBranchRegion(regionId)) onBranchEnter(regionId) else onPlaceEnter(regionId) }
+        return dry.blocked
+    }
+
+    private suspend fun suppressed(trace: Trace, reason: String, evidence: LimitEvidence? = null): Boolean {
+        currentCoroutineContext()[DryRun]?.let { it.blocked = reason; return false }
         history.record("notification_suppressed", trace, reason, limit = evidence)
         return false
     }
-    private fun post(id: Int, title: String, body: String, link: String, trace: Trace, force: Boolean, evidence: LimitEvidence? = null): Boolean {
+    private suspend fun post(id: Int, title: String, body: String, link: String, trace: Trace, force: Boolean, evidence: LimitEvidence? = null): Boolean {
+        if (currentCoroutineContext()[DryRun] != null) return false
         history.record("notification_request", trace, if (force) "preview" else "geofence", limit = evidence)
         val result = try { notifier.show(id, title, body, link) }
         catch (e: CancellationException) { throw e }

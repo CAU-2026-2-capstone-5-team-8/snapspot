@@ -48,6 +48,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -78,6 +79,8 @@ class AppContainer(ctx: Context) {
     val lastFix = LastFixStore(dir)
     /** Step counter for telling a bus jam from a walk; test doubles replace it. */
     val steps: StepSource = AndroidStepSource(ctx)
+    /** One look at the held alerts at a time, whether the recheck worker or the step check service does it. */
+    val recheckLock = Mutex()
     /** When and where alerts were posted: the daily cap, minimum gap and region limit read it. */
     val alertLog = AlertLogStore(dir)
     /** What the user chose (the first-run explanation, how long a region stays quiet); read by [AlertService] and the screens. */

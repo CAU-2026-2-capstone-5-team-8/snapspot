@@ -10,6 +10,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- The one-minute step check runs in a short foreground service that keeps the processor awake. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- Steps tell a bus jam from a walk; phones without the sensor still install and fall back to speed. -->
     <uses-feature android:name="android.hardware.sensor.stepcounter" android:required="false" />
@@ -135,6 +138,12 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/alert_widget_info" />
         </receiver>
+
+        <!-- Keeps the app awake for the minute between a slow arrival and its step check (geofence/StepCheckService.kt). -->
+        <service
+            android:name=".geofence.StepCheckService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
 
         <!-- Expedited geofence work runs as a foreground service on Android 11 and below. -->
         <service

@@ -46,9 +46,32 @@ data class PendingAlert(
     val stepBase: Long? = null,
     /** When [stepBase] was read (ms). */
     val stepAt: Long? = null,
+    /**
+     * When this hold's first step check is due (ms): [STEP_CHECK_DELAY_MS] after a slow arrival. Null when no such
+     * check is waiting: the hold was made by speed or by the OS state, or the check has been done.
+     */
+    val stepCheckAt: Long? = null,
 )
 
 enum class PendingDecision { ALERT, RECHECK, DROP }
+
+/**
+ * The held alert for a region entered at `now`: what the geofence worker stores when it holds, and what a shadow
+ * hold is made of (`core/motion/ShadowHolds.kt`), so that both are the same thing.
+ * `latitude`, `longitude`: where the place or branch is. `steps`: the step counter read at the entry (it starts the
+ * step window), or null. `stepCheckInMs`: how long until this hold's first step check, or null when it has none (a
+ * hold by speed or by the OS state). `trace`: stored for correlation; the caller passes one without a position.
+ */
+fun heldAlert(
+    regionId: String, latitude: Double, longitude: Double, now: Long,
+    steps: Long?, stepCheckInMs: Long?, trace: Trace?,
+): PendingAlert = PendingAlert(
+    regionId = regionId,
+    group = if (isBranchRegion(regionId)) brandKeyOfRegion(regionId) else regionId,
+    latitude = latitude, longitude = longitude, since = now, trace = trace,
+    stepBase = steps, stepAt = if (steps != null) now else null,
+    stepCheckAt = stepCheckInMs?.let { now + it },
+)
 
 /** Steps per minute that count as walking. A bus shakes the sensor into a few steps, never this many. */
 const val STEP_WALK_PER_MIN = 10f
@@ -66,18 +89,47 @@ const val STEP_CHECK_DELAY_MS = 60_000L
 const val STEP_MIN_WINDOW_MS = 30_000L
 
 /**
- * Steps per minute between a stored counter reading and a new one, or null when that cannot be told:
- * no reading, a window under [STEP_MIN_WINDOW_MS], or a counter that went down (the phone restarted).
+ * "Few steps" over a longer window is not trusted. In the background Android stops delivering sensor events about a
+ * minute after the app was last active (Android 9+), and the counter then stops for the app. The first step check
+ * ([STEP_CHECK_DELAY_MS], even when it runs late) fits; the three-minute rechecks do not.
  */
-fun stepRate(base: Long?, baseAt: Long?, nowSteps: Long?, now: Long): Float? {
+const val STEP_MAX_WINDOW_MS = 2 * 60_000L
+
+/**
+ * Steps per minute between a stored counter reading and a new one, or null when that cannot be told: no reading, a
+ * window under [STEP_MIN_WINDOW_MS], or a counter that went down (the phone restarted).
+ *
+ * The counter only counts while an app keeps it on (`location/Steps.kt`), so it can miss steps but never invents
+ * them. A rate of [STEP_WALK_PER_MIN] or more is therefore always real. A lower one ("sitting") is only told when
+ * the counter was kept on for the whole window, which must not be longer than [STEP_MAX_WINDOW_MS]; otherwise it is
+ * null and the position decides. `countingSince`: since when the phone has counted for the app without a break.
+ */
+fun stepRate(base: Long?, baseAt: Long?, nowSteps: Long?, now: Long, countingSince: Long?): Float? {
     if (base == null || baseAt == null || nowSteps == null) return null
     val ms = now - baseAt
     if (ms < STEP_MIN_WINDOW_MS || nowSteps < base) return null
-    return (nowSteps - base) * 60_000f / ms
+    val rate = (nowSteps - base) * 60_000f / ms
+    val keptOn = countingSince != null && countingSince <= baseAt && ms <= STEP_MAX_WINDOW_MS
+    return if (keptOn || rate >= STEP_WALK_PER_MIN) rate else null
 }
 
-/** Steps per minute of a held alert's current window, given a fresh counter reading. */
-fun stepRateOf(p: PendingAlert, nowSteps: Long?, now: Long): Float? = stepRate(p.stepBase, p.stepAt, nowSteps, now)
+/** Steps per minute of a held alert's current window, given a fresh counter reading and since when it has counted. */
+fun stepRateOf(p: PendingAlert, nowSteps: Long?, now: Long, countingSince: Long?): Float? =
+    stepRate(p.stepBase, p.stepAt, nowSteps, now, countingSince)
+
+/** What the debug screen's step sensor test found: the steps between two readings, or why that cannot be told. */
+data class StepProbe(val outcome: String, val steps: Long? = null, val windowMs: Long? = null, val countingMs: Long? = null)
+
+/**
+ * Two counter readings, the first at `firstAt` and the second at `now`. "unreadable": a reading is missing.
+ * "interrupted": the counter was not kept on from the first reading, or went down. "counted": the difference is the
+ * number of steps really taken in between.
+ */
+fun stepProbe(first: Long?, firstAt: Long, second: Long?, countingSince: Long?, now: Long): StepProbe = when {
+    first == null || second == null || countingSince == null -> StepProbe("unreadable")
+    countingSince > firstAt || second < first -> StepProbe("interrupted")
+    else -> StepProbe("counted", second - first, now - firstAt, now - countingSince)
+}
 
 /** A position is only worth asking for when steps are unknown or say the user is walking: sitting needs no GPS. */
 fun needsPosition(stepsPerMin: Float?): Boolean = stepsPerMin == null || stepsPerMin >= STEP_WALK_PER_MIN
@@ -106,7 +158,16 @@ fun decidePending(p: PendingAlert, fix: Fix?, now: Long, onScreen: Boolean = fal
     // Still sitting: no need for a position at all.
     if (stepsPerMin != null && stepsPerMin < STEP_WALK_PER_MIN) return PendingDecision.RECHECK
     val stepping = stepsPerMin != null && stepsPerMin >= STEP_RUN_PER_MIN
-    if (fix == null || (isVehicleSpeed(fix.speed) && !stepping)) return PendingDecision.RECHECK
+    return decideByPosition(p, fix, onScreen, stepping)
+}
+
+/**
+ * The position part of a recheck, shared by every way of telling motion: no fix, or a fast fix of a user who is not
+ * clearly on foot, keeps waiting; too far from the held place drops; the open app waits; otherwise alert.
+ * `onFoot`: motion says the user is clearly stepping, so a fast-looking fix is not a vehicle.
+ */
+fun decideByPosition(p: PendingAlert, fix: Fix?, onScreen: Boolean, onFoot: Boolean): PendingDecision {
+    if (fix == null || (isVehicleSpeed(fix.speed) && !onFoot)) return PendingDecision.RECHECK
     val near = distanceMeters(fix.at, Coords(p.latitude, p.longitude)) <= PENDING_NEAR_M
     return when {
         !near -> PendingDecision.DROP
@@ -123,9 +184,61 @@ fun decidePending(p: PendingAlert, fix: Fix?, now: Long, onScreen: Boolean = fal
 fun mergePending(list: List<PendingAlert>, p: PendingAlert): List<PendingAlert> {
     val old = list.firstOrNull { it.group == p.group } ?: return list + p
     if (p.since - old.since > PENDING_MAX_MS) return list.map { if (it.group == p.group) p else it }
-    // Same hold: the first start, and the step window that is already running.
-    val merged = p.copy(since = minOf(old.since, p.since), stepBase = old.stepBase ?: p.stepBase, stepAt = old.stepAt ?: p.stepAt)
+    val since = minOf(old.since, p.since)
+    // Same hold: the first start, and the step window that is already running. Only when that window's first check is
+    // over (or it never had one) and this arrival asks for a check does its own minute start here.
+    val merged = if (old.stepCheckAt == null && p.stepCheckAt != null) p.copy(since = since)
+    else p.copy(since = since, stepBase = old.stepBase ?: p.stepBase, stepAt = old.stepAt ?: p.stepAt, stepCheckAt = old.stepCheckAt)
     return list.map { if (it.group == p.group) merged else it }
+}
+
+/**
+ * Whether a held alert can be looked at now. Its first step check waits for its own minute, and after that a step
+ * window under [STEP_MIN_WINDOW_MS] says nothing yet. Looking anyway would leave the position to decide alone, which
+ * is how a bus passenger held seconds ago got an alert from another hold's check. A hold past its 30 minutes is
+ * always looked at, so that it is dropped.
+ */
+fun readyForRecheck(p: PendingAlert, now: Long): Boolean = when {
+    now - p.since > PENDING_MAX_MS -> true
+    p.stepCheckAt != null -> now >= p.stepCheckAt
+    p.stepAt != null -> now - p.stepAt >= STEP_MIN_WINDOW_MS
+    else -> true
+}
+
+/**
+ * How long until the held alerts are worth looking at again: until the earliest first step check that is still
+ * waiting, and at most [RECHECK_DELAY_MS]. Null when nothing is held.
+ */
+fun nextRecheckDelayMs(held: List<PendingAlert>, now: Long): Long? {
+    if (held.isEmpty()) return null
+    val firstCheck = held.mapNotNull { it.stepCheckAt }.minOrNull() ?: return RECHECK_DELAY_MS
+    return (firstCheck - now).coerceIn(0L, RECHECK_DELAY_MS)
+}
+
+/** The reason `AlertService` gives while the app is open: its alerts wait for the app to close. */
+const val BLOCKED_ON_SCREEN = "app_on_screen"
+
+/** What a slow arrival does once steps can be counted. */
+enum class StepCheckPlan {
+    /** No alert could go out anyway: no hold, no check. */
+    SKIP,
+    /** Hold and let the scheduled recheck look; nothing needs to keep the app awake. */
+    HOLD,
+    /** Hold and keep the app awake for the minute, so the check runs on time with the counter on. */
+    HOLD_AWAKE,
+}
+
+/**
+ * `blocked`: why an alert for this place could not go out right now, or null when it could
+ * (`AlertService.blockedReason`). A step check that cannot end in an alert is skipped: it would only put the
+ * "checking" notification on the screen for nothing. The open app is the exception: its alert waits for the app to
+ * close, and the open app keeps the counter on by itself. `evenIfBlocked`: the debug build measures every arrival.
+ */
+fun stepCheckPlan(blocked: String?, evenIfBlocked: Boolean): StepCheckPlan = when {
+    blocked == null -> StepCheckPlan.HOLD_AWAKE
+    blocked == BLOCKED_ON_SCREEN -> StepCheckPlan.HOLD
+    evenIfBlocked -> StepCheckPlan.HOLD_AWAKE
+    else -> StepCheckPlan.SKIP
 }
 
 /** A position with the time it was seen (ms), for working out a speed when a fix carried none. */
