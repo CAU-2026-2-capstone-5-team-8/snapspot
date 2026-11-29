@@ -109,7 +109,7 @@ class AlertServiceTest {
     }
 
     @Test
-    fun `entering a neighborhood place sends one neighborhood alert, then the others speak for themselves on the walk`() = runTest {
+    fun `entering one of three places at one spot sends one alert for the three and quiets them`() = runTest {
         val repo = Repository(dir)
         val notifier = FakeNotifier()
         var now = NOW
@@ -117,20 +117,14 @@ class AlertServiceTest {
         seongsuBundle(repo)
         assertTrue(svc.onPlaceEnter("a"))
         assertEquals(Triple("📍 성수동에 가 볼 곳이 3곳 있어요", "어니언 성수, 로우키 외 1곳", "snapspot://bundle/a"), notifier.shown.single())
-        assertEquals(NOW, repo.places.value.single { it.id == "a" }.lastNotifiedAt)
-        assertTrue(repo.places.value.filter { it.id in setOf("b", "c") }.all { it.lastNotifiedAt == null })
-        // A minute later, next door: too soon after the last alert.
-        now = NOW + 60_000
-        assertFalse(svc.onPlaceEnter("b"))
-        // Six minutes on, still walking past it: its own alert.
-        now = NOW + 6 * 60_000
-        assertTrue(svc.onPlaceEnter("b"))
-        assertEquals("snapspot://place/b", notifier.shown.last().third)
-        assertEquals(2, notifier.shown.size)
+        assertTrue(repo.places.value.filter { it.id in setOf("a", "b", "c") }.all { it.lastNotifiedAt == NOW })
+        now = NOW + 10 * 60_000
+        assertFalse(svc.onPlaceEnter("b")) // told of already: its own cooldown
+        assertEquals(1, notifier.shown.size)
     }
 
     @Test
-    fun `a member alerted recently holds the bundle alert back`() = runTest {
+    fun `a place alert a minute ago holds back the next one, the place gap`() = runTest {
         val repo = Repository(dir)
         val notifier = FakeNotifier()
         val svc = AlertService(repo, notifier, bundleName = { "성수동" }) { NOW }
@@ -186,8 +180,9 @@ class AlertServiceTest {
             assertEquals(null, repo.coupons.value.single().lastNotifiedAt)
             result = PostResult.REQUEST_ACCEPTED
             assertTrue(svc.onPlaceEnter("a"))
-            assertTrue(svc.onPlaceEnter("z"))
             assertTrue(svc.onBranchEnter("b|${brandKey("스타벅스")}|42"))
+            // A failed post did not start the place gap either; the successful one did.
+            assertFalse(svc.onPlaceEnter("z"))
         }
     }
 

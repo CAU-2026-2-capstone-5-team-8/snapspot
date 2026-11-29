@@ -188,36 +188,6 @@ class CouponMuteServiceTest {
     }
 
     @Test
-    fun `a muted brand's coupon is left out of the digest when a saved place is entered, and not stamped`() = runTest {
-        val repo = Repository(dir)
-        val notifier = AlertServiceTest.FakeNotifier()
-        val svc = service(repo, notifier)
-        bothCoupons(repo)
-        repo.upsertPlace(place(id = "near", name = "어니언 성수", latitude = 37.5446, longitude = 127.0560))
-        window(repo, s1 to branch("스타벅스 성수점", "스타벅스", near1), e1 to branch("이디야 성수점", "이디야", near2))
-        mutedBrands = setOf(star)
-        assertTrue(svc.onPlaceEnter("near"))
-        val title = notifier.shown.single().first
-        assertTrue(title.contains("기프티콘 1장"))
-        assertFalse(title.contains("기프티콘 2장"))
-        assertNull(lastNotified(repo, "s"))
-        assertEquals(NOW, lastNotified(repo, "e"))
-    }
-
-    @Test
-    fun `entering a saved place with nothing muted includes both brands' coupons`() = runTest {
-        val repo = Repository(dir)
-        val notifier = AlertServiceTest.FakeNotifier()
-        val svc = service(repo, notifier)
-        bothCoupons(repo)
-        repo.upsertPlace(place(id = "near", name = "어니언 성수", latitude = 37.5446, longitude = 127.0560))
-        window(repo, s1 to branch("스타벅스 성수점", "스타벅스", near1), e1 to branch("이디야 성수점", "이디야", near2))
-        assertTrue(svc.onPlaceEnter("near"))
-        assertTrue(notifier.shown.single().first.contains("기프티콘 2장"))
-        assertEquals(NOW, lastNotified(repo, "s"))
-    }
-
-    @Test
     fun `a brand whose only near branch is muted stays out of a digest`() = runTest {
         val repo = Repository(dir)
         val notifier = AlertServiceTest.FakeNotifier()
@@ -251,18 +221,18 @@ class CouponMuteServiceTest {
     }
 
     @Test
-    fun `a muted branch is left out of the digest of a saved place entry`() = runTest {
+    fun `entering a saved place sends the place's own alert and leaves the gifticons nearby to their branches`() = runTest {
         val repo = Repository(dir)
         val notifier = AlertServiceTest.FakeNotifier()
         val svc = service(repo, notifier)
         bothCoupons(repo)
         repo.upsertPlace(place(id = "near", name = "어니언 성수", latitude = 37.5446, longitude = 127.0560))
         window(repo, s1 to branch("스타벅스 성수점", "스타벅스", near1), e1 to branch("이디야 성수점", "이디야", near2))
-        mutedBranches = setOf(s1)
         assertTrue(svc.onPlaceEnter("near"))
-        assertTrue(notifier.shown.single().first.contains("기프티콘 1장"))
+        assertEquals("snapspot://place/near", notifier.shown.single().third)
+        assertFalse(notifier.shown.single().first.contains("기프티콘"))
         assertNull(lastNotified(repo, "s"))
-        assertEquals(NOW, lastNotified(repo, "e"))
+        assertNull(lastNotified(repo, "e"))
     }
 
     @Test

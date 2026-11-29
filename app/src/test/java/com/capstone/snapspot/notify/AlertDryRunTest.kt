@@ -7,6 +7,8 @@ import com.capstone.snapspot.core.coupon
 import com.capstone.snapspot.core.place
 import com.capstone.snapspot.data.AlertLogStore
 import com.capstone.snapspot.data.Repository
+import com.capstone.snapspot.data.WindowBranch
+import com.capstone.snapspot.data.WindowState
 import com.capstone.snapspot.diagnostics.EventHistory
 import com.capstone.snapspot.diagnostics.EventSink
 import com.capstone.snapspot.diagnostics.HistoryEvent
@@ -76,16 +78,36 @@ class AlertDryRunTest {
     @Test
     fun `a used up daily cap blocks, and the day's count is not touched by asking`() = runTest {
         val repo = Repository(dir)
-        // Two places far apart, one alert a day: the first uses the day up.
-        repo.upsertPlace(place(id = "p1", latitude = 37.5447, longitude = 127.0582))
-        repo.upsertPlace(place(id = "p2", latitude = 37.5447 + 5 / 111.32, longitude = 127.0582))
+        // Two brands far apart, one gifticon alert a day: the first uses the day up.
+        val ed = brandKey("이디야")
+        val far = "b|$ed|7"
+        repo.upsertCoupon(coupon(id = "c", brand = "스타벅스", expiresAt = "2026-12-31"))
+        repo.upsertCoupon(coupon(id = "e", brand = "이디야", expiresAt = "2026-12-31"))
+        repo.saveWindow(WindowState(NOW, null, 90, emptyMap(), mapOf(
+            region to WindowBranch("스타벅스 성수점", key, 37.5447, 127.0582, false),
+            far to WindowBranch("이디야 뚝섬점", ed, 37.5447 + 5 / 111.32, 127.0582, false),
+        ), 0))
         val svc = service(repo, dailyCap = { 1 })
-        assertNull(svc.blockedReason("p1"))
-        assertNull(svc.blockedReason("p1")) // asking twice changes nothing
-        assertTrue(svc.onPlaceEnter("p1"))
+        assertNull(svc.blockedReason(region))
+        assertNull(svc.blockedReason(region)) // asking twice changes nothing
+        assertTrue(svc.onBranchEnter(region))
         now += 4 * 60 * 60 * 1000L // past the minimum gap, so only the cap is left to block
-        assertEquals("daily_cap", svc.blockedReason("p2"))
+        assertEquals("daily_cap", svc.blockedReason(far))
         assertEquals(1, notifier.shown.size)
+    }
+
+    @Test
+    fun `a place right after another place alert is blocked by the place gap, and free again 4 minutes on`() = runTest {
+        val repo = Repository(dir)
+        repo.upsertPlace(place(id = "p1", latitude = 37.5447, longitude = 127.0582))
+        repo.upsertPlace(place(id = "p2", latitude = 37.5447 + 1 / 111.32, longitude = 127.0582))
+        val svc = service(repo, dailyCap = { 1 })
+        assertTrue(svc.onPlaceEnter("p1"))
+        now += 60_000L
+        assertEquals("place_gap", svc.blockedReason("p2"))
+        now += 3 * 60_000L
+        assertNull(svc.blockedReason("p2")) // the daily cap is for gifticons only
+        assertNull(repo.places.value.single { it.id == "p2" }.lastNotifiedAt)
     }
 
     @Test
