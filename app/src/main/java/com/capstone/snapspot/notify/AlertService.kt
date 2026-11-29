@@ -54,6 +54,12 @@ interface Notifier {
     fun show(id: Int, title: String, body: String, deepLink: String): PostResult
 }
 
+/**
+ * What a real entry did. `posted`: the alert went out. `suppressedBy`: the reason it was held back ("app_on_screen",
+ * "place_ended_or_cooldown", ...). Neither: the phone refused the post (permission, channel).
+ */
+data class Entered(val posted: Boolean, val suppressedBy: String?)
+
 /** Shared by enter workers and held-alert rechecks: check → post → cooldown is one critical section. */
 class AlertService(
     private val repo: Repository,
@@ -102,8 +108,27 @@ class AlertService(
         return dry.blocked
     }
 
+    /** Carries the reason a real entry was held back out of [onPlaceEnter] / [onBranchEnter], for [enter]. */
+    private class Report : AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<Report>
+        var suppressedBy: String? = null
+    }
+
+    /**
+     * A real entry that says what became of it, for a caller that tries again later (the walk tracker). The answer
+     * of [blockedReason] can be out of date by the time the entry runs: the app may have opened in between.
+     */
+    suspend fun enter(regionId: String, trace: Trace = Trace()): Entered {
+        val report = Report()
+        val posted = withContext(report) {
+            if (isBranchRegion(regionId)) onBranchEnter(regionId, trace = trace) else onPlaceEnter(regionId, trace = trace)
+        }
+        return Entered(posted, report.suppressedBy)
+    }
+
     private suspend fun suppressed(trace: Trace, reason: String, evidence: LimitEvidence? = null): Boolean {
         currentCoroutineContext()[DryRun]?.let { it.blocked = reason; return false }
+        currentCoroutineContext()[Report]?.suppressedBy = reason
         history.record("notification_suppressed", trace, reason, limit = evidence)
         return false
     }

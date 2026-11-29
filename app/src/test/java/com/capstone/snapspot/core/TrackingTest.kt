@@ -157,6 +157,20 @@ class TrackingTest {
     }
 
     @Test
+    fun `a step read that fails makes the rate unknown, not the last good one`() {
+        val s = TrackSession(NOW, manual = true)
+        val targets = listOf(target("shop", 300.0))
+        // A minute of walking, still 216 m from the shop.
+        assertTrue(walk(s, targets, fromM = 0.0, seconds = 60).all { it.entered.isEmpty() })
+        // Then standing just inside its radius, and the counter cannot be read.
+        val tick = s.onFix(fix(110.0, speed = 0f), null, null, targets, NOW + 65 * sec)
+        assertEquals(listOf("shop"), tick.entered.map { it.id })
+        assertNull(tick.stepsPerMin)
+        assertEquals(TrackMotion.WAITING, tick.motion)
+        assertTrue(tick.alert.isEmpty())
+    }
+
+    @Test
     fun `a counter that restarts with the phone starts the step window again`() {
         val s = TrackSession(NOW, manual = true)
         val targets = listOf(target("shop", 0.0))

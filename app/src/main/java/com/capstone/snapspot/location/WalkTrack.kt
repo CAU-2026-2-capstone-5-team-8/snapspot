@@ -5,7 +5,6 @@ import com.capstone.snapspot.core.Fix
 import com.capstone.snapspot.core.TrackSession
 import com.capstone.snapspot.core.TrackTarget
 import com.capstone.snapspot.core.TrackTick
-import com.capstone.snapspot.core.isBranchRegion
 import com.capstone.snapspot.diagnostics.EventHistory
 import com.capstone.snapspot.diagnostics.LocationEvidence
 import com.capstone.snapspot.diagnostics.Trace
@@ -37,9 +36,10 @@ class WalkTrack(
             val blocked = alerts.blockedReason(t.id)
             when (blocked) {
                 null -> {
-                    if (isBranchRegion(t.id)) alerts.onBranchEnter(t.id, trace = trace(t)) else alerts.onPlaceEnter(t.id, trace = trace(t))
-                    // Sent, or refused by the phone (permission, channel): not again in this session either way.
-                    session.settle(t.id)
+                    // The app may have opened, or alerts been rested, since the question above: then it stays open and
+                    // is tried again. Sent, or refused by the phone (permission, channel): not again in this session.
+                    val entered = alerts.enter(t.id, trace(t))
+                    if (entered.suppressedBy !in WAITS) session.settle(t.id)
                 }
                 in WAITS -> Unit
                 else -> {

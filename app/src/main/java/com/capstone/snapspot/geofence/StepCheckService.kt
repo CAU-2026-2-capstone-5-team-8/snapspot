@@ -13,6 +13,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.work.ExistingWorkPolicy
 import com.capstone.snapspot.AppContainer
 import com.capstone.snapspot.MainActivity
@@ -198,7 +199,10 @@ class StepCheckService : Service() {
          * `eventId`: the geofence event behind the hold, for the diagnostic record.
          */
         fun start(ctx: Context, history: EventHistory, eventId: String? = null): Boolean = try {
-            ctx.startService(Intent(ctx, StepCheckService::class.java).putExtra(EXTRA_EVENT, eventId)) != null
+            // As a foreground service: that is the start Android allows from the background after a geofence event. An
+            // ordinary start is refused there, and from Android 12 the geofence worker runs as a job, in the background.
+            ContextCompat.startForegroundService(ctx, Intent(ctx, StepCheckService::class.java).putExtra(EXTRA_EVENT, eventId))
+            true
         } catch (_: Exception) {
             history.record(EVENT, Trace(eventId = eventId, reason = "start"), "refused")
             false

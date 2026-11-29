@@ -87,6 +87,20 @@ class WalkTrackTest {
     }
 
     @Test
+    fun `the app opening between the question and the alert leaves the shop open for the next position`() = runTest {
+        val repo = Repository(dir)
+        shop(repo, "shop", 300.0)
+        // The screen is asked about once per question and once per entry: closed, then open for the first real entry.
+        var asked = 0
+        val alerts = AlertService(repo, notifier, onScreen = { asked++ == 1 }, history = history) { now }
+        val track = WalkTrack(TrackSession(now, manual = true), alerts, history)
+        walk(track, repo, fromM = 0.0, seconds = 120)
+        assertEquals(listOf("app_on_screen"), types("notification_suppressed").map { it.outcome })
+        assertEquals("snapspot://place/shop", notifier.shown.single().third)
+        assertTrue(types("track_skip").isEmpty())
+    }
+
+    @Test
     fun `a shop alerted earlier today is skipped with one line, not asked about at every position`() = runTest {
         val repo = Repository(dir)
         shop(repo, "shop", 60.0, lastNotifiedAt = NOW - 60 * 60 * sec)

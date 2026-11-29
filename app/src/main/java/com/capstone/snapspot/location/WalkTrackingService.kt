@@ -117,7 +117,10 @@ class WalkTrackingService : Service() {
             .setMinUpdateIntervalMillis(TRACK_INTERVAL_MS)
             .setWaitForAccurateLocation(false)
             .build()
+        // The request can still fail after this returns (the task reports it): then there is nothing to track with,
+        // and the session must not sit there showing "켜짐" and holding the processor awake.
         LocationServices.getFusedLocationProviderClient(this).requestLocationUpdates(request, callback, Looper.getMainLooper())
+            .addOnFailureListener { end(container(), "location_failed") }
         true
     } catch (_: Exception) {
         false

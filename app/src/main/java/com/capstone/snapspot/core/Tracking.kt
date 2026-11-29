@@ -123,8 +123,8 @@ class TrackSession(private val startedAt: Long, private val manual: Boolean) {
 
     /**
      * `stepCount`, `countingSinceMs`: the step counter read just now and since when it has counted without a break
-     * (location/Steps.kt), or null when it cannot be read. A fix that is not [trackable] still feeds the steps, but
-     * enters and alerts nothing.
+     * (location/Steps.kt), or null when it cannot be read; then the step rate is unknown for this position. A fix that
+     * is not [trackable] still feeds the steps, but enters and alerts nothing.
      */
     fun onFix(fix: Fix, stepCount: Long?, countingSinceMs: Long?, targets: List<TrackTarget>, now: Long): TrackTick {
         fixes++
@@ -137,7 +137,9 @@ class TrackSession(private val startedAt: Long, private val manual: Boolean) {
         }
         while (samples.isNotEmpty() && now - samples.first().atMs > TRACK_STEP_KEEP_MS) samples.removeFirst()
         stepsReadable = samples.isNotEmpty()
-        val rate = recentStepRate(samples, countingSinceMs)
+        // A read that failed says nothing about the steps now: the rate of the last good readings is not carried over,
+        // or someone who walked and then stood still would count as walking for as long as the readings fail.
+        val rate = if (stepCount != null) recentStepRate(samples, countingSinceMs) else null
         val motion = trackMotion(fix.speed, stepsReadable, stepsPerMin = rate)
         if (!trackable(fix)) return TrackTick(motion, rate, emptyList(), emptyList(), emptyList(), null)
 
