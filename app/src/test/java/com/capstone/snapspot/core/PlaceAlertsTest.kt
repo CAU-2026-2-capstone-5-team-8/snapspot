@@ -36,8 +36,8 @@ class PlaceAlertsTest {
 
     @Test
     fun `the alert for one spot says how many places and names them`() {
-        val two = listOf(north("천년갈비", 0.0), north("프롬더스크래치", 13.0))
-        assertEquals("📍 저장해 둔 곳 2곳 근처예요" to "천년갈비, 프롬더스크래치", spotAlertText(two, NOW))
+        val two = listOf(north("어니언 성수", 0.0), north("로우키", 13.0))
+        assertEquals("📍 저장해 둔 곳 2곳 근처예요" to "어니언 성수, 로우키", spotAlertText(two, NOW))
         val five = (1..5).map { north("가게$it", it * 5.0) }
         assertEquals("📍 저장해 둔 곳 5곳 근처예요" to "가게1, 가게2, 가게3 외 2곳", spotAlertText(five, NOW))
     }
