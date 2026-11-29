@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: adb hooks for checking alerts on a phone without walking (debug/PreviewAlertReceiver.kt). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- DUMP is held by the adb shell, not by other apps: only adb can send this. -->
+        <receiver
+            android:name=".debug.PreviewAlertReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="com.capstone.snapspot.debug.PREVIEW_ALERT" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

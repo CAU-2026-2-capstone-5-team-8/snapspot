@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.compose.ui.graphics.toArgb
@@ -70,8 +71,34 @@ class AndroidNotifier(private val ctx: Context, private val channelId: String = 
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pending)
+            // A nearby alert is read on the lock screen as well: the screen wakes for it (below).
+            .setVisibility(if (channelId == CHANNEL_ID) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)
             .build()
         NotificationManagerCompat.from(ctx).notify(id, n)
+        if (channelId == CHANNEL_ID) wakeScreen()
         return PostResult.REQUEST_ACCEPTED
+    }
+
+    /**
+     * A nearby alert is for right now, while the user walks past: with the screen off it would only blink the LED, so
+     * the screen is switched on for a few seconds and the lock screen shows the alert. Android 14 and later ignore
+     * the wake-up flag for apps that target them; the alert still goes out as before. A failure here never fails the post.
+     */
+    private fun wakeScreen() {
+        runCatching {
+            val pm = ctx.getSystemService(PowerManager::class.java) ?: return
+            if (pm.isInteractive) return
+            @Suppress("DEPRECATION")
+            val lock = pm.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
+                "snapspot:alert-wake",
+            )
+            lock.acquire(WAKE_SCREEN_MS)
+        }
+    }
+
+    private companion object {
+        /** Long enough to glance at the alert; the phone's own timeout takes over after it. */
+        const val WAKE_SCREEN_MS = 8_000L
     }
 }
