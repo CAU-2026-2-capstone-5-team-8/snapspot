@@ -560,7 +560,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         lastMembers = members
     }
 
-    /** Shows the alert this bundle sends, as if entering its first stop (does not use up the real alert). */
+    /** Shows the alert of this bundle's first stop, as if entering it (does not use up the real alert). */
     fun previewBundle(id: String) = viewModelScope.launch {
         val b = bundles.value.firstOrNull { it.bundle.id == id } ?: return@launch
         val first = b.bundle.places.firstOrNull()?.id ?: return@launch

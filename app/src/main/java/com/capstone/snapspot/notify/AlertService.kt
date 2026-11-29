@@ -29,7 +29,10 @@ import com.capstone.snapspot.core.model.Coupon
 import com.capstone.snapspot.core.model.Place
 import com.capstone.snapspot.core.placeAlertText
 import com.capstone.snapspot.core.regionDigest
+import com.capstone.snapspot.core.sameSpotOf
+import com.capstone.snapspot.core.spotAlertText
 import com.capstone.snapspot.core.suppressReason
+import com.capstone.snapspot.core.withoutMuted
 import com.capstone.snapspot.data.AlertLogStore
 import com.capstone.snapspot.data.Repository
 import com.capstone.snapspot.diagnostics.EventHistory
@@ -173,20 +176,24 @@ class AlertService(
     /**
      * A saved place's alert, whenever the user walks past it. This app is for not walking past the places one saved, so
      * each place speaks for itself: no daily cap, gap or region limit (those hold gifticon alerts), only the place's
-     * own cooldown ([PLACE_COOLDOWN_MS]). Ten saved places on a walk are at most ten alerts. A preview (`force`)
-     * ignores the cooldown.
+     * own cooldown ([PLACE_COOLDOWN_MS]). Places right next to it go out in the same alert and are stamped with it
+     * (core/PlaceAlerts.kt [sameSpotOf]). A preview (`force`) ignores the cooldown and stamps nothing.
      */
     suspend fun onPlaceEnter(placeId: String, force: Boolean = false, trace: Trace = Trace()): Boolean = lock.withLock {
         val t = trace.copy(regionId = placeId)
         if (!force && alertsPaused(pausedUntil(), clock())) return@withLock suppressed(t, "paused")
         if (!force && onScreen()) return@withLock suppressed(t, "app_on_screen")
-        val place = repo.places.value.firstOrNull { it.id == placeId } ?: return@withLock suppressed(t, "unknown_place")
-        if (!force && isMuted(placeId, mutedPlaceIds())) return@withLock suppressed(t, "place_muted")
+        val all = repo.places.value
+        val place = all.firstOrNull { it.id == placeId } ?: return@withLock suppressed(t, "unknown_place")
+        val muted = if (force) emptySet() else mutedPlaceIds()
+        if (isMuted(placeId, muted)) return@withLock suppressed(t, "place_muted")
         val now = clock()
         if (!force && suppressReason(place, now) != null) return@withLock suppressed(t, "place_ended_or_cooldown")
-        val (title, body) = placeAlertText(place, now)
+        // A muted place next door neither joins the alert nor gets stamped.
+        val spot = sameSpotOf(withoutMuted(all, muted), place, now, withCooledDown = force)
+        val (title, body) = if (spot.size >= 2) spotAlertText(spot, now) else placeAlertText(place, now)
         if (!post(place.id.hashCode(), title, body, "snapspot://place/${place.id}", t, force)) return@withLock false
-        if (!force) cooldown { repo.markPlaceNotified(place.id, now) }
+        if (!force) cooldown { repo.markPlacesNotified(spot.map { it.id }.toSet(), now) }
         true
     }
 

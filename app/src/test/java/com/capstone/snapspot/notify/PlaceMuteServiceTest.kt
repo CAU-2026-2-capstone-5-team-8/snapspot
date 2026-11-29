@@ -153,6 +153,23 @@ class PlaceMuteServiceTest {
     }
 
     @Test
+    fun `a muted place next door is left out of the alert and not stamped`() = runTest {
+        val repo = Repository(dir)
+        val notifier = AlertServiceTest.FakeNotifier()
+        val svc = service(repo, notifier)
+        seongsuBundle(repo)
+        // 10 m from 어니언 성수: at its spot.
+        repo.upsertPlace(place(id = "d", name = "옆 가게", latitude = 37.5446 + 10 / 111_320.0, longitude = 127.0560))
+        muted = setOf("d")
+        assertTrue(svc.onPlaceEnter("a"))
+        assertEquals(Triple("📍 저장해 둔 카페 근처예요", "어니언 성수", "snapspot://place/a"), notifier.shown.single())
+        assertNull(repo.places.value.single { it.id == "d" }.lastNotifiedAt)
+        muted = emptySet()
+        assertTrue(svc.onPlaceEnter("d", force = true))
+        assertEquals("📍 저장해 둔 곳 2곳 근처예요", notifier.shown.last().first) // the preview shows both, a's cooldown or not
+    }
+
+    @Test
     fun `with nothing muted a place still gets its own alert`() = runTest {
         val repo = Repository(dir)
         val notifier = AlertServiceTest.FakeNotifier()

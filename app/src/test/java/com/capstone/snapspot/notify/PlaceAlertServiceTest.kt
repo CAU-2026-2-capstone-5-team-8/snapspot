@@ -62,6 +62,37 @@ class PlaceAlertServiceTest {
     }
 
     @Test
+    fun `two shops in one building come as one alert, and neither rings again`() = runTest {
+        val repo = Repository(dir)
+        val notifier = AlertServiceTest.FakeNotifier()
+        val svc = service(repo, notifier)
+        street(repo, n = 2, gap = 15.0)
+        repo.upsertPlace(place(id = "far", name = "먼 가게", latitude = 37.5447 + 40 / 111_320.0, longitude = 127.0582))
+        assertTrue(svc.onPlaceEnter("p1"))
+        assertEquals(Triple("📍 저장해 둔 곳 2곳 근처예요", "가게1, 가게2", "snapspot://place/p1"), notifier.shown.single())
+        assertTrue(repo.places.value.filter { it.id in setOf("p1", "p2") }.all { it.lastNotifiedAt == NOW })
+        assertFalse(svc.onPlaceEnter("p2"))
+        assertEquals("place_ended_or_cooldown", suppressed.last())
+        // 40 m on is another spot: its own alert.
+        assertTrue(svc.onPlaceEnter("far"))
+        assertEquals("snapspot://place/far", notifier.shown.last().third)
+        assertEquals("📍 저장해 둔 카페 근처예요", notifier.shown.last().first)
+    }
+
+    @Test
+    fun `a neighbour alerted earlier today is left out of the alert, not stamped again`() = runTest {
+        val repo = Repository(dir)
+        val notifier = AlertServiceTest.FakeNotifier()
+        val svc = service(repo, notifier)
+        street(repo, n = 1)
+        val earlier = NOW - 60 * min
+        repo.upsertPlace(place(id = "next", name = "옆 가게", latitude = 37.5447 + 10 / 111_320.0, longitude = 127.0582, lastNotifiedAt = earlier))
+        assertTrue(svc.onPlaceEnter("p1"))
+        assertEquals("가게1", notifier.shown.single().second)
+        assertEquals(earlier, repo.places.value.single { it.id == "next" }.lastNotifiedAt)
+    }
+
+    @Test
     fun `the same place does not speak twice within its cooldown, and does after it`() = runTest {
         val repo = Repository(dir)
         val notifier = AlertServiceTest.FakeNotifier()

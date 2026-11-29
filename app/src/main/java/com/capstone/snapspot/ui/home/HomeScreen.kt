@@ -470,7 +470,7 @@ fun HomeScreen(
                             )
                         }
                         item(key = "bundle-preview") {
-                            SecondaryButton("동네 알림 미리 보기", { vm.previewBundle(open.bundle.id) }, Modifier.fillMaxWidth().padding(top = SnapSpace.gap))
+                            SecondaryButton("알림 미리 보기", { vm.previewBundle(open.bundle.id) }, Modifier.fillMaxWidth().padding(top = SnapSpace.gap))
                         }
                     } else {
                         item(key = "route-solving") {
