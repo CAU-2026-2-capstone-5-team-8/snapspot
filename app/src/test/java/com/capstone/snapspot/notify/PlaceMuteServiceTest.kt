@@ -113,7 +113,7 @@ class PlaceMuteServiceTest {
     }
 
     @Test
-    fun `a muted place is not stamped when its bundle neighbours alert`() = runTest {
+    fun `a muted place is not stamped when its neighborhood alerts, and of the rest only the entered one is`() = runTest {
         val repo = Repository(dir)
         val notifier = AlertServiceTest.FakeNotifier()
         val svc = service(repo, notifier)
@@ -122,8 +122,11 @@ class PlaceMuteServiceTest {
         muted = setOf("d")
         assertTrue(svc.onPlaceEnter("a"))
         assertEquals("snapspot://bundle/a", notifier.shown.single().third)
+        assertEquals("📍 성수동에 가 볼 곳이 3곳 있어요", notifier.shown.single().first)
         assertNull(repo.places.value.single { it.id == "d" }.lastNotifiedAt)
-        assertTrue(repo.places.value.filter { it.id in setOf("a", "b", "c") }.all { it.lastNotifiedAt == NOW })
+        // b and c keep their own alert for when the user walks past them (core/WalkAlerts.kt).
+        assertEquals(NOW, repo.places.value.single { it.id == "a" }.lastNotifiedAt)
+        assertTrue(repo.places.value.filter { it.id in setOf("b", "c") }.all { it.lastNotifiedAt == null })
     }
 
     @Test

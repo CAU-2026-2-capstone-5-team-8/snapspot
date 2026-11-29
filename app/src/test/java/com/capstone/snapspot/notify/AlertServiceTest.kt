@@ -109,16 +109,24 @@ class AlertServiceTest {
     }
 
     @Test
-    fun `entering a bundle place sends one bundle alert and quiets the others`() = runTest {
+    fun `entering a neighborhood place sends one neighborhood alert, then the others speak for themselves on the walk`() = runTest {
         val repo = Repository(dir)
         val notifier = FakeNotifier()
-        val svc = AlertService(repo, notifier, bundleName = { "성수동" }) { NOW }
+        var now = NOW
+        val svc = AlertService(repo, notifier, bundleName = { "성수동" }) { now }
         seongsuBundle(repo)
         assertTrue(svc.onPlaceEnter("a"))
         assertEquals(Triple("📍 성수동에 가 볼 곳이 3곳 있어요", "어니언 성수, 로우키 외 1곳", "snapspot://bundle/a"), notifier.shown.single())
-        assertTrue(repo.places.value.filter { it.id in setOf("a", "b", "c") }.all { it.lastNotifiedAt == NOW })
+        assertEquals(NOW, repo.places.value.single { it.id == "a" }.lastNotifiedAt)
+        assertTrue(repo.places.value.filter { it.id in setOf("b", "c") }.all { it.lastNotifiedAt == null })
+        // A minute later, next door: too soon after the last alert.
+        now = NOW + 60_000
         assertFalse(svc.onPlaceEnter("b"))
-        assertEquals(1, notifier.shown.size)
+        // Six minutes on, still walking past it: its own alert.
+        now = NOW + 6 * 60_000
+        assertTrue(svc.onPlaceEnter("b"))
+        assertEquals("snapspot://place/b", notifier.shown.last().third)
+        assertEquals(2, notifier.shown.size)
     }
 
     @Test
