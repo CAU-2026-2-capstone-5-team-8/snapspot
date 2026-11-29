@@ -12,8 +12,11 @@ import com.capstone.snapspot.core.model.Place
 /** The neighborhood alert lists the saved places within this distance of the entered one. */
 const val NEIGHBORHOOD_M = 500.0
 
-/** On a walk, two place alerts are at least this far apart in time. */
-const val FOLLOW_UP_GAP_MS = 5 * 60_000L
+/**
+ * On a walk, two place alerts are at least this far apart in time. Four minutes is about 300 m on foot: on a street
+ * of saved places every 100 to 300 m, about every second or third one speaks.
+ */
+const val FOLLOW_UP_GAP_MS = 4 * 60_000L
 
 /** A place alert within [REGION_RADIUS_M] and this long ago means the user is on a walk that was already alerted. */
 const val WALK_SESSION_MS = 30 * 60_000L

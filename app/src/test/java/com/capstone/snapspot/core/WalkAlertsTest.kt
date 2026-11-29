@@ -44,8 +44,8 @@ class WalkAlertsTest {
     }
 
     @Test
-    fun `place alerts on a walk are at least 5 minutes apart`() {
-        assertEquals("follow_gap", followUpReason(NOW - 4 * 60_000, NOW))
-        assertNull(followUpReason(NOW - 5 * 60_000, NOW))
+    fun `place alerts on a walk are at least 4 minutes apart`() {
+        assertEquals("follow_gap", followUpReason(NOW - 3 * 60_000, NOW))
+        assertNull(followUpReason(NOW - 4 * 60_000, NOW))
     }
 }

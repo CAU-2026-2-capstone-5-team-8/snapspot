@@ -38,7 +38,7 @@ class WalkAlertServiceTest {
         AlertService(repo, notifier, bundleName = { "성수동" }, history = history, log = log, dailyCap = { dailyCap }) { now }
 
     @Test
-    fun `walking the street gives the neighborhood alert, then a place alert every 5 minutes or more`() = runTest {
+    fun `walking the street gives the neighborhood alert, then a place alert every 4 minutes or more`() = runTest {
         val repo = Repository(dir)
         val notifier = AlertServiceTest.FakeNotifier()
         val svc = service(repo, notifier)
@@ -46,10 +46,10 @@ class WalkAlertServiceTest {
         // About a minute and a half per place, as on foot.
         val walk = listOf("p1" to 0L, "p2" to 2 * min, "p3" to 4 * min, "p4" to 6 * min, "p5" to 8 * min)
         val sent = walk.map { (id, at) -> now = NOW + at; svc.onPlaceEnter(id) }
-        assertEquals(listOf(true, false, false, true, false), sent)
+        assertEquals(listOf(true, false, true, false, true), sent)
         assertEquals("📍 성수동에 가 볼 곳이 4곳 있어요", notifier.shown[0].first)
-        assertEquals("snapspot://place/p4", notifier.shown[1].third)
-        assertEquals(listOf<String?>("follow_gap", "follow_gap", "follow_gap"), suppressed)
+        assertEquals(listOf("snapspot://place/p3", "snapspot://place/p5"), notifier.shown.drop(1).map { it.third })
+        assertEquals(listOf<String?>("follow_gap", "follow_gap"), suppressed)
     }
 
     @Test
