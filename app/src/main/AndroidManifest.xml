@@ -13,6 +13,8 @@
     <!-- The one-minute step check runs in a short foreground service that keeps the processor awake. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Walk tracking follows the position in a foreground service while the user walks (location/WalkTrackingService.kt). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
 
     <!-- Steps tell a bus jam from a walk; phones without the sensor still install and fall back to speed. -->
     <uses-feature android:name="android.hardware.sensor.stepcounter" android:required="false" />
@@ -144,6 +146,12 @@
             android:name=".geofence.StepCheckService"
             android:exported="false"
             android:foregroundServiceType="shortService" />
+
+        <!-- A position every few seconds while the user walks, so a saved place is told of before it is passed. -->
+        <service
+            android:name=".location.WalkTrackingService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
 
         <!-- Expedited geofence work runs as a foreground service on Android 11 and below. -->
         <service

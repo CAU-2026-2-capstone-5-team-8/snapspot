@@ -10,6 +10,16 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 
 class SettingsCopyTest {
+    @Test
+    fun `walk mode says off, or how many minutes are left`() {
+        val now = 1_000_000_000L
+        assertEquals("꺼짐", walkModeValue(null, now))
+        assertEquals("켜짐 · 120분 남음", walkModeValue(now + 120 * 60_000L, now))
+        assertEquals("켜짐 · 120분 남음", walkModeValue(now + 120 * 60_000L, now - 29_000)) // the screen's clock is behind
+        assertEquals("켜짐 · 45분 남음", walkModeValue(now + 45 * 60_000L + 10_000, now))
+        assertEquals("켜짐 · 1분 남음", walkModeValue(now + 5_000, now))
+    }
+
     private val zone = ZoneId.of("Asia/Seoul")
     private val now = ZonedDateTime.of(2026, 11, 24, 15, 0, 0, 0, zone).toInstant().toEpochMilli()
     private val day = 24L * 3600 * 1000

@@ -46,6 +46,7 @@ import com.kakao.vectormap.KakaoMapSdk
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import okhttp3.OkHttpClient
@@ -110,6 +111,8 @@ class AppContainer(ctx: Context) {
         mutedBrandKeys = { settings.state.value.mutedBrandKeys })
     val geofenceSync = GeofenceSync(ctx, repo, kakao, branchCache, registration, history)
     val location = LocationTracker(ctx)
+    /** When the running walk tracking ends by itself (ms), or null while it is off (location/WalkTrackingService.kt). */
+    val walkTrackingUntil = MutableStateFlow<Long?>(null)
     /**
      * Shared screenshots read in the background that still need the user, by their copy's file URI.
      * Lost with the process; the add screen then reads the copy again.

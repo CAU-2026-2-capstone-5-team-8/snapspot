@@ -101,6 +101,8 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
     val muted by vm.muted.collectAsState()
     val stored by vm.dislikes.collectAsState()
     val device by vm.device.collectAsState()
+    val walkUntil by vm.walkModeUntil.collectAsState()
+    val walkRefused by vm.walkModeRefused.collectAsState()
     val ctx = LocalContext.current
     val now = minuteClock()
     val pause = alertPauseState(settings.alertsPausedUntil, now)
@@ -120,6 +122,7 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
         ) {
             BigTitle(null, "설정", Modifier.padding(start = 4.dp, top = 4.dp, bottom = 8.dp))
             SettingSection("알림 쉬기", pauseValue(pause)) { PauseBody(pause, vm::setPause) }
+            SettingSection(WALK_MODE_TITLE, walkModeValue(walkUntil, now)) { WalkModeBody(walkUntil != null, walkRefused, vm::setWalkMode) }
             SettingSection("같은 지역 알림 간격", "${settings.regionHours}시간", bottom = AFTER_TEXT_BUTTON) {
                 Text(REGION_HOURS_EXPLANATION, style = SnapType.meta)
                 HoursWheel(settings.regionHours, vm::setRegionHours, Modifier.align(Alignment.CenterHorizontally))
@@ -182,6 +185,15 @@ private fun PauseBody(pause: AlertPauseState, onPause: (Long?) -> Unit) {
     } else {
         PrimaryButton("다시 켜기", { onPause(null) }, Modifier.fillMaxWidth())
     }
+}
+
+/** What walk mode does and costs, and the one button that switches it. */
+@Composable
+private fun WalkModeBody(on: Boolean, refused: Boolean, onSet: (Boolean) -> Unit) {
+    Text(WALK_MODE_EXPLANATION, style = SnapType.meta)
+    if (refused && !on) Text(WALK_MODE_REFUSED, style = SnapType.meta.copy(color = SnapColors.danger))
+    if (on) SecondaryButton("끄기", { onSet(false) }, Modifier.fillMaxWidth())
+    else PrimaryButton("켜기", { onSet(true) }, Modifier.fillMaxWidth())
 }
 
 @Composable
