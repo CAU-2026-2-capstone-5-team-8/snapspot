@@ -605,8 +605,14 @@ fun HomeScreen(
                 here = here,
                 now = clock,
                 onDismiss = vm::dismissRoutePlacePicker,
-                onApply = { ids, mealFits ->
-                    vm.applyRoutePlaces(ids, mealFits).also { applied ->
+                gifts = if (source.bundle.id !in couponsOn) emptyList() else {
+                    val placed = routeStops(source).filter { it.placeId == null }
+                    source.brandChoices.map { ch ->
+                        GiftChoice(ch.key, placed.firstOrNull { brandKey(it.brand.orEmpty()) == ch.key }?.name ?: ch.brand, ch.on)
+                    }
+                },
+                onApply = { ids, mealFits, giftsOff ->
+                    vm.applyRoutePlaces(ids, mealFits, giftsOff).also { applied ->
                         if (applied) showMap()
                     }
                 },
