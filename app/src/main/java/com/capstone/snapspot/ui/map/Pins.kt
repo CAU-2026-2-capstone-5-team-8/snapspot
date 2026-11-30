@@ -1,6 +1,8 @@
 package com.capstone.snapspot.ui.map
 
 import androidx.compose.ui.graphics.Color
+import com.capstone.snapspot.core.Coords
+import com.capstone.snapspot.core.distanceMeters
 import com.capstone.snapspot.ui.theme.SnapColors
 
 enum class PinShape { CIRCLE, SQUARE }
@@ -17,6 +19,24 @@ data class PinStyle(
     val icon: PinIcon = PinIcon.NONE, val photo: String? = null, val grey: Boolean = false,
 )
 
+/**
+ * The number each route stop's pin shows, so stops in one building (a CU and a Mega at one address)
+ * do not hide each other: a gifticon stop within `meters` of another stop joins that stop's pin
+ * ("2·3") and gets none of its own (null). A saved place always keeps its pin, so it hosts the group.
+ */
+fun routePinLabels(stops: List<Coords>, isPlace: List<Boolean>, meters: Double = 40.0): List<String?> {
+    val hostOf = IntArray(stops.size) { it }
+    for (i in stops.indices) {
+        if (isPlace[i]) continue
+        // Join a place nearby first (it cannot be hidden), else the earliest stop nearby that keeps its pin.
+        val near = stops.indices.filter { j -> j != i && hostOf[j] == j && distanceMeters(stops[j], stops[i]) < meters && (isPlace[j] || j < i) }
+        hostOf[i] = near.firstOrNull { isPlace[it] } ?: near.firstOrNull() ?: i
+    }
+    return stops.indices.map { i ->
+        if (hostOf[i] != i) null else stops.indices.filter { hostOf[it] == i }.joinToString("·") { "${it + 1}" }
+    }
+}
+
 /** An alert radius circle around a saved place. */
 data class RadiusStyle(val fill: Color, val stroke: Color)
 
@@ -31,8 +51,8 @@ fun brandTone(index: Int): Color = SnapColors.brandTones[index.mod(SnapColors.br
  * their number; coupon stops are white squares.
  */
 fun placePin(p: MapPlace): PinStyle = when {
-    p.number != null && p.couponStop -> PinStyle("${p.number}", brandTone(p.tone), SnapColors.surface, SnapColors.surface, 26, 2f, PinShape.SQUARE)
-    p.number != null -> PinStyle("${p.number}", SnapColors.ink, SnapColors.surface, SnapColors.lime, 28, 2f, PinShape.CIRCLE)
+    p.number != null && p.couponStop -> PinStyle(p.label ?: "${p.number}", brandTone(p.tone), SnapColors.surface, SnapColors.surface, 26, 2f, PinShape.SQUARE)
+    p.number != null -> PinStyle(p.label ?: "${p.number}", SnapColors.ink, SnapColors.surface, SnapColors.lime, 28, 2f, PinShape.CIRCLE)
     else -> PinStyle(
         "", if (p.ended) SnapColors.muted else SnapColors.ink, if (p.near && !p.ended) SnapColors.lime else SnapColors.surface,
         SnapColors.surface, if (p.selected) 42 else 36, if (p.near && !p.ended) 3f else 2f, PinShape.CIRCLE,

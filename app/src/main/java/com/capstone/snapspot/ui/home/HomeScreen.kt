@@ -148,6 +148,7 @@ import com.capstone.snapspot.ui.components.SecondaryButton
 import com.capstone.snapspot.ui.components.Segmented
 import com.capstone.snapspot.ui.components.SheetHandle
 import com.capstone.snapspot.ui.components.Shot
+import com.capstone.snapspot.ui.map.routePinLabels
 import com.capstone.snapspot.ui.map.MapBranch
 import androidx.compose.ui.platform.LocalContext
 import android.widget.Toast
@@ -278,6 +279,8 @@ fun HomeScreen(
     // An open bundle numbers its stops in walking order; coupon stops are the branch the route picked.
     val stops = open?.let { routeStops(it) }.orEmpty()
     val numberOf = stops.mapIndexedNotNull { i, st -> st.placeId?.let { it to i + 1 } }.toMap()
+    // Stops in one building would hide each other's number on the map: a gifticon stop joins the pin next to it ("2·3").
+    val pinLabels = routePinLabels(stops.map { it.at }, stops.map { it.placeId != null })
     // Leaving now: when the course reaches each stop, by the street path's time once TMAP answers.
     val visits = open?.let { o ->
         schedule(clock, legSeconds(o.start, stops.map { it.at }, walks[o.walkKey]?.seconds), stops.map { stayMinutes(it.category, it.placeId == null) })
@@ -290,11 +293,11 @@ fun HomeScreen(
             // Alert circles stay up while the route is still straight lines; once it follows the streets,
             // only the line and numbered stops show, since the circles would clutter it.
             it.id, Coords(it.latitude, it.longitude), if (walked != null) 0.0 else it.radius.toDouble(), it.imageUri, placeEnded(it, now),
-            it.id == selected, numberOf[it.id], near = it.id in near,
+            it.id == selected, numberOf[it.id], near = it.id in near, label = numberOf[it.id]?.let { n -> pinLabels[n - 1] },
         )
     } + stops.mapIndexedNotNull { i, st ->
-        if (st.placeId != null) null
-        else MapPlace("route-$i", st.at, 0.0, null, ended = false, selected = false, number = i + 1, couponStop = true, tone = tones[brandKey(st.brand.orEmpty())] ?: 0)
+        if (st.placeId != null || pinLabels[i] == null) null
+        else MapPlace("route-$i", st.at, 0.0, null, ended = false, selected = false, number = i + 1, couponStop = true, tone = tones[brandKey(st.brand.orEmpty())] ?: 0, label = pinLabels[i])
     }
     val routeLine = if (open == null) emptyList() else walked ?: open.line
     // Gifticon branches: the alert plan's around the user plus what the map looked up where it was looking,

@@ -88,6 +88,8 @@ data class MapPlace(
     val couponStop: Boolean = false,
     /** A coupon stop's brand slot ([brandTone]). */
     val tone: Int = 0,
+    /** What a route pin shows when other stops share it ([routePinLabels], "2·3"); else its number. */
+    val label: String? = null,
 )
 
 /** A registered coupon branch: a small square with a gift icon in its brand's color ([brandTone]), no radius. */
@@ -381,15 +383,19 @@ private const val ME_ID = "me"
 /** Draws a [PinStyle]: ring, then fill inset by the ring width, then the photo, text or icon inside. */
 private fun badge(s: PinStyle, density: Float, face: Typeface, photo: Bitmap? = null): Bitmap {
     val size = (s.sizeDp * density).toInt()
-    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-    val c = Canvas(bmp)
     val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    p.typeface = face
+    p.textSize = size * 0.46f
+    // A shared route pin ("2·3") grows sideways to fit its numbers: a circle becomes a pill.
+    val width = if (s.text.length > 2) maxOf(size, (p.measureText(s.text) + size * 0.6f).toInt()) else size
+    val bmp = Bitmap.createBitmap(width, size, Bitmap.Config.ARGB_8888)
+    val c = Canvas(bmp)
     val half = size / 2f
     fun shape(inset: Float) {
-        if (s.shape == PinShape.CIRCLE) c.drawCircle(half, half, half - inset, p)
+        if (s.shape == PinShape.CIRCLE && width == size) c.drawCircle(half, half, half - inset, p)
         else {
-            val r = (SnapShapes.PIN_CORNER_DP * density - inset).coerceAtLeast(0f)
-            c.drawRoundRect(RectF(inset, inset, size - inset, size - inset), r, r, p)
+            val r = if (s.shape == PinShape.CIRCLE) half - inset else (SnapShapes.PIN_CORNER_DP * density - inset).coerceAtLeast(0f)
+            c.drawRoundRect(RectF(inset, inset, width - inset, size - inset), r, r, p)
         }
     }
     p.color = s.ring.toArgb()
@@ -399,9 +405,7 @@ private fun badge(s: PinStyle, density: Float, face: Typeface, photo: Bitmap? = 
     if (s.text.isNotEmpty()) {
         p.color = s.textColor.toArgb()
         p.textAlign = Paint.Align.CENTER
-        p.typeface = face
-        p.textSize = size * 0.46f
-        c.drawText(s.text, half, half - (p.descent() + p.ascent()) / 2, p)
+        c.drawText(s.text, width / 2f, half - (p.descent() + p.ascent()) / 2, p)
     }
     if (photo != null) {
         val inset = s.ringDp * density

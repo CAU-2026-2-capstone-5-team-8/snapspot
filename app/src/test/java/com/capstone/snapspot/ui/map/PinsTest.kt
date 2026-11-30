@@ -91,4 +91,19 @@ class PinsTest {
         assertEquals(SnapColors.limeDeep, radiusStyle(place(near = true)).stroke.copy(alpha = 1f))
         assertEquals(SnapColors.muted, radiusStyle(place(ended = true, near = true)).stroke.copy(alpha = 1f))
     }
+
+    @Test
+    fun `gifticon stops in one building share a pin and keep every number`() {
+        val cu = Coords(37.5446280, 127.0569723)
+        val mega = Coords(37.5445785, 127.0570051) // same address as the CU, about 6 m away
+        val onion = Coords(37.5450, 127.0575) // about 70 m away: its own pin
+        val starbucks = Coords(37.5431936, 127.0569440)
+        // 1 onion, 2 CU, 3 Mega, 4 Starbucks: the Mega joins the CU's pin.
+        assertEquals(listOf("1", "2·3", null, "4"), routePinLabels(listOf(onion, cu, mega, starbucks), listOf(true, false, false, false)))
+        // A saved place hosts a gifticon stop next to it even when the gifticon comes first.
+        assertEquals(listOf("1·2", null), routePinLabels(listOf(cu, mega), listOf(true, false)).let { listOf(it[0], it[1]) })
+        assertEquals(listOf(null, "1·2"), routePinLabels(listOf(cu, mega), listOf(false, true)))
+        // Two saved places in one building each keep their pin.
+        assertEquals(listOf("1", "2"), routePinLabels(listOf(cu, mega), listOf(true, true)))
+    }
 }
