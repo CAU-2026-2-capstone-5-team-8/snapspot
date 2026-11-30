@@ -1,5 +1,7 @@
 package com.capstone.snapspot.ui.settings
 
+import android.content.Context
+import com.capstone.snapspot.location.WalkTrackingService
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -48,6 +50,20 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     /** Permissions and phone settings change outside the app: read again whenever the screen comes back. */
     fun refreshDevice() {
         _device.value = deviceChecks(readDeviceState(getApplication()))
+    }
+
+    /** When the running walk tracking ends by itself (ms), or null while it is off. */
+    val walkModeUntil: StateFlow<Long?> = c.walkTrackingUntil
+
+    private val _walkModeRefused = MutableStateFlow(false)
+    /** The last try to switch walk mode on did not work (no precise location, or Android did not allow it). */
+    val walkModeRefused: StateFlow<Boolean> = _walkModeRefused.asStateFlow()
+
+    /** Walk mode: a position every few seconds while it is on (location/WalkTrackingService.kt). */
+    fun setWalkMode(on: Boolean) {
+        val ctx: Context = getApplication()
+        if (on) _walkModeRefused.value = !WalkTrackingService.start(ctx, c.history, manual = true)
+        else WalkTrackingService.stop(ctx)
     }
 
     /** Rests alerts until [until] (null = on again); the widgets show it too. */

@@ -1,7 +1,6 @@
 package com.capstone.snapspot.notify
 
 import com.capstone.snapspot.core.AlertRecord
-import com.capstone.snapspot.core.Bundle
 import com.capstone.snapspot.core.alertsPaused
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.DAILY_ALERT_CAP
@@ -11,8 +10,6 @@ import com.capstone.snapspot.core.PLACE_COOLDOWN_MS
 import com.capstone.snapspot.core.REGION_LIMIT_MS
 import com.capstone.snapspot.core.REGION_RADIUS_M
 import com.capstone.snapspot.core.brandCoolingDown
-import com.capstone.snapspot.core.bundleAlertText
-import com.capstone.snapspot.core.bundleOf
 import com.capstone.snapspot.core.brandKey
 import com.capstone.snapspot.core.brandKeyOfRegion
 import com.capstone.snapspot.core.couponAlertText
@@ -20,9 +17,9 @@ import com.capstone.snapspot.core.couponsForBrand
 import com.capstone.snapspot.core.digestLink
 import com.capstone.snapspot.core.digestText
 import com.capstone.snapspot.core.distanceMeters
-import com.capstone.snapspot.core.fallbackBundleName
 import com.capstone.snapspot.core.isActive
 import com.capstone.snapspot.core.isBranchMuted
+import com.capstone.snapspot.core.isBranchRegion
 import com.capstone.snapspot.core.isPlaceUrgent
 import com.capstone.snapspot.core.isMuted
 import com.capstone.snapspot.core.isUrgent
@@ -32,6 +29,8 @@ import com.capstone.snapspot.core.model.Coupon
 import com.capstone.snapspot.core.model.Place
 import com.capstone.snapspot.core.placeAlertText
 import com.capstone.snapspot.core.regionDigest
+import com.capstone.snapspot.core.sameSpotOf
+import com.capstone.snapspot.core.spotAlertText
 import com.capstone.snapspot.core.suppressReason
 import com.capstone.snapspot.core.withoutMuted
 import com.capstone.snapspot.data.AlertLogStore
@@ -46,6 +45,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 /** Acceptance of a post request says nothing about delivery, display or whether a human saw it. */
 enum class PostResult { REQUEST_ACCEPTED, PERMISSION_BLOCKED, CHANNEL_BLOCKED, FAILED }
@@ -53,12 +54,17 @@ interface Notifier {
     fun show(id: Int, title: String, body: String, deepLink: String): PostResult
 }
 
+/**
+ * What a real entry did. `posted`: the alert went out. `suppressedBy`: the reason it was held back ("app_on_screen",
+ * "place_ended_or_cooldown", ...). Neither: the phone refused the post (permission, channel).
+ */
+data class Entered(val posted: Boolean, val suppressedBy: String?)
+
 /** Shared by enter workers and held-alert rechecks: check → post → cooldown is one critical section. */
 class AlertService(
     private val repo: Repository,
     private val notifier: Notifier,
     private val onScreen: () -> Boolean = { false },
-    private val bundleName: (Bundle) -> String = ::fallbackBundleName,
     private val history: EventHistory = EventHistory(),
     private val branchName: (String, String?) -> String? = { _, _ -> null },
     /** Where and when alerts were posted, for the daily cap, minimum gap and region limit; null = no limits. */
@@ -80,11 +86,54 @@ class AlertService(
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = Mutex()
-    private fun suppressed(trace: Trace, reason: String, evidence: LimitEvidence? = null): Boolean {
+
+    /**
+     * Marks a dry run of [onPlaceEnter] / [onBranchEnter]: the same checks in the same order, but nothing is
+     * recorded, posted or stamped. It rides in the coroutine context, so the checks stay in one place.
+     */
+    private class DryRun : AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<DryRun>
+        /** The reason the real run would have recorded, or null when it would have posted. */
+        var blocked: String? = null
+    }
+
+    /**
+     * Why an alert for this region (a place id or a branch region id) could not go out right now: the reason an
+     * entry would record ("brand_cooldown", "daily_cap", "app_on_screen", ...), or null when it would be posted.
+     * Asked before an alert is held for a step check, so that a check which cannot end in an alert is not started.
+     */
+    suspend fun blockedReason(regionId: String): String? {
+        val dry = DryRun()
+        withContext(dry) { if (isBranchRegion(regionId)) onBranchEnter(regionId) else onPlaceEnter(regionId) }
+        return dry.blocked
+    }
+
+    /** Carries the reason a real entry was held back out of [onPlaceEnter] / [onBranchEnter], for [enter]. */
+    private class Report : AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<Report>
+        var suppressedBy: String? = null
+    }
+
+    /**
+     * A real entry that says what became of it, for a caller that tries again later (the walk tracker). The answer
+     * of [blockedReason] can be out of date by the time the entry runs: the app may have opened in between.
+     */
+    suspend fun enter(regionId: String, trace: Trace = Trace()): Entered {
+        val report = Report()
+        val posted = withContext(report) {
+            if (isBranchRegion(regionId)) onBranchEnter(regionId, trace = trace) else onPlaceEnter(regionId, trace = trace)
+        }
+        return Entered(posted, report.suppressedBy)
+    }
+
+    private suspend fun suppressed(trace: Trace, reason: String, evidence: LimitEvidence? = null): Boolean {
+        currentCoroutineContext()[DryRun]?.let { it.blocked = reason; return false }
+        currentCoroutineContext()[Report]?.suppressedBy = reason
         history.record("notification_suppressed", trace, reason, limit = evidence)
         return false
     }
-    private fun post(id: Int, title: String, body: String, link: String, trace: Trace, force: Boolean, evidence: LimitEvidence? = null): Boolean {
+    private suspend fun post(id: Int, title: String, body: String, link: String, trace: Trace, force: Boolean, evidence: LimitEvidence? = null): Boolean {
+        if (currentCoroutineContext()[DryRun] != null) return false
         history.record("notification_request", trace, if (force) "preview" else "geofence", limit = evidence)
         val result = try { notifier.show(id, title, body, link) }
         catch (e: CancellationException) { throw e }
@@ -149,6 +198,12 @@ class AlertService(
         return true
     }
 
+    /**
+     * A saved place's alert, whenever the user walks past it. This app is for not walking past the places one saved, so
+     * each place speaks for itself: no daily cap, gap or region limit (those hold gifticon alerts), only the place's
+     * own cooldown ([PLACE_COOLDOWN_MS]). Places right next to it go out in the same alert and are stamped with it
+     * (core/PlaceAlerts.kt [sameSpotOf]). A preview (`force`) ignores the cooldown and stamps nothing.
+     */
     suspend fun onPlaceEnter(placeId: String, force: Boolean = false, trace: Trace = Trace()): Boolean = lock.withLock {
         val t = trace.copy(regionId = placeId)
         if (!force && alertsPaused(pausedUntil(), clock())) return@withLock suppressed(t, "paused")
@@ -157,45 +212,13 @@ class AlertService(
         val place = all.firstOrNull { it.id == placeId } ?: return@withLock suppressed(t, "unknown_place")
         val muted = if (force) emptySet() else mutedPlaceIds()
         if (isMuted(placeId, muted)) return@withLock suppressed(t, "place_muted")
-        // Muted places neither join a bundle or digest nor get stamped as notified.
-        val places = withoutMuted(all, muted)
         val now = clock()
-        val here = Coords(place.latitude, place.longitude)
-        val bundle = bundleOf(places, placeId, now)
-        if (bundle != null) {
-            if (!force && bundle.places.any { p -> p.lastNotifiedAt?.let { now - it < PLACE_COOLDOWN_MS } == true })
-                return@withLock suppressed(t, "bundle_cooldown")
-            // A neighborhood of saved places is a place alert: it has its own limits, apart from coupon alerts.
-            val limit = if (force) Limit(null) else limited(here, now, emptyList(), bundle.places, place = true)
-            limit.reason?.let { return@withLock suppressed(t, it, limit.evidence) }
-            val (title, body) = bundleAlertText(bundleName(bundle), bundle, placeId, now)
-            if (!post(bundle.id.hashCode(), title, body, "snapspot://bundle/$placeId", t, force, limit.evidence)) return@withLock false
-            if (!force) cooldown {
-                repo.markPlacesNotified(bundle.places.map { it.id }.toSet(), now)
-                record(here, now, limit)
-            }
-            return@withLock true
-        }
         if (!force && suppressReason(place, now) != null) return@withLock suppressed(t, "place_ended_or_cooldown")
-        var limit = Limit(null)
-        if (!force) {
-            // Coupons of nearby brands and saved places around here go out together as one alert.
-            val digest = regionDigest(here, places, repo.coupons.value, nearBrandKeys(here), now)
-            if (digest.size >= 2) {
-                // With a coupon in it, it counts as a coupon alert; places only, as a place alert.
-                val digestLimit = limited(here, now, digest.coupons, digest.places, place = digest.coupons.isEmpty())
-                digestLimit.reason?.let { return@withLock suppressed(t, it, digestLimit.evidence) }
-                return@withLock postDigest(digest, here, now, t, digestLimit)
-            }
-            limit = limited(here, now, emptyList(), listOf(place), place = true)
-            limit.reason?.let { return@withLock suppressed(t, it, limit.evidence) }
-        }
-        val (title, body) = placeAlertText(place, now)
-        if (!post(place.id.hashCode(), title, body, "snapspot://place/${place.id}", t, force, limit.evidence)) return@withLock false
-        if (!force) cooldown {
-            repo.markPlaceNotified(place.id, now)
-            record(here, now, limit)
-        }
+        // A muted place next door neither joins the alert nor gets stamped.
+        val spot = sameSpotOf(withoutMuted(all, muted), place, now, withCooledDown = force)
+        val (title, body) = if (spot.size >= 2) spotAlertText(spot, now) else placeAlertText(place, now)
+        if (!post(place.id.hashCode(), title, body, "snapspot://place/${place.id}", t, force)) return@withLock false
+        if (!force) cooldown { repo.markPlacesNotified(spot.map { it.id }.toSet(), now) }
         true
     }
 
@@ -213,8 +236,9 @@ class AlertService(
         val branch = repo.window.value?.branches?.get(regionId)
         val here = branch?.let { Coords(it.latitude, it.longitude) }
         if (!force && here != null) {
-            // Other brands' coupons and saved places around this branch go out together as one alert.
-            val digest = regionDigest(here, withoutMuted(repo.places.value, mutedPlaceIds()), coupons, nearBrandKeys(here) + key, now)
+            // Other brands' coupons around this branch go out together as one alert. Saved places are left out: each
+            // has an alert of its own when the user walks past it ([onPlaceEnter]).
+            val digest = regionDigest(here, emptyList(), coupons, nearBrandKeys(here) + key, now)
             if (digest.size >= 2) {
                 val digestLimit = limited(here, now, digest.coupons, digest.places, place = digest.coupons.isEmpty())
                 digestLimit.reason?.let { return@withLock suppressed(t, it, digestLimit.evidence) }

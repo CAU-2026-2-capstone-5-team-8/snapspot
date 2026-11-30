@@ -8,7 +8,6 @@ import com.capstone.snapspot.diagnostics.EventHistory
 import com.capstone.snapspot.diagnostics.EventSink
 import com.capstone.snapspot.diagnostics.JsonlEventSink
 import com.capstone.snapspot.geofence.RegistrationStore
-import com.capstone.snapspot.core.fallbackBundleName
 import com.capstone.snapspot.core.clampDailyCap
 import com.capstone.snapspot.core.minGapMs
 import com.capstone.snapspot.core.regionLimitMs
@@ -47,7 +46,9 @@ import com.kakao.vectormap.KakaoMapSdk
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -78,6 +79,8 @@ class AppContainer(ctx: Context) {
     val lastFix = LastFixStore(dir)
     /** Step counter for telling a bus jam from a walk; test doubles replace it. */
     val steps: StepSource = AndroidStepSource(ctx)
+    /** One look at the held alerts at a time, whether the recheck worker or the step check service does it. */
+    val recheckLock = Mutex()
     /** When and where alerts were posted: the daily cap, minimum gap and region limit read it. */
     val alertLog = AlertLogStore(dir)
     /** What the user chose (the first-run explanation, how long a region stays quiet); read by [AlertService] and the screens. */
@@ -91,7 +94,7 @@ class AppContainer(ctx: Context) {
     val suggestionCache = SuggestionCache(dir)
     /** Set by the home screen's lifecycle; read by [AlertService]. */
     @Volatile var onScreen = false
-    val alerts = AlertService(repo, AndroidNotifier(ctx), onScreen = { onScreen }, bundleName = { b -> regionNames.cached(b.center) ?: fallbackBundleName(b) },
+    val alerts = AlertService(repo, AndroidNotifier(ctx), onScreen = { onScreen },
         history = history, branchName = registration::branchName, log = alertLog,
         regionLimitMs = { regionLimitMs(settings.state.value.regionHours) },
         pausedUntil = { settings.state.value.alertsPausedUntil },
@@ -108,6 +111,8 @@ class AppContainer(ctx: Context) {
         mutedBrandKeys = { settings.state.value.mutedBrandKeys })
     val geofenceSync = GeofenceSync(ctx, repo, kakao, branchCache, registration, history)
     val location = LocationTracker(ctx)
+    /** When the running walk tracking ends by itself (ms), or null while it is off (location/WalkTrackingService.kt). */
+    val walkTrackingUntil = MutableStateFlow<Long?>(null)
     /**
      * Shared screenshots read in the background that still need the user, by their copy's file URI.
      * Lost with the process; the add screen then reads the copy again.

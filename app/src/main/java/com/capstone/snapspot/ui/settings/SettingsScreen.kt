@@ -83,13 +83,13 @@ import kotlinx.coroutines.delay
 
 /** What the setting means. The default is not repeated here: each section's reset button says it. */
 internal const val REGION_HOURS_EXPLANATION =
-    "같은 지역(반경 1km)에서 알림을 한 번 보낸 뒤에는, 이 시간 동안 같은 지역의 알림을 다시 보내지 않아요."
+    "같은 지역(반경 1km)에서 기프티콘 알림을 한 번 보낸 뒤에는, 이 시간 동안 그 지역의 기프티콘 알림을 다시 보내지 않아요."
 
 internal const val DAILY_CAP_EXPLANATION =
-    "하루에 보낼 수 있는 알림의 최대 개수예요. 기프티콘 알림과 장소 알림에 각각 적용돼요."
+    "하루에 보낼 수 있는 기프티콘 알림의 최대 개수예요. 저장한 장소는 지나갈 때마다 따로 알려요. 같은 곳은 6시간에 한 번만 알려요."
 
 internal const val GAP_HOURS_EXPLANATION =
-    "같은 종류의 알림 사이에 두는 최소 시간이에요. 같은 지역 알림 간격보다 길게 정하면 이 간격이 먼저 적용돼요."
+    "기프티콘 알림 사이에 두는 최소 시간이에요. 같은 지역 알림 간격보다 길게 정하면 이 간격이 먼저 적용돼요."
 
 /**
  * Settings: resting alerts, the alert limits, what the user switched off or disliked, what the phone allows, and the
@@ -101,6 +101,8 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
     val muted by vm.muted.collectAsState()
     val stored by vm.dislikes.collectAsState()
     val device by vm.device.collectAsState()
+    val walkUntil by vm.walkModeUntil.collectAsState()
+    val walkRefused by vm.walkModeRefused.collectAsState()
     val ctx = LocalContext.current
     val now = minuteClock()
     val pause = alertPauseState(settings.alertsPausedUntil, now)
@@ -120,6 +122,7 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
         ) {
             BigTitle(null, "설정", Modifier.padding(start = 4.dp, top = 4.dp, bottom = 8.dp))
             SettingSection("알림 쉬기", pauseValue(pause)) { PauseBody(pause, vm::setPause) }
+            SettingSection(WALK_MODE_TITLE, walkModeValue(walkUntil, now)) { WalkModeBody(walkUntil != null, walkRefused, vm::setWalkMode) }
             SettingSection("같은 지역 알림 간격", "${settings.regionHours}시간", bottom = AFTER_TEXT_BUTTON) {
                 Text(REGION_HOURS_EXPLANATION, style = SnapType.meta)
                 HoursWheel(settings.regionHours, vm::setRegionHours, Modifier.align(Alignment.CenterHorizontally))
@@ -182,6 +185,15 @@ private fun PauseBody(pause: AlertPauseState, onPause: (Long?) -> Unit) {
     } else {
         PrimaryButton("다시 켜기", { onPause(null) }, Modifier.fillMaxWidth())
     }
+}
+
+/** What walk mode does and costs, and the one button that switches it. */
+@Composable
+private fun WalkModeBody(on: Boolean, refused: Boolean, onSet: (Boolean) -> Unit) {
+    Text(WALK_MODE_EXPLANATION, style = SnapType.meta)
+    if (refused && !on) Text(WALK_MODE_REFUSED, style = SnapType.meta.copy(color = SnapColors.danger))
+    if (on) SecondaryButton("끄기", { onSet(false) }, Modifier.fillMaxWidth())
+    else PrimaryButton("켜기", { onSet(true) }, Modifier.fillMaxWidth())
 }
 
 @Composable

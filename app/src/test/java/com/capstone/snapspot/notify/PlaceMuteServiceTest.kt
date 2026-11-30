@@ -28,7 +28,7 @@ class PlaceMuteServiceTest {
     private var muted: Set<String> = emptySet()
 
     private fun service(repo: Repository, notifier: Notifier) =
-        AlertService(repo, notifier, bundleName = { "성수동" }, history = history, mutedPlaceIds = { muted }) { NOW }
+        AlertService(repo, notifier, history = history, mutedPlaceIds = { muted }) { NOW }
 
     /** Three places within walking distance of each other: a bundle. */
     private suspend fun seongsuBundle(repo: Repository) {
@@ -101,33 +101,32 @@ class PlaceMuteServiceTest {
     }
 
     @Test
-    fun `a bundle with one muted place is no longer a bundle, the rest go out as a region digest`() = runTest {
+    fun `a muted neighbour does not change the alert of the place entered`() = runTest {
         val repo = Repository(dir)
         val notifier = AlertServiceTest.FakeNotifier()
         val svc = service(repo, notifier)
         seongsuBundle(repo)
         muted = setOf("c")
         assertTrue(svc.onPlaceEnter("a"))
-        assertEquals("snapspot://place/a", notifier.shown.single().third)
-        assertFalse(notifier.shown.single().first.contains("가 볼 곳"))
+        assertEquals(Triple("📍 저장해 둔 카페 근처예요", "어니언 성수", "snapspot://place/a"), notifier.shown.single())
+        assertNull(repo.places.value.single { it.id == "c" }.lastNotifiedAt)
     }
 
     @Test
-    fun `a muted place is not stamped when its bundle neighbours alert`() = runTest {
+    fun `entering a place stamps only that place, never a muted one next door`() = runTest {
         val repo = Repository(dir)
         val notifier = AlertServiceTest.FakeNotifier()
         val svc = service(repo, notifier)
         seongsuBundle(repo)
-        repo.upsertPlace(place(id = "d", name = "서울숲", latitude = 37.5458, longitude = 127.0573))
+        repo.upsertPlace(place(id = "d", name = "서울숲", latitude = 37.5452, longitude = 127.0567))
         muted = setOf("d")
-        assertTrue(svc.onPlaceEnter("a"))
-        assertEquals("snapspot://bundle/a", notifier.shown.single().third)
-        assertNull(repo.places.value.single { it.id == "d" }.lastNotifiedAt)
-        assertTrue(repo.places.value.filter { it.id in setOf("a", "b", "c") }.all { it.lastNotifiedAt == NOW })
+        assertTrue(svc.onPlaceEnter("b"))
+        assertEquals(NOW, repo.places.value.single { it.id == "b" }.lastNotifiedAt)
+        assertTrue(repo.places.value.filter { it.id != "b" }.all { it.lastNotifiedAt == null })
     }
 
     @Test
-    fun `entering a muted place of a bundle sends nothing and stamps none of its neighbours`() = runTest {
+    fun `entering a muted place sends nothing and stamps none of its neighbours`() = runTest {
         val repo = Repository(dir)
         val notifier = AlertServiceTest.FakeNotifier()
         val svc = service(repo, notifier)
@@ -140,30 +139,45 @@ class PlaceMuteServiceTest {
     }
 
     @Test
-    fun `with a neighbour muted the other two are no bundle but go out as one region digest, the muted one is untouched`() = runTest {
+    fun `with a neighbour muted the others still get their own alerts, the muted one stays quiet`() = runTest {
         val repo = Repository(dir)
         val notifier = AlertServiceTest.FakeNotifier()
         val svc = service(repo, notifier)
         seongsuBundle(repo)
         muted = setOf("c")
         assertTrue(svc.onPlaceEnter("b"))
-        // Two saved places within 1 km are one region digest (existing rule), linked to the entered place.
-        assertEquals("snapspot://place/b", notifier.shown.single().third)
-        assertFalse(notifier.shown.single().first.contains("가 볼 곳"))
+        assertTrue(svc.onPlaceEnter("a"))
+        assertFalse(svc.onPlaceEnter("c"))
+        assertEquals(listOf("snapspot://place/b", "snapspot://place/a"), notifier.shown.map { it.third })
         assertNull(repo.places.value.single { it.id == "c" }.lastNotifiedAt)
-        assertEquals(NOW, repo.places.value.single { it.id == "a" }.lastNotifiedAt)
-        assertEquals(NOW, repo.places.value.single { it.id == "b" }.lastNotifiedAt)
     }
 
     @Test
-    fun `an unmuted bundle still bundles`() = runTest {
+    fun `a muted place next door is left out of the alert and not stamped`() = runTest {
+        val repo = Repository(dir)
+        val notifier = AlertServiceTest.FakeNotifier()
+        val svc = service(repo, notifier)
+        seongsuBundle(repo)
+        // 10 m from 어니언 성수: at its spot.
+        repo.upsertPlace(place(id = "d", name = "옆 가게", latitude = 37.5446 + 10 / 111_320.0, longitude = 127.0560))
+        muted = setOf("d")
+        assertTrue(svc.onPlaceEnter("a"))
+        assertEquals(Triple("📍 저장해 둔 카페 근처예요", "어니언 성수", "snapspot://place/a"), notifier.shown.single())
+        assertNull(repo.places.value.single { it.id == "d" }.lastNotifiedAt)
+        muted = emptySet()
+        assertTrue(svc.onPlaceEnter("d", force = true))
+        assertEquals("📍 저장해 둔 곳 2곳 근처예요", notifier.shown.last().first) // the preview shows both, a's cooldown or not
+    }
+
+    @Test
+    fun `with nothing muted a place still gets its own alert`() = runTest {
         val repo = Repository(dir)
         val notifier = AlertServiceTest.FakeNotifier()
         val svc = service(repo, notifier)
         seongsuBundle(repo)
         muted = setOf("not-a-place")
         assertTrue(svc.onPlaceEnter("a"))
-        assertEquals("snapspot://bundle/a", notifier.shown.single().third)
+        assertEquals("snapspot://place/a", notifier.shown.single().third)
     }
 
     private suspend fun branchWithSavedPlace(repo: Repository, region: String) {
@@ -173,14 +187,15 @@ class PlaceMuteServiceTest {
     }
 
     @Test
-    fun `a digest lists a saved place nearby that is not muted`() = runTest {
+    fun `a gifticon alert leaves a saved place nearby to its own alert, muted or not`() = runTest {
         val repo = Repository(dir)
         val notifier = AlertServiceTest.FakeNotifier()
         val svc = service(repo, notifier)
         val region = "b|${brandKey("스타벅스")}|1"
         branchWithSavedPlace(repo, region)
         assertTrue(svc.onBranchEnter(region))
-        assertTrue(notifier.shown.single().first.contains("저장한 곳 1곳"))
+        assertEquals("🎟️ 스타벅스 성수점 근처예요", notifier.shown.single().first)
+        assertNull(repo.places.value.single().lastNotifiedAt)
     }
 
     @Test

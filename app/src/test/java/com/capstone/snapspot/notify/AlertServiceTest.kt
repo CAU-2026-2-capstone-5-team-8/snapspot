@@ -109,59 +109,60 @@ class AlertServiceTest {
     }
 
     @Test
-    fun `entering a bundle place sends one bundle alert and quiets the others`() = runTest {
+    fun `each of three places side by side gets its own alert, once`() = runTest {
         val repo = Repository(dir)
         val notifier = FakeNotifier()
-        val svc = AlertService(repo, notifier, bundleName = { "성수동" }) { NOW }
+        val svc = AlertService(repo, notifier) { NOW }
         seongsuBundle(repo)
-        assertTrue(svc.onPlaceEnter("a"))
-        assertEquals(Triple("📍 성수동에 가 볼 곳이 3곳 있어요", "어니언 성수, 로우키 외 1곳", "snapspot://bundle/a"), notifier.shown.single())
-        assertTrue(repo.places.value.filter { it.id in setOf("a", "b", "c") }.all { it.lastNotifiedAt == NOW })
-        assertFalse(svc.onPlaceEnter("b"))
-        assertEquals(1, notifier.shown.size)
+        for (id in listOf("a", "b", "c")) assertTrue(svc.onPlaceEnter(id))
+        assertEquals(listOf("snapspot://place/a", "snapspot://place/b", "snapspot://place/c"), notifier.shown.map { it.third })
+        assertEquals(Triple("📍 저장해 둔 카페 근처예요", "어니언 성수", "snapspot://place/a"), notifier.shown.first())
+        assertFalse(svc.onPlaceEnter("b")) // told of already: its own cooldown
+        assertEquals(3, notifier.shown.size)
     }
 
     @Test
-    fun `a member alerted recently holds the bundle alert back`() = runTest {
+    fun `another place's alert a minute ago does not hold this one back`() = runTest {
         val repo = Repository(dir)
         val notifier = FakeNotifier()
-        val svc = AlertService(repo, notifier, bundleName = { "성수동" }) { NOW }
+        val svc = AlertService(repo, notifier) { NOW }
         seongsuBundle(repo, lastNotifiedC = NOW - 60_000)
-        assertFalse(svc.onPlaceEnter("a"))
-        assertEquals(0, notifier.shown.size)
+        assertTrue(svc.onPlaceEnter("a"))
+        assertFalse(svc.onPlaceEnter("c")) // its own alert was a minute ago
+        assertEquals(1, notifier.shown.size)
     }
 
     @Test
     fun `a place outside any bundle still gets its own alert`() = runTest {
         val repo = Repository(dir)
         val notifier = FakeNotifier()
-        val svc = AlertService(repo, notifier, bundleName = { "성수동" }) { NOW }
+        val svc = AlertService(repo, notifier) { NOW }
         seongsuBundle(repo)
         assertTrue(svc.onPlaceEnter("z"))
         assertEquals("snapspot://place/z", notifier.shown.single().third)
     }
 
     @Test
-    fun `bundle alerts stay quiet on screen`() = runTest {
+    fun `place alerts stay quiet on screen`() = runTest {
         val repo = Repository(dir)
         val notifier = FakeNotifier()
-        val svc = AlertService(repo, notifier, onScreen = { true }, bundleName = { "성수동" }) { NOW }
+        val svc = AlertService(repo, notifier, onScreen = { true }) { NOW }
         seongsuBundle(repo)
         assertFalse(svc.onPlaceEnter("a"))
         assertEquals(0, notifier.shown.size)
     }
 
     @Test
-    fun `forcing a bundle place previews the bundle alert, even on screen and cooling down`() = runTest {
+    fun `forcing a place previews its own alert, even on screen and cooling down`() = runTest {
         val repo = Repository(dir)
         val notifier = FakeNotifier()
-        val svc = AlertService(repo, notifier, onScreen = { true }, bundleName = { "성수동" }) { NOW }
+        val svc = AlertService(repo, notifier, onScreen = { true }) { NOW }
         seongsuBundle(repo, lastNotifiedC = NOW - 60_000)
-        assertTrue(svc.onPlaceEnter("a", force = true))
-        assertEquals("📍 성수동에 가 볼 곳이 3곳 있어요", notifier.shown.single().first)
+        assertTrue(svc.onPlaceEnter("c", force = true))
+        assertEquals("📍 저장해 둔 카페 근처예요", notifier.shown.single().first)
     }
     @Test
-    fun `blocked and failed posts never consume place bundle or brand cooldown`() = runTest {
+    fun `blocked and failed posts never consume a place or brand cooldown`() = runTest {
         for (outcome in listOf(PostResult.PERMISSION_BLOCKED, PostResult.CHANNEL_BLOCKED, PostResult.FAILED)) {
             val repo = Repository(File(dir, outcome.name))
             var result = outcome

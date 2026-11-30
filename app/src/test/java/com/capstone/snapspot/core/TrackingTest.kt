@@ -1,0 +1,302 @@
+package com.capstone.snapspot.core
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class TrackingTest {
+    private val sec = 1_000L
+    private val min = 60_000L
+
+    /** `m` metres north of 어니언 성수. */
+    private fun at(m: Double) = Coords(37.5447 + m / 111_320.0, 127.0582)
+    private fun fix(m: Double, speed: Float? = 1.4f, accuracy: Float? = 10f) = Fix(at(m), speed, accuracyM = accuracy)
+    private fun target(id: String, m: Double, radius: Double = 200.0) = TrackTarget(id, at(m), radius)
+
+    @Test
+    fun `the targets are the places that have not ended and the registered branches`() {
+        val places = listOf(place(id = "p"), place(id = "gone", endDate = "2026-10-01"))
+        val targets = trackTargets(places, mapOf("b|k|1" to at(500.0)), NOW)
+        assertEquals(listOf("p", "b|k|1"), targets.map { it.id })
+        assertEquals(listOf(200.0, BRANCH_RADIUS_M), targets.map { it.radiusM })
+    }
+
+    @Test
+    fun `the step rate needs 30 seconds of readings and looks at the last minute`() {
+        val t0 = NOW
+        assertNull(recentStepRate(emptyList(), t0))
+        assertNull(recentStepRate(listOf(StepSample(t0, 100), StepSample(t0 + 25 * sec, 140)), t0))
+        assertEquals(80f, recentStepRate(listOf(StepSample(t0, 100), StepSample(t0 + 30 * sec, 140)), t0))
+        // 60 steps over the minute before the last reading, whatever came earlier.
+        val samples = listOf(StepSample(t0, 0), StepSample(t0 + 30 * sec, 500), StepSample(t0 + 60 * sec, 520), StepSample(t0 + 90 * sec, 560))
+        assertEquals(60f, recentStepRate(samples, t0))
+    }
+
+    @Test
+    fun `five steps in half a minute of a full minute are not walking`() {
+        val t0 = NOW
+        // A jammed bus: nothing for 30 seconds, then the sensor shaken five times.
+        val jam = listOf(StepSample(t0, 100), StepSample(t0 + 30 * sec, 100), StepSample(t0 + 60 * sec, 105))
+        assertEquals(TrackMotion.WAITING, trackMotion(0.5f, true, recentStepRate(jam, t0)))
+    }
+
+    @Test
+    fun `few steps are only believed from a counter that was on the whole time, many always`() {
+        val t0 = NOW
+        val still = listOf(StepSample(t0, 100), StepSample(t0 + 30 * sec, 101))
+        assertEquals(2f, recentStepRate(still, t0 - sec))
+        assertNull(recentStepRate(still, t0 + 10 * sec)) // switched on after the first reading
+        assertNull(recentStepRate(still, null))
+        val walking = listOf(StepSample(t0, 100), StepSample(t0 + 30 * sec, 150))
+        assertEquals(100f, recentStepRate(walking, null))
+    }
+
+    @Test
+    fun `motion is decided by the rules of an entry and its recheck`() {
+        // No step readings: the speed alone, and an unknown speed is a walker.
+        assertEquals(TrackMotion.WALKING, trackMotion(1.4f, stepsReadable = false, stepsPerMin = null))
+        assertEquals(TrackMotion.WALKING, trackMotion(null, stepsReadable = false, stepsPerMin = null))
+        assertEquals(TrackMotion.VEHICLE, trackMotion(6f, stepsReadable = false, stepsPerMin = null))
+        // With them.
+        assertEquals(TrackMotion.WALKING, trackMotion(1.4f, true, 80f))
+        assertEquals(TrackMotion.WALKING, trackMotion(null, true, 12f))
+        assertEquals(TrackMotion.VEHICLE, trackMotion(6f, true, 0f))
+        assertEquals(TrackMotion.VEHICLE, trackMotion(6f, true, 40f)) // a bus shaking the sensor
+        assertEquals(TrackMotion.WALKING, trackMotion(6f, true, 120f)) // clearly stepping, whatever the fix says
+        assertEquals(TrackMotion.WAITING, trackMotion(0.3f, true, 2f)) // standing, or a traffic jam
+        assertEquals(TrackMotion.WAITING, trackMotion(1.4f, true, null)) // not known yet
+        assertEquals(TrackMotion.VEHICLE, trackMotion(6f, true, null))
+    }
+
+    @Test
+    fun `inside means within the target's own radius, nearest first`() {
+        val targets = listOf(target("far", 150.0), target("near", 20.0), target("out", 201.0), target("small", 60.0, radius = 50.0))
+        assertEquals(listOf("near", "far"), insideTargets(fix(0.0), targets).map { it.id })
+    }
+
+    @Test
+    fun `a fix worse than 50 m is not measured with, one without an accuracy is`() {
+        assertTrue(trackable(fix(0.0, accuracy = 50f)))
+        assertFalse(trackable(fix(0.0, accuracy = 65f)))
+        assertTrue(trackable(fix(0.0, accuracy = null)))
+    }
+
+    private fun pos(atSec: Int, m: Double, accuracy: Float = 10f) = TrackPos(NOW + atSec * sec, at(m), accuracy)
+
+    @Test
+    fun `the speed from the positions needs 30 seconds of them and looks at the last minute`() {
+        assertNull(movedSpeed(emptyList()))
+        assertNull(movedSpeed(listOf(pos(0, 0.0), pos(25, 150.0))))
+        // 180 m in 30 seconds, less the two 10 m error radii: at least 5.3 m/s.
+        assertEquals(5.3f, movedSpeed(listOf(pos(0, 0.0), pos(30, 180.0)))!!, 0.05f)
+        // A ride that ended a minute ago does not count, only the walk since: (84 - 20) m in 60 seconds.
+        val off = listOf(pos(0, 0.0), pos(30, 300.0), pos(60, 342.0), pos(90, 384.0))
+        assertEquals(1.07f, movedSpeed(off)!!, 0.05f)
+    }
+
+    @Test
+    fun `rough positions cannot make a walker look like a vehicle`() {
+        // 42 m walked in 30 seconds and the second position 60 m off: 102 m apart, but each only good to 40 m.
+        val rough = listOf(pos(0, 0.0, accuracy = 40f), pos(30, 102.0, accuracy = 40f))
+        assertFalse(isVehicleSpeed(movedSpeed(rough)))
+        // The same two positions taken as exact would read 3.4 m/s.
+        assertTrue(isVehicleSpeed(movedSpeed(rough.map { it.copy(accuracyM = 0f) })))
+        // Standing still with positions that wander never reads below zero.
+        assertEquals(0f, movedSpeed(listOf(pos(0, 0.0, 30f), pos(40, 25.0, 30f))))
+    }
+
+    /** Rides north from `fromM` at 6 m/s, one position every 5 seconds, the counter shaken `stepsPerMin` times a minute. */
+    private fun ride(s: TrackSession, targets: List<TrackTarget>, fromM: Double, seconds: Int, speed: Float?, stepsPerMin: Int): List<TrackTick> =
+        (0..seconds step 5).map { t -> s.onFix(fix(fromM + 6.0 * t, speed = speed), 1000 + t * stepsPerMin.toLong() / 60, NOW - min, targets, NOW + t * sec) }
+
+    @Test
+    fun `a bus whose positions carry no speed is still a vehicle, however the counter is shaken`() {
+        val s = TrackSession(NOW, manual = true)
+        val ticks = ride(s, listOf(target("shop", 300.0)), fromM = 0.0, seconds = 90, speed = null, stepsPerMin = 40)
+        assertTrue(ticks.all { it.alert.isEmpty() })
+        // Neither the steps nor the distance say anything for the first 30 seconds; from then on both do.
+        assertTrue(ticks.take(6).all { it.motion == TrackMotion.WAITING && it.movedMps == null })
+        assertTrue(ticks.drop(6).all { it.motion == TrackMotion.VEHICLE })
+        assertEquals(1, ticks.count { it.vehicle.isNotEmpty() })
+        // By the steps alone, as it was decided before, this was a walker.
+        assertEquals(TrackMotion.WALKING, trackMotion(null, true, ticks.last().stepsPerMin))
+        assertEquals(0, s.fixesWithSpeed)
+    }
+
+    @Test
+    fun `a bus stopped at a light stays a vehicle while the last minute holds the ride, then the steps decide`() {
+        val s = TrackSession(NOW, manual = true)
+        val targets = listOf(target("shop", 400.0))
+        ride(s, targets, fromM = 0.0, seconds = 40, speed = 6f, stepsPerMin = 40)
+        // Stopped 160 m from the shop: the fix reads 0 m/s, the counter is still shaken.
+        val stopped = (45..90 step 5).map { t -> s.onFix(fix(240.0, speed = 0f), 1000 + t * 40L / 60, NOW - min, targets, NOW + t * sec) }
+        assertTrue(stopped.take(5).all { it.motion == TrackMotion.VEHICLE && it.alert.isEmpty() }) // 25 seconds of standing
+        // What the positions cannot tell: a longer stop (or a jam) with the counter shaken reads as a walker.
+        assertEquals(TrackMotion.WALKING, stopped[5].motion)
+    }
+
+    @Test
+    fun `a walker is never held by the distance, with or without a speed on the fix, even on rough positions`() {
+        for (speed in listOf(1.4f, null)) {
+            val s = TrackSession(NOW, manual = true)
+            val targets = listOf(target("shop", 0.0, radius = 1000.0))
+            // 70 steps a minute; positions good to 40 m that land 30 m ahead of the walker and 30 m behind in turn.
+            val ticks = (0..120 step 5).map { t ->
+                val off = if (t / 5 % 2 == 0) 30.0 else -30.0
+                s.onFix(fix(1.4 * t + off, speed = speed, accuracy = 40f), 1000 + t * 70L / 60, NOW - min, targets, NOW + t * sec)
+            }
+            assertTrue(ticks.none { it.motion == TrackMotion.VEHICLE })
+            assertTrue(ticks.drop(6).all { it.motion == TrackMotion.WALKING && it.alert.isNotEmpty() })
+        }
+    }
+
+    @Test
+    fun `positions on another clock, or out of order, start the distance again`() {
+        val s = TrackSession(NOW, manual = true)
+        fun tick(elapsed: Long?, m: Double, t: Int) = s.onFix(Fix(at(m), null, elapsedMs = elapsed, accuracyM = 10f), null, null, emptyList(), NOW + t * sec)
+        tick(1_000_000, 0.0, 0)
+        assertEquals(5.3f, tick(1_030_000, 180.0, 30).movedMps!!, 0.05f)
+        // The same fix handed over again changes nothing.
+        assertEquals(5.3f, tick(1_030_000, 180.0, 31).movedMps!!, 0.05f)
+        // One without its own time is put on the app's clock: not comparable with the ones before.
+        assertNull(tick(null, 360.0, 60).movedMps)
+        assertNull(tick(null, 500.0, 80).movedMps)
+        assertEquals(1.3f, tick(null, 420.0, 90).movedMps!!, 0.05f) // (60 - 20) m in 30 seconds
+    }
+
+    /** Walks north from `fromM` at 1.4 m/s with 100 steps a minute, one position every 5 seconds. */
+    private fun walk(s: TrackSession, targets: List<TrackTarget>, fromM: Double, seconds: Int, startAt: Long = NOW, steps0: Long = 1000): List<TrackTick> =
+        (0..seconds step 5).map { t -> s.onFix(fix(fromM + 1.4 * t), steps0 + t * 100L / 60, NOW - min, targets, startAt + t * sec) }
+
+    @Test
+    fun `walking into a radius alerts as soon as 30 seconds of steps are known, and enters once`() {
+        val s = TrackSession(NOW, manual = true)
+        val targets = listOf(target("shop", 300.0))
+        val ticks = walk(s, targets, fromM = 0.0, seconds = 120)
+        // 100 m to the boundary: crossed after about 72 seconds, with the step rate long known.
+        val crossed = ticks.indexOfFirst { it.entered.isNotEmpty() }
+        assertEquals(15, crossed) // the position at 75 seconds
+        assertEquals(listOf("shop"), ticks[crossed].alert.map { it.id })
+        assertEquals(TrackMotion.WALKING, ticks[crossed].motion)
+        assertEquals(1, ticks.count { it.entered.isNotEmpty() })
+    }
+
+    @Test
+    fun `started inside a radius, the first 30 seconds wait for the steps`() {
+        val s = TrackSession(NOW, manual = true)
+        val ticks = walk(s, listOf(target("shop", 50.0)), fromM = 0.0, seconds = 40)
+        assertEquals(listOf("shop"), ticks.first().entered.map { it.id })
+        assertTrue(ticks.take(6).all { it.alert.isEmpty() && it.motion == TrackMotion.WAITING }) // 0 to 25 seconds
+        assertEquals(listOf("shop"), ticks[6].alert.map { it.id }) // at 30 seconds
+    }
+
+    @Test
+    fun `a settled target is not alerted again, an open one is offered at every position`() {
+        val s = TrackSession(NOW, manual = true)
+        val targets = listOf(target("shop", 50.0))
+        val first = walk(s, targets, fromM = 0.0, seconds = 40)
+        assertTrue(first.takeLast(3).all { it.alert.isNotEmpty() })
+        s.settle("shop")
+        val later = walk(s, targets, fromM = 56.0, seconds = 20, startAt = NOW + 45 * sec, steps0 = 1075)
+        assertTrue(later.all { it.alert.isEmpty() })
+    }
+
+    @Test
+    fun `a phone without step readings alerts a slow arrival at once and holds a fast one`() {
+        val targets = listOf(target("shop", 50.0))
+        val slow = TrackSession(NOW, manual = true).onFix(fix(0.0, speed = 1.2f), null, null, targets, NOW)
+        assertEquals(listOf("shop"), slow.alert.map { it.id })
+        val fast = TrackSession(NOW, manual = true).onFix(fix(0.0, speed = 8f), null, null, targets, NOW)
+        assertTrue(fast.alert.isEmpty())
+        assertEquals(listOf("shop"), fast.vehicle.map { it.id })
+    }
+
+    @Test
+    fun `riding past is noted once and not alerted, getting off and walking is`() {
+        val s = TrackSession(NOW, manual = true)
+        val targets = listOf(target("shop", 0.0))
+        // On the bus inside the radius for 40 seconds: fast, the counter standing still.
+        val ride = (0..40 step 5).map { t -> s.onFix(fix(-150.0 + 6.0 * t, speed = 6f), 1000, NOW - min, targets, NOW + t * sec) }
+        assertEquals(1, ride.count { it.vehicle.isNotEmpty() })
+        assertTrue(ride.all { it.alert.isEmpty() })
+        // Off the bus 90 m past it, walking on.
+        val walked = walk(s, targets, fromM = 90.0, seconds = 45, startAt = NOW + 45 * sec)
+        // The last minute still holds the ride, in the steps and in the distance covered: 35 seconds of walking later
+        // the positions read under a vehicle's speed, and the steps have long been a walker's.
+        assertTrue(walked.take(7).all { it.alert.isEmpty() && it.motion == TrackMotion.VEHICLE })
+        assertEquals(listOf("shop"), walked[7].alert.map { it.id })
+        assertEquals(TrackMotion.WALKING, walked[7].motion)
+    }
+
+    @Test
+    fun `a fix that is too rough enters and alerts nothing, but its steps count`() {
+        val s = TrackSession(NOW, manual = true)
+        val targets = listOf(target("shop", 0.0))
+        val rough = (0..30 step 5).map { t -> s.onFix(fix(0.0, accuracy = 80f), 1000 + t * 2L, NOW - min, targets, NOW + t * sec) }
+        assertTrue(rough.all { it.entered.isEmpty() && it.alert.isEmpty() && it.nearestM == null })
+        val good = s.onFix(fix(0.0), 1070, NOW - min, targets, NOW + 35 * sec)
+        assertEquals(listOf("shop"), good.entered.map { it.id })
+        assertEquals(listOf("shop"), good.alert.map { it.id })
+    }
+
+    @Test
+    fun `a step read that fails makes the rate unknown, not the last good one`() {
+        val s = TrackSession(NOW, manual = true)
+        val targets = listOf(target("shop", 300.0))
+        // A minute of walking, still 216 m from the shop.
+        assertTrue(walk(s, targets, fromM = 0.0, seconds = 60).all { it.entered.isEmpty() })
+        // Then standing just inside its radius, and the counter cannot be read.
+        val tick = s.onFix(fix(110.0, speed = 0f), null, null, targets, NOW + 65 * sec)
+        assertEquals(listOf("shop"), tick.entered.map { it.id })
+        assertNull(tick.stepsPerMin)
+        assertEquals(TrackMotion.WAITING, tick.motion)
+        assertTrue(tick.alert.isEmpty())
+    }
+
+    @Test
+    fun `a counter that restarts with the phone starts the step window again`() {
+        val s = TrackSession(NOW, manual = true)
+        val targets = listOf(target("shop", 0.0))
+        walk(s, targets, fromM = 0.0, seconds = 40)
+        val after = s.onFix(fix(0.0), 3, NOW + 45 * sec, targets, NOW + 45 * sec)
+        assertNull(after.stepsPerMin)
+        assertEquals(TrackMotion.WAITING, after.motion)
+    }
+
+    @Test
+    fun `a session the user switched on ends only at its time limit`() {
+        val s = TrackSession(NOW, manual = true)
+        s.onFix(fix(0.0), 1000, NOW - min, emptyList(), NOW)
+        assertNull(s.stopReason(NOW + 119 * min))
+        assertEquals("max_time", s.stopReason(NOW + 120 * min))
+    }
+
+    @Test
+    fun `an automatic session ends with nothing near, without steps, or after 30 minutes`() {
+        val far = listOf(target("shop", 5_000.0))
+        val alone = TrackSession(NOW, manual = false)
+        walk(alone, far, fromM = 0.0, seconds = 300)
+        assertEquals("nothing_near", alone.stopReason(NOW + 5 * min))
+
+        val near = listOf(target("shop", 400.0))
+        val standing = TrackSession(NOW, manual = false)
+        (0..300 step 5).forEach { t -> standing.onFix(fix(0.0, speed = 0f), 1000, NOW - min, near, NOW + t * sec) }
+        assertNull(standing.stopReason(NOW + 4 * min))
+        assertEquals("no_steps", standing.stopReason(NOW + 5 * min))
+
+        val busy = TrackSession(NOW, manual = false)
+        (0..1800 step 5).forEach { t -> busy.onFix(fix(0.0), 1000 + t * 2L, NOW - min, near, NOW + t * sec) }
+        assertNull(TrackSession(NOW, manual = false).apply { onFix(fix(0.0), 1000, NOW - min, near, NOW) }.stopReason(NOW + min))
+        assertEquals("max_time", busy.stopReason(NOW + 30 * min))
+    }
+
+    @Test
+    fun `without step readings an automatic session is not ended for missing steps`() {
+        val s = TrackSession(NOW, manual = false)
+        val near = listOf(target("shop", 400.0))
+        (0..600 step 5).forEach { t -> s.onFix(fix(0.0), null, null, near, NOW + t * sec) }
+        assertNull(s.stopReason(NOW + 10 * min))
+    }
+}

@@ -16,6 +16,19 @@ import java.time.temporal.ChronoUnit
 internal const val PAUSE_EXPLANATION =
     "쉬는 동안에는 장소와 기프티콘 알림을 보내지 않아요. 알림 위젯에서도 바꿀 수 있어요."
 
+internal const val WALK_MODE_TITLE = "걷기 모드"
+internal const val WALK_MODE_EXPLANATION =
+    "켜 두면 걷는 동안 위치를 5초마다 확인해서, 저장한 곳에 닿기 전에 알려 드려요. 켜져 있는 동안 알림이 하나 떠 있고 배터리를 더 써요. 2시간 뒤에는 저절로 꺼져요."
+internal const val WALK_MODE_REFUSED = "켜지 못했어요. 아래 휴대폰 상태에서 위치 권한을 확인해 주세요."
+
+/** The 걷기 모드 section's one-line value. `until`: when the running tracking ends by itself (ms), null while it is off. */
+internal fun walkModeValue(until: Long?, now: Long): String {
+    if (until == null) return "꺼짐"
+    // To the nearest minute: the screen's clock ticks every half minute, and "121분" right after switching on reads wrong.
+    val minutes = ((until - now + 30_000) / 60_000).coerceAtLeast(1)
+    return "켜짐 · ${minutes}분 남음"
+}
+
 internal const val MORNING_TITLE = "마감 임박 아침 알림"
 internal const val MORNING_EXPLANATION =
     "매일 오전 ${MORNING_HOUR}시쯤, ${URGENT_DAYS}일 안에 끝나는 기프티콘과 저장한 곳을 한 번에 알려 드려요. 하루 알림 개수에는 들어가지 않아요."

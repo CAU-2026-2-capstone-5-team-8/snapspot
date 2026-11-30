@@ -1,6 +1,8 @@
 /**
  * How often alerts may reach the user (docs/feedback/수정사항.pdf, 알림 피로도). Pure, so tests cover every rule.
- * Walking through a neighborhood should cost one alert, not one per brand, and a busy day a few, not dozens.
+ * Arriving near several brands should cost one alert, not one per brand, and a busy day a few, not dozens. These
+ * limits hold gifticon alerts only: a saved place speaks for itself whenever the user walks past it, held only by its
+ * own cooldown (notify/AlertService.kt onPlaceEnter).
  */
 package com.capstone.snapspot.core
 
