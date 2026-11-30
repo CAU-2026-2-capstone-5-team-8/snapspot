@@ -1,5 +1,6 @@
 package com.capstone.snapspot.ui.add
 
+import com.capstone.snapspot.core.ReadRoute
 import com.capstone.snapspot.core.CONFIDENT
 import com.capstone.snapspot.core.Candidate
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -65,5 +66,13 @@ class AddCopyTest {
         assertEquals("저장하면 이 휴대폰에서도 근처 알림을 받아요. 뺄 곳은 눌러서 빼세요.", importHint(course = false, allSaved = false))
         assertEquals("방문 순서대로 보여 드려요. 모두 이미 저장한 곳이에요.", importHint(course = true, allSaved = true))
         assertEquals("모두 이미 저장한 곳이에요.", importHint(course = false, allSaved = true))
+    }
+
+    @Test
+    fun `the line under a read screenshot says what left the phone`() {
+        assertEquals("휴대폰 안에서만 읽었어요. 밖으로 보낸 건 없어요.", maskNote(true, ReadRoute.LOCAL))
+        assertEquals("검게 가린 사진을 AI로 보냈어요.", maskNote(true, ReadRoute.IMAGE))
+        assertEquals("글자만 AI로 보냈어요.", maskNote(false, ReadRoute.TEXT))
+        assertEquals(null, maskNote(false, null))
     }
 }

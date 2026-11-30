@@ -126,12 +126,50 @@ fun maskBoxes(page: OcrPage, pad: Int = 6): List<Box> {
         val hits = findPii(line.text)
         if (hits.isEmpty()) continue
         var start = 0
+        // Neighbouring hidden words become one bar ("9123 4567 8901" is one black strip, not three).
+        var run: Box? = null
         for (w in line.words) {
             val end = start + w.text.length - 1
-            if (hits.any { it.range.first <= end && start <= it.range.last }) out += w.box
+            if (hits.any { it.range.first <= end && start <= it.range.last }) {
+                run = run?.let { Box(minOf(it.left, w.box.left), minOf(it.top, w.box.top), maxOf(it.right, w.box.right), maxOf(it.bottom, w.box.bottom)) } ?: w.box
+            } else {
+                run?.let { out += it }
+                run = null
+            }
             start = end + 2
         }
+        run?.let { out += it }
     }
     out += page.barcodes.map { it.box }
+    if (page.barcodes.isEmpty()) out += unseenBarcodes(page)
     return out.map { it.padded(pad, page.width, page.height) }
+}
+
+/**
+ * Where a barcode probably is when the scanner found none (it misses some, e.g. on the emulator):
+ * a long number (gift card, order number) with a tall stretch of no text right above it is the
+ * number printed under the bars, so that stretch, a bit wider than the number, is hidden too.
+ */
+fun unseenBarcodes(page: OcrPage): List<Box> {
+    val boxes = page.lines.map { line ->
+        val w = line.words
+        Box(w.minOf { it.box.left }, w.minOf { it.box.top }, w.maxOf { it.box.right }, w.maxOf { it.box.bottom })
+    }
+    val out = mutableListOf<Box>()
+    page.lines.forEachIndexed { i, line ->
+        if (findPii(line.text).none { it.kind == Pii.CODE || it.kind == Pii.CARD }) return@forEachIndexed
+        val num = boxes[i]
+        val lineH = (num.bottom - num.top).coerceAtLeast(1)
+        // The nearest text above the number, anywhere across the page.
+        val above = boxes.filterIndexed { j, b -> j != i && b.bottom <= num.top + lineH / 4 }.maxOfOrNull { it.bottom } ?: 0
+        if (num.top - above < 3 * lineH) return@forEachIndexed
+        val spread = (num.right - num.left) * 3 / 5
+        out += Box(
+            (num.left - spread).coerceAtLeast(0),
+            maxOf(above, num.top - 8 * lineH),
+            (num.right + spread).coerceAtMost(page.width),
+            num.top,
+        )
+    }
+    return out
 }

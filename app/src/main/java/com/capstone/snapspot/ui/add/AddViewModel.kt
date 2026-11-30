@@ -217,7 +217,7 @@ class AddViewModel(app: Application) : AndroidViewModel(app) {
                 return
             }
             val ex = outcome.extracted
-            updateAt(batch, i) { it.filledFrom(ex, outcome.barcode).copy(stage = Stage.LOCATING, imageUri = shot.fileUri) }
+            updateAt(batch, i) { it.filledFrom(ex, outcome.barcode).copy(stage = Stage.LOCATING, imageUri = shot.fileUri, maskedUri = outcome.maskedUri, route = outcome.route) }
             if (ex.kind == "coupon") {
                 val branches = previewBranches(ex.brand)
                 updateAt(batch, i) { it.copy(branches = branches, stage = Stage.READY) }

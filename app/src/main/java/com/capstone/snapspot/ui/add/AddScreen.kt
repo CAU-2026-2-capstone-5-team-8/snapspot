@@ -56,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.capstone.snapspot.core.ReadRoute
 import com.capstone.snapspot.core.CONFIDENT
 import com.capstone.snapspot.core.Candidate
 import com.capstone.snapspot.core.Coords
@@ -171,7 +172,7 @@ fun AddScreen(
                 )
                 // Found by name: no photo to show, and nothing a gifticon could be read from.
                 if (d.hasPhoto) {
-                    WideShot(d.imageUri, if (isCoupon) null else matchLabel(d.matched, d.coords != null), whole = isCoupon)
+                    WideShot(d.imageUri, if (isCoupon) null else matchLabel(d.matched, d.coords != null), whole = isCoupon, maskedUri = d.maskedUri, route = d.route)
                     Segmented(listOf("place", "coupon"), d.kind, vm::setKind, { if (it == "place") "가 볼 장소" else "기프티콘" })
                 }
                 if (isCoupon) CouponForm(vm, d) else PlaceForm(vm, d)
@@ -240,11 +241,23 @@ fun AddScreen(
 
 /** The screenshot across the screen, with how its place was found on a white chip. */
 @Composable
-private fun WideShot(uri: String?, label: String?, whole: Boolean) {
+private fun WideShot(uri: String?, label: String?, whole: Boolean, maskedUri: String? = null, route: ReadRoute? = null) {
+    // What was hidden before reading is shown painted black; a tap on the chip shows the original.
+    var original by remember(maskedUri) { mutableStateOf(false) }
+    val showMasked = maskedUri != null && !original
+    Column(Modifier.fillMaxWidth()) {
     // The screenshot's picture in full (a post's photo, a poster), not a fixed-height slice of its middle.
     Box(Modifier.fillMaxWidth().clip(SnapShapes.card)) {
         // A gifticon is shown whole (product, name, expiry, barcode), scaled down to fit.
-        PhotoShot(uri, minHeight = 160.dp, maxHeight = 340.dp, whole = whole)
+        PhotoShot(if (showMasked) maskedUri else uri, minHeight = 160.dp, maxHeight = 340.dp, whole = whole)
+        if (maskedUri != null) {
+            Text(
+                if (showMasked) "원본 보기" else "가린 모습 보기",
+                style = SnapType.meta.copy(fontWeight = FontWeight.Bold, color = SnapColors.ink),
+                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp).clip(SnapShapes.small)
+                    .background(SnapColors.surface).clickable { original = !original }.padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
         label?.let {
             Text(
                 it,
@@ -253,6 +266,8 @@ private fun WideShot(uri: String?, label: String?, whole: Boolean) {
                     .background(SnapColors.surface).padding(horizontal = 8.dp, vertical = 5.dp),
             )
         }
+    }
+    maskNote(maskedUri != null, route)?.let { Text(it, style = SnapType.meta, modifier = Modifier.padding(top = 6.dp, start = 2.dp)) }
     }
 }
 
