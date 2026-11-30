@@ -99,9 +99,16 @@ class RedactTest {
     }
 
     @Test
-    fun `a number split across words masks every word it spans`() {
+    fun `a number split across words is masked as one bar over every word it spans`() {
         val page = OcrPage(width = 400, height = 50, lines = listOf(ocrLine("9123 4567 8901")))
-        assertEquals(3, maskBoxes(page, pad = 0).size)
+        val words = page.lines.single().words
+        assertEquals(listOf(Box(words.first().box.left, words.first().box.top, words.last().box.right, words.last().box.bottom)), maskBoxes(page, pad = 0))
+    }
+
+    @Test
+    fun `hidden words with a kept word between them stay two bars`() {
+        val page = OcrPage(width = 600, height = 50, lines = listOf(ocrLine("010-1234-5678 또는 hello@gmail.com")))
+        assertEquals(2, maskBoxes(page, pad = 0).size)
     }
 
     @Test
@@ -112,5 +119,25 @@ class RedactTest {
         )
         assertEquals(listOf(Box(0, 0, 55, 15), Box(85, 85, 100, 100)), maskBoxes(page, pad = 5))
         assertEquals(2, piiCount(page))
+    }
+
+    @Test
+    fun `a long number under a tall empty stretch hides the barcode the scanner missed`() {
+        // Product name at y 0..20, nothing until the number at y 300..320: the bars are in between.
+        val page = OcrPage(width = 400, height = 500, lines = listOf(ocrLine("아메리카노"), ocrLine("9123 4567 8901", top = 300)))
+        val bars = unseenBarcodes(page)
+        assertEquals(1, bars.size)
+        assertEquals(Box(0, 140, 224, 300), bars.single())
+    }
+
+    @Test
+    fun `a long number right under other text, or a barcode already found, adds no guess`() {
+        val tight = OcrPage(width = 400, height = 500, lines = listOf(ocrLine("사용처 전국 매장", top = 260), ocrLine("주문번호 2610 0412 7731", top = 300)))
+        assertEquals(emptyList<Box>(), unseenBarcodes(tight))
+        val found = OcrPage(
+            width = 400, height = 500, lines = listOf(ocrLine("9123 4567 8901", top = 300)),
+            barcodes = listOf(Barcode(Box(0, 100, 300, 280), "912345678901")),
+        )
+        assertEquals(2, maskBoxes(found, pad = 0).size) // the number and the found barcode, no guessed one
     }
 }

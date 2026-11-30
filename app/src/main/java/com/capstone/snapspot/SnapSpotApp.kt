@@ -71,7 +71,7 @@ class AppContainer(ctx: Context) {
         base = BuildConfig.GEMINI_BASE, embedUrl = BuildConfig.GEMINI_EMBED_URL,
     )
     /** Reads screenshots on the device first and hides personal information before Gemini sees any of it. */
-    val reader = ShotReader(gemini)
+    val reader = ShotReader(gemini, maskDir = java.io.File(ctx.cacheDir, "masked"))
     val branchCache = FileBranchCache(dir)
     val pending = PendingStore(dir)
     /** Where the last geofence event was, so an event without a speed gets an average speed from the one before. */

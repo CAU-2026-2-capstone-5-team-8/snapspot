@@ -3,6 +3,7 @@ package com.capstone.snapspot.ui.add
 
 import com.capstone.snapspot.core.Candidate
 import com.capstone.snapspot.core.Coords
+import com.capstone.snapspot.core.ReadRoute
 import com.capstone.snapspot.core.Extract
 import com.capstone.snapspot.core.KakaoApi
 import com.capstone.snapspot.core.CourseTimes
@@ -52,6 +53,10 @@ data class Draft(
     val barcode: String? = null,
     /** Places received through a QR code or a link, confirmed together; null for everything else. */
     val shared: SharedImport? = null,
+    /** The screenshot with personal information painted black (made on the phone); null when nothing was hidden. */
+    val maskedUri: String? = null,
+    /** How the screenshot was read, for the line under the masked picture; null until read. */
+    val route: ReadRoute? = null,
 ) {
     val hasPhoto: Boolean get() = imageUri.isNotEmpty()
 }

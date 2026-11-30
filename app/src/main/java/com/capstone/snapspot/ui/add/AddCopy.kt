@@ -1,5 +1,6 @@
 package com.capstone.snapspot.ui.add
 
+import com.capstone.snapspot.core.ReadRoute
 import com.capstone.snapspot.core.CONFIDENT
 import com.capstone.snapspot.core.Candidate
 import com.capstone.snapspot.core.CourseTimes
@@ -77,4 +78,12 @@ fun readErrorMessage(e: Throwable): String = when (e) {
     is UnknownHostException, is ConnectException -> "인터넷 연결을 확인해 주세요."
     is InterruptedIOException -> "응답이 너무 늦어요. 잠시 뒤 다시 해 보거나 직접 입력해 주세요."
     else -> "잠시 뒤 다시 해 보거나 직접 입력해 주세요."
+}
+
+/** The line under a read screenshot: what left the phone. Null when there is nothing to say. */
+fun maskNote(hidden: Boolean, route: ReadRoute?): String? = when (route) {
+    ReadRoute.LOCAL -> "휴대폰 안에서만 읽었어요. 밖으로 보낸 건 없어요."
+    ReadRoute.TEXT -> if (hidden) "검게 가린 번호는 빼고 글자만 AI로 보냈어요." else "글자만 AI로 보냈어요."
+    ReadRoute.IMAGE -> if (hidden) "검게 가린 사진을 AI로 보냈어요." else "사진을 AI로 보냈어요."
+    else -> null
 }

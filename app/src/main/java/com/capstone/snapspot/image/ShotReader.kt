@@ -28,6 +28,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
 
 /** The on-device step failed, so the screenshot was not sent anywhere. */
@@ -41,6 +42,8 @@ data class ReadOutcome(
     val extracted: Extracted, val route: ReadRoute, val masked: Int, val barcode: String? = null,
     /** Set when the picture is a SnapSpot QR code of shared places; [extracted] is then empty. */
     val share: ShareRead? = null,
+    /** The screenshot with what was hidden painted black, saved on the phone to show on the confirm screen; null when nothing was hidden. */
+    val maskedUri: String? = null,
 )
 
 private val NOTHING = Extracted(
@@ -55,7 +58,7 @@ private val NOTHING = Extracted(
  *    Gemini, and the masked image only when the text is not enough.
  * If the on-device step fails, nothing is sent (fail closed).
  */
-class ShotReader(private val gemini: GeminiClient) {
+class ShotReader(private val gemini: GeminiClient, private val maskDir: File? = null) {
     private val text by lazy { TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build()) }
     private val barcodes by lazy { BarcodeScanning.getClient() }
 
@@ -72,17 +75,39 @@ class ShotReader(private val gemini: GeminiClient) {
             throw RedactionFailed(e)
         }
         val plan = planRead(page)
+        if (plan.route == ReadRoute.SHARE) return ReadOutcome(NOTHING, ReadRoute.SHARE, plan.masked, share = plan.share)
+        val boxes = maskBoxes(page)
+        val shown = if (boxes.isEmpty()) null else withContext(Dispatchers.IO) { saveMasked(bitmap, boxes, shot.fileUri) }
         when (plan.route) {
-            ReadRoute.SHARE -> return ReadOutcome(NOTHING, ReadRoute.SHARE, plan.masked, share = plan.share)
-            ReadRoute.LOCAL -> return ReadOutcome(plan.local!!, ReadRoute.LOCAL, plan.masked, plan.barcode)
+            ReadRoute.LOCAL -> return ReadOutcome(plan.local!!, ReadRoute.LOCAL, plan.masked, plan.barcode, maskedUri = shown)
             ReadRoute.TEXT -> {
                 val ex = gemini.extractText(plan.text)
-                if (!needsImage(ex)) return ReadOutcome(ex, ReadRoute.TEXT, plan.masked, plan.barcode)
+                if (!needsImage(ex)) return ReadOutcome(ex, ReadRoute.TEXT, plan.masked, plan.barcode, maskedUri = shown)
             }
-            ReadRoute.IMAGE -> Unit
+            else -> Unit
         }
-        val masked = withContext(Dispatchers.Default) { maskedJpeg(bitmap, maskBoxes(page)) }
-        return ReadOutcome(gemini.extract(masked), ReadRoute.IMAGE, plan.masked, plan.barcode)
+        val masked = withContext(Dispatchers.Default) { maskedJpeg(bitmap, boxes) }
+        return ReadOutcome(gemini.extract(masked), ReadRoute.IMAGE, plan.masked, plan.barcode, maskedUri = shown)
+    }
+
+    /** Writes the masked picture next to the others in [maskDir]; null if there is nowhere to write or it fails. */
+    private fun saveMasked(src: Bitmap, boxes: List<Box>, fileUri: String): String? = runCatching {
+        val dir = maskDir ?: return null
+        dir.mkdirs()
+        val name = (Uri.parse(fileUri).lastPathSegment ?: "shot").substringBeforeLast('.') + "-masked.jpg"
+        val file = File(dir, name)
+        val copy = paintBoxes(src, boxes)
+        file.outputStream().use { copy.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+        copy.recycle()
+        Uri.fromFile(file).toString()
+    }.getOrNull()
+
+    private fun paintBoxes(src: Bitmap, boxes: List<Box>): Bitmap {
+        val copy = src.copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = Canvas(copy)
+        val paint = Paint().apply { color = Color.BLACK; style = Paint.Style.FILL }
+        for (b in boxes) canvas.drawRect(Rect(b.left, b.top, b.right, b.bottom), paint)
+        return copy
     }
 
     private suspend fun scan(bitmap: Bitmap): OcrPage {
@@ -98,10 +123,7 @@ class ShotReader(private val gemini: GeminiClient) {
     }
 
     private fun maskedJpeg(src: Bitmap, boxes: List<Box>): String {
-        val copy = src.copy(Bitmap.Config.ARGB_8888, true)
-        val canvas = Canvas(copy)
-        val paint = Paint().apply { color = Color.BLACK; style = Paint.Style.FILL }
-        for (b in boxes) canvas.drawRect(Rect(b.left, b.top, b.right, b.bottom), paint)
+        val copy = paintBoxes(src, boxes)
         val bytes = ByteArrayOutputStream().use { out ->
             copy.compress(Bitmap.CompressFormat.JPEG, 80, out)
             out.toByteArray()
