@@ -500,7 +500,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Editing affects this course only; the source bundle still drives neighborhood alerts. */
-    fun applyRoutePlaces(ids: List<String>, mealFits: List<MealFit> = emptyList()): Boolean {
+    fun applyRoutePlaces(ids: List<String>, mealFits: List<MealFit> = emptyList(), giftsOff: Set<String>? = null): Boolean {
         val request = _routePicker.value ?: return false
         val source = bundles.value.firstOrNull { it.bundle.id == request.bundleId }?.bundle ?: return false
         val places = selectedRoutePlaces(c.repo.places.value, ids.toSet(), System.currentTimeMillis())
@@ -508,6 +508,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         val selected = places.map { it.id }.toSet()
         val order = ids.distinct().filter { it in selected }
         _routeSelection.value = RouteSelection(source.id, selected, order, mealFits.filter { it.placeId in selected })
+        // The gifticon brands the picker left out of this course, like the chips under its switch.
+        giftsOff?.let { _brandsLeft.value = _brandsLeft.value + (source.id to it) }
         _following.value = false
         _selected.value = null
         _openBundle.value = source.id

@@ -1,5 +1,7 @@
 package com.capstone.snapspot.ui.home
 
+import com.capstone.snapspot.R
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -87,13 +89,20 @@ private val MealFitsSaver = listSaver<List<MealFit>, String>(
     restore = { saved -> saved.chunked(2).map { (placeId, meal) -> MealFit(placeId, meal) } },
 )
 
+/** A gifticon brand of the course in the picker: the branch the course stops at (the brand while none is placed), on unless left out. */
+data class GiftChoice(val key: String, val name: String, val on: Boolean)
+
 /** Selection and drag order are drafts until confirmed; dismissing preserves the previous course. */
 @Composable
 internal fun RoutePlacePicker(
     requestId: Long, places: List<Place>, originalIds: Set<String>, initialIds: Set<String>,
     initialOrderedPlaceIds: List<String>, initialMealFits: List<MealFit>, here: Coords?, now: Long,
-    onDismiss: () -> Unit, onApply: (List<String>, List<MealFit>) -> Boolean,
+    onDismiss: () -> Unit, onApply: (List<String>, List<MealFit>, Set<String>) -> Boolean,
+    /** The course's gifticon brands when it takes gifticon stops; empty otherwise. */
+    gifts: List<GiftChoice> = emptyList(),
 ) {
+    // The brands left out of the course: a draft like the places, applied with them.
+    var giftsOff by rememberSaveable(requestId) { mutableStateOf(gifts.filterNot { it.on }.map { it.key }) }
     val available = remember(places, originalIds, now / 60_000L) {
         places.filterNot { placeEnded(it, now) }.distinctBy { it.id }
             .sortedWith(compareBy<Place> { it.id !in originalIds }.thenBy { it.name }.thenBy { it.id })
@@ -170,7 +179,7 @@ internal fun RoutePlacePicker(
                 horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconTap(Icons.AutoMirrored.Filled.ArrowBack, "갈 곳 선택 닫기", onDismiss)
-                TextButton(onClick = { chosen = originalIds.sorted(); userOrdered = false; sortRequest++; error = null }) {
+                TextButton(onClick = { chosen = originalIds.sorted(); giftsOff = emptyList(); userOrdered = false; sortRequest++; error = null }) {
                     Text("초기화", style = SnapType.label.copy(color = SnapColors.ink2))
                 }
             }
@@ -233,6 +242,19 @@ internal fun RoutePlacePicker(
                             },
                         )
                     }
+                    if (gifts.isNotEmpty()) {
+                        item(key = "gift-header") {
+                            Column(Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("기프티콘 지점", style = SnapType.label)
+                                Text("동선에 맞는 순서에 넣어 드려요. 체크를 풀면 이 코스에서 빠져요.", style = SnapType.meta)
+                            }
+                        }
+                        items(gifts, key = { "gift-${it.key}" }) { g ->
+                            GiftChoiceRow(g.name, on = g.key !in giftsOff, onToggle = {
+                                giftsOff = if (g.key in giftsOff) giftsOff - g.key else giftsOff + g.key
+                            }, modifier = Modifier.animateItem())
+                        }
+                    }
                     if (excluded.isNotEmpty()) item(key = "other-places-header") {
                         Text("저장한 다른 장소", style = SnapType.label, modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp))
                     }
@@ -241,10 +263,10 @@ internal fun RoutePlacePicker(
                     }
                 }
                 error?.let { Text(it, style = SnapType.meta.copy(color = SnapColors.danger), modifier = Modifier.padding(start = 4.dp)) }
-                Text("기프티콘 지점은 이 순서 사이에 자동으로 넣어 드려요.", style = SnapType.meta, modifier = Modifier.padding(start = 4.dp))
+                if (gifts.isEmpty()) Text("기프티콘 지점은 이 순서 사이에 자동으로 넣어 드려요.", style = SnapType.meta, modifier = Modifier.padding(start = 4.dp))
                 PrimaryButton(
                     "선택한 ${selected.size}곳으로 코스 만들기",
-                    onClick = { if (!onApply(orderedIds, mealFits)) error = "장소 목록이 바뀌었어요. ${MIN_ROUTE_PLACES}곳 이상 다시 골라 주세요." },
+                    onClick = { if (!onApply(orderedIds, mealFits, giftsOff.toSet())) error = "장소 목록이 바뀌었어요. ${MIN_ROUTE_PLACES}곳 이상 다시 골라 주세요." },
                     enabled = selected.size >= MIN_ROUTE_PLACES, busy = sorting,
                     modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                 )
@@ -273,5 +295,26 @@ private fun RouteChoiceRow(place: Place, number: Int?, onToggle: () -> Unit, mod
             }
         }
         handle?.invoke()
+    }
+}
+
+/** A gifticon brand's row: checked = the course stops at one of its branches. */
+@Composable
+private fun GiftChoiceRow(name: String, on: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.fillMaxWidth().clip(SnapShapes.card).background(SnapColors.surface)
+            .toggleable(value = on, role = Role.Checkbox, onValueChange = { onToggle() })
+            .semantics { stateDescription = if (on) "코스에 넣음" else "코스에서 제외" }
+            .padding(horizontal = SnapSpace.card, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CheckMark(on = on)
+        Box(Modifier.size(40.dp).clip(SnapShapes.small).background(SnapColors.bg), contentAlignment = Alignment.Center) {
+            Icon(painterResource(R.drawable.ic_w_gift_box), contentDescription = null, tint = SnapColors.ink2, modifier = Modifier.size(20.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(name, style = SnapType.title.copy(fontSize = 15.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("기프티콘", style = SnapType.meta, maxLines = 1)
+        }
     }
 }
