@@ -38,6 +38,13 @@ const val TRACK_STEP_WINDOW_MS = 60_000L
 /** Step readings older than this are dropped. */
 const val TRACK_STEP_KEEP_MS = 90_000L
 
+/**
+ * The speed is also worked out from how far the positions moved, over the last minute like the steps: a fix often
+ * carries no speed of its own (on the phone, 4 of 137 geofence positions did), and without one a bus shaking the
+ * step counter reads as a walker. From [AVG_SPEED_MIN_MS] of positions on.
+ */
+const val TRACK_SPEED_WINDOW_MS = 60_000L
+
 /** Something the tracker watches: a saved place (its id) or a registered branch (its region id). */
 data class TrackTarget(val id: String, val at: Coords, val radiusM: Double)
 
@@ -64,10 +71,30 @@ fun recentStepRate(samples: List<StepSample>, countingSinceMs: Long?): Float? {
     return stepRate(base.count, base.atMs, last.count, last.atMs, countingSinceMs)
 }
 
+/** A position the tracker measured with: when (ms, a clock that only runs forward), where, and its error radius (m). */
+data class TrackPos(val atMs: Long, val at: Coords, val accuracyM: Float)
+
+/**
+ * The speed (m/s) the positions show over the last [TRACK_SPEED_WINDOW_MS] before the newest one: the straight
+ * distance between the oldest of them and the newest, over the time between. Null under [AVG_SPEED_MIN_MS] of them.
+ *
+ * It is the speed the user moved at *at least*: both error radii are taken off the distance first. So rough positions
+ * can hide a slow vehicle, but cannot make a walker look like one, and a walker's alert never waits for this.
+ */
+fun movedSpeed(samples: List<TrackPos>): Float? {
+    val last = samples.lastOrNull() ?: return null
+    val base = samples.first { last.atMs - it.atMs <= TRACK_SPEED_WINDOW_MS }
+    val dt = last.atMs - base.atMs
+    if (dt < AVG_SPEED_MIN_MS) return null
+    val sure = (distanceMeters(base.at, last.at) - base.accuracyM - last.accuracyM).coerceAtLeast(0.0)
+    return (sure / (dt / 1000.0)).toFloat()
+}
+
 enum class TrackMotion { WALKING, VEHICLE, WAITING }
 
 /**
- * The same rules as an entry and its recheck (core/Pending.kt), decided at once. `speed`: the fix's own (m/s) or null.
+ * The same rules as an entry and its recheck (core/Pending.kt), decided at once. `speed` (m/s): the faster of the
+ * fix's own and [movedSpeed], or null when neither is known.
  * `stepsReadable`: the phone gives step readings. `stepsPerMin`: [recentStepRate], null while it cannot be told yet.
  *
  * Without step readings the speed decides alone, and an unknown speed counts as walking. With them: clearly stepping
@@ -93,10 +120,12 @@ fun insideTargets(fix: Fix, targets: List<TrackTarget>): List<TrackTarget> =
  * What one position means for the session. `entered`: targets the user is inside of for the first time in this
  * session (the moment the boundary was crossed, for the diagnostic record). `alert`: targets inside whose alert
  * should be tried now. `vehicle`: targets passed in a vehicle, named once each. `nearestM`: to the nearest target.
+ * `movedMps`: [movedSpeed] at this position, for the diagnostic record.
  */
 data class TrackTick(
     val motion: TrackMotion,
     val stepsPerMin: Float?,
+    val movedMps: Float?,
     val entered: List<TrackTarget>,
     val alert: List<TrackTarget>,
     val vehicle: List<TrackTarget>,
@@ -113,12 +142,15 @@ class TrackSession(private val startedAt: Long, private val manual: Boolean) {
     private val settled = HashSet<String>()
     private val vehicleNoted = HashSet<String>()
     private val samples = ArrayDeque<StepSample>()
+    private val positions = ArrayDeque<TrackPos>()
     private var lastNearAt = startedAt
     private var lastStepAt = startedAt
     private var stepsReadable = false
 
-    /** Positions taken so far, for the diagnostic record. */
+    /** Positions taken so far, and how many of them carried a speed of their own, for the diagnostic record. */
     var fixes = 0
+        private set
+    var fixesWithSpeed = 0
         private set
 
     /**
@@ -128,6 +160,7 @@ class TrackSession(private val startedAt: Long, private val manual: Boolean) {
      */
     fun onFix(fix: Fix, stepCount: Long?, countingSinceMs: Long?, targets: List<TrackTarget>, now: Long): TrackTick {
         fixes++
+        if (fix.speed != null) fixesWithSpeed++
         if (stepCount != null) {
             val before = samples.lastOrNull()
             // A counter that went down restarted with the phone: what came before says nothing about it.
@@ -140,8 +173,11 @@ class TrackSession(private val startedAt: Long, private val manual: Boolean) {
         // A read that failed says nothing about the steps now: the rate of the last good readings is not carried over,
         // or someone who walked and then stood still would count as walking for as long as the readings fail.
         val rate = if (stepCount != null) recentStepRate(samples, countingSinceMs) else null
-        val motion = trackMotion(fix.speed, stepsReadable, stepsPerMin = rate)
-        if (!trackable(fix)) return TrackTick(motion, rate, emptyList(), emptyList(), emptyList(), null)
+        // A fix too rough to measure with says nothing about how far the user moved either.
+        val moved = if (trackable(fix)) moved(fix, now) else null
+        // Either speed says "vehicle": the fix's own often is not there, and reads 0 while a bus waits at a light.
+        val motion = trackMotion(listOfNotNull(fix.speed, moved).maxOrNull(), stepsReadable, stepsPerMin = rate)
+        if (!trackable(fix)) return TrackTick(motion, rate, moved, emptyList(), emptyList(), emptyList(), null)
 
         val nearest = targets.minOfOrNull { distanceMeters(fix.at, it.at) }
         if (nearest != null && nearest <= TRACK_NEAR_M) lastNearAt = now
@@ -149,11 +185,25 @@ class TrackSession(private val startedAt: Long, private val manual: Boolean) {
         val entered = inside.filter { seen.add(it.id) }
         val open = inside.filter { it.id !in settled }
         return TrackTick(
-            motion, rate, entered,
+            motion, rate, moved, entered,
             alert = if (motion == TrackMotion.WALKING) open else emptyList(),
             vehicle = if (motion == TrackMotion.VEHICLE) open.filter { vehicleNoted.add(it.id) } else emptyList(),
             nearestM = nearest,
         )
+    }
+
+    /** Keeps `fix` with the positions of the last [TRACK_SPEED_WINDOW_MS] and gives their [movedSpeed]. */
+    private fun moved(fix: Fix, now: Long): Float? {
+        // The fix's own clock where it has one (a position can reach the app seconds after it was taken).
+        val at = fix.elapsedMs ?: now
+        val last = positions.lastOrNull()
+        // The same fix handed over twice adds nothing.
+        if (last != null && at == last.atMs) return movedSpeed(positions)
+        // Out of order, or on another clock than the last one: what is kept cannot be compared with it.
+        if (last != null && (at < last.atMs || at - last.atMs > TRACK_SPEED_WINDOW_MS)) positions.clear()
+        positions.addLast(TrackPos(at, fix.at, fix.accuracyM ?: 0f))
+        while (at - positions.first().atMs > TRACK_SPEED_WINDOW_MS) positions.removeFirst()
+        return movedSpeed(positions)
     }
 
     /** No more alerts for this target in this session: it was sent, or cannot be for a reason that will not pass soon. */

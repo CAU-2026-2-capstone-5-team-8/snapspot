@@ -41,15 +41,16 @@ class WalkTrackTest {
 
     private fun service(repo: Repository) = AlertService(repo, notifier, onScreen = { onScreen }, history = history) { now }
 
-    /** Walks north from `fromM` for `seconds`, feeding the tracker; `speed` and `stepsPerMin` as given. */
+    /** Walks north from `fromM` for `seconds`, feeding the tracker; `speed` and `stepsPerMin` as given. `fixSpeed`: what the fix says of it. */
     private suspend fun walk(
         track: WalkTrack, repo: Repository, fromM: Double, seconds: Int, speed: Float = 1.4f, stepsPerMin: Int = 100,
+        fixSpeed: Float? = speed,
     ) {
         val start = now
         val branches = repo.window.value?.branches.orEmpty().mapValues { Coords(it.value.latitude, it.value.longitude) }
         for (t in 0..seconds step 5) {
             now = start + t * sec
-            val fix = Fix(at(fromM + speed * t), speed, timeMs = now, accuracyM = 10f)
+            val fix = Fix(at(fromM + speed * t), fixSpeed, timeMs = now, accuracyM = 10f)
             track.onFix(fix, 1000 + (now - NOW) / sec * stepsPerMin / 60, NOW - 60 * sec, trackTargets(repo.places.value, branches, now), now)
         }
         now += 5 * sec
@@ -118,6 +119,19 @@ class WalkTrackTest {
         walk(track, repo, fromM = 0.0, seconds = 90, speed = 7f, stepsPerMin = 0)
         assertTrue(notifier.shown.isEmpty())
         assertEquals(listOf("vehicle"), types("track_skip").map { it.outcome })
+    }
+
+    @Test
+    fun `a bus whose positions carry no speed sends nothing either, though its shaking counts as steps`() = runTest {
+        val repo = Repository(dir)
+        shop(repo, "shop", 300.0)
+        val track = WalkTrack(TrackSession(now, manual = true), service(repo), history)
+        walk(track, repo, fromM = 0.0, seconds = 90, speed = 7f, stepsPerMin = 40, fixSpeed = null)
+        assertTrue(notifier.shown.isEmpty())
+        val skip = types("track_skip").single()
+        assertEquals("vehicle", skip.outcome)
+        // The record says what decided: 40 "steps" a minute, and 6.3 m/s by the distance covered.
+        assertEquals("track=vehicle;spm=40;moved=6.3", skip.trace.motion)
     }
 
     @Test

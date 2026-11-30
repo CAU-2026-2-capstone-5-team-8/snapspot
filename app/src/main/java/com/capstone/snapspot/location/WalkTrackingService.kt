@@ -179,8 +179,8 @@ class WalkTrackingService : Service() {
         if (stopped) return
         stopped = true
         if (record) {
-            // How many positions it took and for how long, whoever ended it.
-            val ran = session?.let { "fixes=${it.fixes};sec=${(System.currentTimeMillis() - startedAt) / 1000}" }
+            // How many positions it took (and how many carried a speed of their own) and for how long, whoever ended it.
+            val ran = session?.let { "fixes=${it.fixes};speed=${it.fixesWithSpeed};sec=${(System.currentTimeMillis() - startedAt) / 1000}" }
             c.history.record(EVENT_STOP, Trace(motion = ran), reason)
         }
         c.walkTrackingUntil.value = null

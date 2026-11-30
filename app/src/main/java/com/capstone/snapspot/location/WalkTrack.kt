@@ -9,6 +9,7 @@ import com.capstone.snapspot.diagnostics.EventHistory
 import com.capstone.snapspot.diagnostics.LocationEvidence
 import com.capstone.snapspot.diagnostics.Trace
 import com.capstone.snapspot.notify.AlertService
+import java.util.Locale
 
 /**
  * What the walk tracker does with one position (core/Tracking.kt decides, this acts): records the boundary being
@@ -26,7 +27,9 @@ class WalkTrack(
 ) {
     suspend fun onFix(fix: Fix, stepCount: Long?, countingSinceMs: Long?, targets: List<TrackTarget>, now: Long): TrackTick {
         val tick = session.onFix(fix, stepCount, countingSinceMs, targets, now)
-        val motion = "track=${tick.motion.name.lowercase()};spm=${tick.stepsPerMin?.toInt() ?: "?"}"
+        // `moved`: the speed worked out from the positions (m/s); the fix's own is in the location beside it.
+        val moved = tick.movedMps?.let { String.format(Locale.US, "%.1f", it) } ?: "?"
+        val motion = "track=${tick.motion.name.lowercase()};spm=${tick.stepsPerMin?.toInt() ?: "?"};moved=$moved"
         fun trace(t: TrackTarget) = Trace(regionId = t.id, reason = "track", motion = motion,
             location = LocationEvidence(fix.at.latitude, fix.at.longitude, fix.timeMs, fix.elapsedMs, fix.accuracyM, fix.speed))
         // The first position inside a radius is the nearest the record gets to "the boundary was crossed now".
