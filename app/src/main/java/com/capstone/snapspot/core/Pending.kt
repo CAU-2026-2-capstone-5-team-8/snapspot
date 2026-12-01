@@ -135,14 +135,20 @@ fun stepProbe(first: Long?, firstAt: Long, second: Long?, countingSince: Long?, 
 fun needsPosition(stepsPerMin: Float?): Boolean = stepsPerMin == null || stepsPerMin >= STEP_WALK_PER_MIN
 
 /** What to do when a geofence is entered. */
-enum class EntryAction { ALERT_NOW, HOLD, HOLD_AND_CHECK_STEPS }
+enum class EntryAction { ALERT_NOW, HOLD, HOLD_AND_CHECK_STEPS, HOLD_FOR_TRACKER }
 
 /**
  * A fast arrival is a vehicle: hold. A slow or unknown one is walking, unless steps can be counted:
  * then it waits for a step check, because a jam is slow too and only steps tell it from a walk.
  * Without a step reading the speed alone decides, as before.
+ *
+ * `tracking`: walk tracking is running (core/Tracking.kt). It sees steps and speed at every position and alerts by
+ * itself, so nothing is decided from this one event: the arrival is only kept for when tracking ends. On a real bus
+ * the two used to decide side by side, and this side alerted five places at a red light (README "걸어서 지나가기
+ * 전에 알림", 4차).
  */
-fun entryAction(speed: Float?, stepsReadable: Boolean): EntryAction = when {
+fun entryAction(speed: Float?, stepsReadable: Boolean, tracking: Boolean = false): EntryAction = when {
+    tracking -> EntryAction.HOLD_FOR_TRACKER
     isVehicleSpeed(speed) -> EntryAction.HOLD
     stepsReadable -> EntryAction.HOLD_AND_CHECK_STEPS
     else -> EntryAction.ALERT_NOW
@@ -152,9 +158,13 @@ fun entryAction(speed: Float?, stepsReadable: Boolean): EntryAction = when {
  * `onScreen`: the app shows no notifications while open, and a held place up to 1km away is outside
  * its "지금 근처예요" radius, so an alert due now waits for the app to close instead of vanishing.
  * `stepsPerMin`: from [stepRate]; null when steps are unknown, then the position decides alone.
+ * `tracking`: walk tracking is running and decides by itself ([entryAction]); the hold waits for it to end.
  */
-fun decidePending(p: PendingAlert, fix: Fix?, now: Long, onScreen: Boolean = false, stepsPerMin: Float? = null): PendingDecision {
+fun decidePending(
+    p: PendingAlert, fix: Fix?, now: Long, onScreen: Boolean = false, stepsPerMin: Float? = null, tracking: Boolean = false,
+): PendingDecision {
     if (now - p.since > PENDING_MAX_MS) return PendingDecision.DROP
+    if (tracking) return PendingDecision.RECHECK
     // Still sitting: no need for a position at all.
     if (stepsPerMin != null && stepsPerMin < STEP_WALK_PER_MIN) return PendingDecision.RECHECK
     val stepping = stepsPerMin != null && stepsPerMin >= STEP_RUN_PER_MIN

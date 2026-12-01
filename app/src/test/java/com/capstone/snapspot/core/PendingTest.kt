@@ -101,4 +101,18 @@ class PendingTest {
         assertEquals(PendingDecision.ALERT, decidePending(held, walking, NOW + 6 * 60_000, onScreen = false))
         assertEquals(PendingDecision.DROP, decidePending(held, walking, NOW + PENDING_MAX_MS + 1, onScreen = true))
     }
+
+    @Test
+    fun `while walk tracking runs a held alert is not decided here, and goes on when tracking ends`() {
+        // What happened on a real bus: held at vehicle speed, looked at again three minutes later while the bus stood
+        // at a red light. The steps of three minutes are not trusted ("unknown"), and the fix reads 0 m/s.
+        val redLight = Fix(north(170.0), 0f)
+        assertEquals(PendingDecision.ALERT, decidePending(held, redLight, NOW + 3 * 60_000, stepsPerMin = null))
+        assertEquals(PendingDecision.RECHECK, decidePending(held, redLight, NOW + 3 * 60_000, stepsPerMin = null, tracking = true))
+        // Walking steps do not decide it here either: the tracker alerts by itself.
+        assertEquals(PendingDecision.RECHECK, decidePending(held, Fix(north(170.0), 1.3f), NOW + 3 * 60_000, stepsPerMin = 90f, tracking = true))
+        // Tracking over: decided as always. And a hold still ends after its 30 minutes, tracking or not.
+        assertEquals(PendingDecision.ALERT, decidePending(held, Fix(north(170.0), 1.3f), NOW + 6 * 60_000, stepsPerMin = 90f))
+        assertEquals(PendingDecision.DROP, decidePending(held, redLight, NOW + PENDING_MAX_MS + 1, tracking = true))
+    }
 }

@@ -31,9 +31,11 @@ suspend fun recheckHeld(ctx: Context, c: AppContainer, trace: Trace) = c.recheck
     val reading = c.steps.read()
     val readAt = System.currentTimeMillis()
     val ready = c.pending.all().filter { readyForRecheck(it, readAt) }
-    val needFix = ready.any { needsPosition(stepRateOf(it, reading?.count, readAt, reading?.countingSinceMs)) }
+    // Walk tracking decides while it runs (core/Pending.kt entryAction): nothing here is alerted, so no position either.
+    val tracking = c.walkTrackingUntil.value != null
+    val needFix = !tracking && ready.any { needsPosition(stepRateOf(it, reading?.count, readAt, reading?.countingSinceMs)) }
     val fix = if (needFix) currentFix(ctx, needSpeed = true) else null
-    PendingRecheck(c.pending, c.alerts, c.history, onScreen = { c.onScreen })
+    PendingRecheck(c.pending, c.alerts, c.history, onScreen = { c.onScreen }, tracking = { c.walkTrackingUntil.value != null })
         .check(fix, trace, steps = reading?.count, stepsSince = reading?.countingSinceMs, readAt = readAt)
 }
 
