@@ -47,6 +47,15 @@ const val TRACK_STEP_KEEP_MS = 90_000L
 const val TRACK_SPEED_WINDOW_MS = 60_000L
 
 /**
+ * A fix that carries no speed was not taken by GPS but from Wi-Fi or cell towers. On the phone two such fixes read
+ * 650 m from where the user was, each claiming to be good to 20 m, and the tracker entered the shops there. While
+ * walking outdoors nearly every fix carries a speed (210 of 211), so once a session has had one, a fix without is
+ * not measured with. Before that, a session waits this long for GPS to come up; a phone that never gives a speed is
+ * measured with after it, as before.
+ */
+const val TRACK_GPS_WAIT_MS = 60_000L
+
+/**
  * Something the tracker watches: a saved place (its id) or a registered branch (its region id). `resting`: a place
  * alerted within its cooldown, or a branch whose brand was alerted within its own or has no gifticon left to use. It
  * is still watched (and named once in the record when walked into), but it cannot alert, so it neither wakes the
@@ -176,6 +185,9 @@ class TrackSession(private val startedAt: Long, private val manual: Boolean) {
     private val vehicleNoted = HashSet<String>()
     private val samples = ArrayDeque<StepSample>()
     private val positions = ArrayDeque<TrackPos>()
+
+    /** This session has had a fix that carries a speed (one from GPS, [TRACK_GPS_WAIT_MS]). */
+    private var gpsSeen = false
     private var lastNearAt = startedAt
     private var lastStepAt = startedAt
     private var stepsReadable = false
@@ -189,7 +201,8 @@ class TrackSession(private val startedAt: Long, private val manual: Boolean) {
     /**
      * `stepCount`, `countingSinceMs`: the step counter read just now and since when it has counted without a break
      * (location/Steps.kt), or null when it cannot be read; then the step rate is unknown for this position. A fix that
-     * is not [trackable] still feeds the steps, but enters and alerts nothing.
+     * is not [trackable], or carries no speed where one is expected ([TRACK_GPS_WAIT_MS]), still feeds the steps, but
+     * enters and alerts nothing.
      */
     fun onFix(fix: Fix, stepCount: Long?, countingSinceMs: Long?, targets: List<TrackTarget>, now: Long): TrackTick {
         fixes++
@@ -206,11 +219,21 @@ class TrackSession(private val startedAt: Long, private val manual: Boolean) {
         // A read that failed says nothing about the steps now: the rate of the last good readings is not carried over,
         // or someone who walked and then stood still would count as walking for as long as the readings fail.
         val rate = if (stepCount != null) recentStepRate(samples, countingSinceMs) else null
-        // A fix too rough to measure with says nothing about how far the user moved either.
-        val moved = if (trackable(fix)) moved(fix, now) else null
-        // Either speed says "vehicle": the fix's own often is not there, and reads 0 while a bus waits at a light.
+        // The first GPS fix: the positions kept before it (Wi-Fi or cell, possibly hundreds of metres off) are dropped.
+        if (trackable(fix) && fix.speed != null && !gpsSeen) {
+            gpsSeen = true
+            positions.clear()
+        }
+        // A fix too rough to measure with says nothing about how far the user moved either, nor one without a speed
+        // once GPS has been seen ([TRACK_GPS_WAIT_MS]).
+        val located = trackable(fix) && (fix.speed != null || !gpsSeen)
+        val moved = if (located) moved(fix, now) else null
+        // Either speed says "vehicle": the fix's own reads 0 while a bus waits at a light.
         val motion = trackMotion(listOfNotNull(fix.speed, moved).maxOrNull(), stepsReadable, stepsPerMin = rate)
-        if (!trackable(fix)) return TrackTick(motion, rate, moved, emptyList(), emptyList(), emptyList(), null)
+        // Nothing is entered or alerted from a fix that is not measured with, or without a speed while GPS may still come.
+        if (!located || (fix.speed == null && now - startedAt < TRACK_GPS_WAIT_MS)) {
+            return TrackTick(motion, rate, moved, emptyList(), emptyList(), emptyList(), null)
+        }
 
         val nearest = targets.minOfOrNull { distanceMeters(fix.at, it.at) }
         // Only what can still alert keeps an automatic session going: not a place in its cooldown, not one settled here.

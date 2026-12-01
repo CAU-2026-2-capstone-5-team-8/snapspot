@@ -130,8 +130,9 @@ class WalkTrackTest {
         assertTrue(notifier.shown.isEmpty())
         val skip = types("track_skip").single()
         assertEquals("vehicle", skip.outcome)
-        // The record says what decided: 40 "steps" a minute, and 6.3 m/s by the distance covered.
-        assertEquals("track=vehicle;spm=40;moved=6.3", skip.trace.motion)
+        // Without a speed the first minute waits for GPS; then the record says what decided: 40 "steps" a minute, and
+        // 6.7 m/s by the distance covered.
+        assertEquals("track=vehicle;spm=40;moved=6.7", skip.trace.motion)
     }
 
     @Test

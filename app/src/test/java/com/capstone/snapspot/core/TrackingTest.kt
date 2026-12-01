@@ -194,8 +194,49 @@ class TrackingTest {
                 s.onFix(fix(1.4 * t + off, speed = speed, accuracy = 40f), 1000 + t * 70L / 60, NOW - min, targets, NOW + t * sec)
             }
             assertTrue(ticks.none { it.motion == TrackMotion.VEHICLE })
-            assertTrue(ticks.drop(6).all { it.motion == TrackMotion.WALKING && it.alert.isNotEmpty() })
+            assertTrue(ticks.drop(6).all { it.motion == TrackMotion.WALKING })
+            // With a speed on the fix the first half minute waits for the steps; without one, the first minute for GPS.
+            assertTrue(ticks.drop(if (speed == null) 12 else 6).all { it.alert.isNotEmpty() })
         }
+    }
+
+    @Test
+    fun `once GPS has been seen, a fix without a speed is not measured with`() {
+        val s = TrackSession(NOW, manual = true)
+        val far = listOf(target("far", 650.0, radius = 100.0))
+        // A minute of walking on GPS fixes, nowhere near the far shop.
+        assertTrue(walk(s, far, fromM = 0.0, seconds = 60).all { it.entered.isEmpty() })
+        // Then a Wi-Fi fix: no speed, said to be good to 20 m, and 560 m off, right at the far shop (what the phone did).
+        val wrong = s.onFix(fix(650.0, speed = null, accuracy = 20f), 1108, NOW - min, far, NOW + 65 * sec)
+        assertTrue(wrong.entered.isEmpty() && wrong.alert.isEmpty())
+        assertNull(wrong.movedMps)
+        // The next GPS fix goes on where the walk was, at walking pace: the wrong one left nothing behind.
+        val back = s.onFix(fix(98.0), 1116, NOW - min, far, NOW + 70 * sec)
+        assertEquals(TrackMotion.WALKING, back.motion)
+        assertFalse(isVehicleSpeed(back.movedMps))
+        assertTrue(back.entered.isEmpty())
+    }
+
+    @Test
+    fun `at the start a fix without a speed waits a minute for GPS, and counts after it on a phone that gives none`() {
+        // No step readings and no speed: by motion alone this is a walker at once.
+        val targets = listOf(target("shop", 0.0))
+        val s = TrackSession(NOW, manual = false)
+        val early = (0..55 step 5).map { t -> s.onFix(fix(0.0, speed = null), null, null, targets, NOW + t * sec) }
+        assertTrue(early.all { it.motion == TrackMotion.WALKING && it.entered.isEmpty() && it.alert.isEmpty() })
+        val after = s.onFix(fix(0.0, speed = null), null, null, targets, NOW + 60 * sec)
+        assertEquals(listOf("shop"), after.alert.map { it.id })
+    }
+
+    @Test
+    fun `positions kept before the first GPS fix are dropped when it comes`() {
+        val s = TrackSession(NOW, manual = true)
+        // What the phone did: a Wi-Fi fix 663 m from where the user was, and the GPS fix six seconds later.
+        s.onFix(fix(663.0, speed = null, accuracy = 20f), 1000, NOW - min, emptyList(), NOW)
+        val ticks = (6..66 step 5).map { t -> s.onFix(fix(1.4 * t), 1000 + t * 100L / 60, NOW - min, emptyList(), NOW + t * sec) }
+        // Measured from the wrong fix this would be 663 m in half a minute: a vehicle.
+        assertTrue(ticks.none { it.motion == TrackMotion.VEHICLE })
+        assertTrue(ticks.mapNotNull { it.movedMps }.all { it < 1.4f })
     }
 
     @Test
