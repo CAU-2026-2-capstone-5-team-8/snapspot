@@ -26,8 +26,10 @@ import com.capstone.snapspot.core.TRACK_INTERVAL_MS
 import com.capstone.snapspot.core.TRACK_AUTO_MAX_MS
 import com.capstone.snapspot.core.TRACK_MANUAL_MAX_MS
 import com.capstone.snapspot.core.TrackSession
+import com.capstone.snapspot.core.TrackStatus
 import com.capstone.snapspot.core.TrackTarget
 import com.capstone.snapspot.core.isBranchMuted
+import com.capstone.snapspot.core.trackStatus
 import com.capstone.snapspot.core.trackTargets
 import com.capstone.snapspot.core.withoutMuted
 import com.capstone.snapspot.diagnostics.EventHistory
@@ -66,6 +68,10 @@ class WalkTrackingService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var stopped = false
 
+    /** What the notification says right now, and whether the user switched this run on. */
+    private var shown: TrackStatus? = null
+    private var manualRun = true
+
     /** The running session and when it began, for the last line of the record. */
     @Volatile private var session: TrackSession? = null
     @Volatile private var startedAt = 0L
@@ -91,7 +97,8 @@ class WalkTrackingService : Service() {
         val manual = intent?.getBooleanExtra(EXTRA_MANUAL, true) ?: true
         val limit = if (manual) TRACK_MANUAL_MAX_MS else TRACK_AUTO_MAX_MS
         // Started as a foreground service: the notification has to come first, whatever happens next.
-        if (!goForeground(limit, manual) || !hasFineLocation(this) || !requestPositions(c, System.currentTimeMillis() + limit)) {
+        manualRun = manual
+        if (!goForeground() || !hasFineLocation(this) || !requestPositions(c, System.currentTimeMillis() + limit)) {
             c.history.record(EVENT_START, Trace(reason = if (manual) "manual" else "auto"), "refused")
             end(c, "refused", record = false)
             return START_NOT_STICKY
@@ -101,8 +108,10 @@ class WalkTrackingService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun goForeground(limitMs: Long, manual: Boolean): Boolean = try {
-        val n = notification(limitMs, manual)
+    private fun goForeground(): Boolean = try {
+        val first = trackStatus(located = false, nextName = null, nextM = null, motion = null, manual = manualRun)
+        shown = first
+        val n = notification(first)
         if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         else startForeground(NOTIFICATION_ID, n)
         true
@@ -156,7 +165,10 @@ class WalkTrackingService : Service() {
                 if (loc != null) {
                     val steps = c.steps.read()
                     val now = System.currentTimeMillis()
-                    track.onFix(loc.toFix(), steps?.count, steps?.countingSinceMs, currentTrackTargets(c, now), now)
+                    val tick = track.onFix(loc.toFix(), steps?.count, steps?.countingSinceMs, currentTrackTargets(c, now), now)
+                    show(trackStatus(tick.located, tick.next?.let { nameOf(c, it.id) }, tick.nextM, tick.motion, manual))
+                } else {
+                    show(trackStatus(located = false, nextName = null, nextM = null, motion = null, manual = manual))
                 }
                 val ended = session.stopReason(System.currentTimeMillis())
                 if (ended != null) {
@@ -170,6 +182,18 @@ class WalkTrackingService : Service() {
             // Recorded as "failed" below.
         }
         end(c, reason)
+    }
+
+    /** The name a target goes by: the saved place's, or the branch's. */
+    private fun nameOf(c: AppContainer, id: String): String? =
+        c.repo.places.value.firstOrNull { it.id == id }?.name ?: c.repo.window.value?.branches?.get(id)?.name
+
+    /** Puts `status` on the notification that stays up, when it says something new. Not after the tracking has ended. */
+    @Synchronized
+    private fun show(status: TrackStatus) {
+        if (stopped || status == shown) return
+        shown = status
+        runCatching { getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(status)) }
     }
 
     /** Ends the tracking once, whoever asks: the session's own limit, the notification's button, or a failure. */
@@ -199,10 +223,11 @@ class WalkTrackingService : Service() {
     }
 
     /**
-     * Silent and low in the list: it says why the position is being followed, and how to stop it. Kept off the lock
-     * screen, where the alerts themselves belong.
+     * Silent and low in the list. Android wants it there for as long as the position is followed, so it says how far
+     * the next saved place is (core/Tracking.kt [trackStatus]) and how to stop. Kept off the lock screen, where the
+     * alerts themselves belong.
      */
-    private fun notification(limitMs: Long, manual: Boolean): Notification {
+    private fun notification(status: TrackStatus): Notification {
         val channel = NotificationChannel(CHANNEL, "걷기 모드", NotificationManager.IMPORTANCE_LOW).apply {
             description = "걷는 동안 저장한 곳에 가까워지는지 확인하는 동안 보여요."
             setShowBadge(false)
@@ -210,17 +235,15 @@ class WalkTrackingService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, WalkTrackingService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
-        val hours = limitMs / (60 * 60_000L)
-        val limit = if (hours >= 1) "${hours}시간" else "${limitMs / 60_000L}분"
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.notification_icon)
-            .setContentTitle("걷기 모드가 켜져 있어요")
-            .setContentText(
-                if (manual) "저장한 곳에 가까워지면 알려 드려요. $limit 뒤에 꺼져요."
-                else "저장한 곳 근처라 저절로 켜졌어요. 벗어나면 꺼져요."
-            )
+            .setContentTitle(status.title)
+            .setContentText(status.text)
             .setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .setOngoing(true)
+            // The distance changes every few seconds: no sound, no time stamp jumping about.
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
             .setContentIntent(open)
             .addAction(0, "끄기", stop)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)

@@ -163,6 +163,8 @@ fun insideTargets(fix: Fix, targets: List<TrackTarget>): List<TrackTarget> =
  * should be tried now. `vehicle`: targets passed in a vehicle, named once each. `nearestM`: to the nearest target,
  * resting or settled ones included.
  * `movedMps`: [movedSpeed] at this position, for the diagnostic record.
+ * `located`: the position was measured with. `next`, `nextM`: the nearest target that can still alert (not resting,
+ * not settled) and how far it is, for the notification that stays up ([trackStatus]).
  */
 data class TrackTick(
     val motion: TrackMotion,
@@ -172,7 +174,36 @@ data class TrackTick(
     val alert: List<TrackTarget>,
     val vehicle: List<TrackTarget>,
     val nearestM: Double?,
+    val located: Boolean = false,
+    val next: TrackTarget? = null,
+    val nextM: Double? = null,
 )
+
+/** What the notification that stays up while tracking says: its title and the line under it. */
+data class TrackStatus(val title: String, val text: String)
+
+/** "120m" to the nearest ten metres, "1.2km" from a kilometre on. */
+fun trackDistanceText(meters: Double): String {
+    val tens = (Math.round(meters / 10) * 10).coerceAtLeast(10)
+    return if (tens >= 1000) String.format(java.util.Locale.US, "%.1fkm", meters / 1000) else "${tens}m"
+}
+
+/**
+ * Android makes the tracker keep a notification up for as long as it follows the position, so it says something worth
+ * a glance: how far the next saved place that can still alert is. `located`: the last position was measured with.
+ * `nextName`, `nextM`: that place and the distance ([TrackTick.next]); null when nothing can alert. `manual`: the user
+ * switched tracking on, otherwise a geofence event woke it.
+ */
+fun trackStatus(located: Boolean, nextName: String?, nextM: Double?, motion: TrackMotion?, manual: Boolean): TrackStatus {
+    val why = if (manual) "" else "근처라 저절로 켜졌어요. "
+    return when {
+        !located -> TrackStatus("걷기 모드가 켜져 있어요", "${why}위치를 확인하는 중이에요.")
+        nextName == null || nextM == null ->
+            TrackStatus("걷기 모드가 켜져 있어요", if (manual) "지금은 알릴 저장한 곳이 없어요." else "지금은 알릴 저장한 곳이 없어요. 곧 꺼져요.")
+        motion == TrackMotion.VEHICLE -> TrackStatus("${nextName}까지 ${trackDistanceText(nextM)}", "차로 이동하는 동안에는 알리지 않아요.")
+        else -> TrackStatus("${nextName}까지 ${trackDistanceText(nextM)}", if (manual) "걷다가 가까워지면 알려 드려요." else "${why}벗어나면 꺼져요.")
+    }
+}
 
 /**
  * One run of the tracker, from its start to its stop. Keeps what has been seen and settled, the recent step
@@ -241,11 +272,12 @@ class TrackSession(private val startedAt: Long, private val manual: Boolean) {
         val inside = insideTargets(fix, targets)
         val entered = inside.filter { seen.add(it.id) }
         val open = inside.filter { it.id !in settled }
+        val next = targets.filter { !it.resting && it.id !in settled }.map { it to distanceMeters(fix.at, it.at) }.minByOrNull { it.second }
         return TrackTick(
             motion, rate, moved, entered,
             alert = if (motion == TrackMotion.WALKING) open else emptyList(),
             vehicle = if (motion == TrackMotion.VEHICLE) open.filter { vehicleNoted.add(it.id) } else emptyList(),
-            nearestM = nearest,
+            nearestM = nearest, located = true, next = next?.first, nextM = next?.second,
         )
     }
 
