@@ -45,8 +45,12 @@ const val TRACK_STEP_KEEP_MS = 90_000L
  */
 const val TRACK_SPEED_WINDOW_MS = 60_000L
 
-/** Something the tracker watches: a saved place (its id) or a registered branch (its region id). */
-data class TrackTarget(val id: String, val at: Coords, val radiusM: Double)
+/**
+ * Something the tracker watches: a saved place (its id) or a registered branch (its region id). `resting`: a place
+ * that was alerted within its cooldown. It is still watched (and named once in the record when walked into), but it
+ * cannot alert, so it does not keep an automatic session going.
+ */
+data class TrackTarget(val id: String, val at: Coords, val radiusM: Double, val resting: Boolean = false)
 
 /**
  * What to watch: the saved places that have not ended, with their own radius, and the branches of the registered
@@ -54,8 +58,29 @@ data class TrackTarget(val id: String, val at: Coords, val radiusM: Double)
  * the OS for these, so the window's limit is not touched.
  */
 fun trackTargets(places: List<Place>, branches: Map<String, Coords>, now: Long): List<TrackTarget> =
-    places.filterNot { placeEnded(it, now) }.map { TrackTarget(it.id, Coords(it.latitude, it.longitude), it.radius.toDouble()) } +
-        branches.map { (id, at) -> TrackTarget(id, at, BRANCH_RADIUS_M) }
+    places.filterNot { placeEnded(it, now) }.map {
+        val resting = it.lastNotifiedAt?.let { last -> now - last < PLACE_COOLDOWN_MS } ?: false
+        TrackTarget(it.id, Coords(it.latitude, it.longitude), it.radius.toDouble(), resting)
+    } + branches.map { (id, at) -> TrackTarget(id, at, BRANCH_RADIUS_M) }
+
+/**
+ * Whether a geofence event wakes the tracker: the user came inside the radius of a saved place or a branch (not the
+ * refresh region, which only says "moved a kilometre"), and alerts are not resting. The OS event itself came 80
+ * seconds to 10 minutes late on a real phone, so it is used for this and nothing else: from here the tracker measures
+ * and decides, and ends by itself ([TrackSession.stopReason]).
+ *
+ * `targets`: what the tracker would watch ([trackTargets]). When that is known, only a place or branch that can still
+ * alert wakes it: opening the app registers the geofences again and repeats the entry of every radius the user
+ * already sits in, places alerted an hour ago included, and those are nothing to track for. (On the phone a place
+ * not yet alerted 598 m away would otherwise have switched the tracker on at every opening of the app.) Unknown,
+ * because the app was started by this very event and has read nothing yet, wakes it; it ends by itself.
+ */
+fun wakesTracker(enter: Boolean, regionIds: List<String>, pausedUntil: Long?, now: Long, targets: List<TrackTarget>? = null): Boolean {
+    val entered = regionIds.filter { it != REFRESH_ID }
+    if (!enter || entered.isEmpty() || alertsPaused(pausedUntil, now)) return false
+    if (targets.isNullOrEmpty()) return true
+    return targets.any { it.id in entered && !it.resting }
+}
 
 /** The step counter (steps since boot) as it read at `atMs`. */
 data class StepSample(val atMs: Long, val count: Long)
@@ -119,7 +144,8 @@ fun insideTargets(fix: Fix, targets: List<TrackTarget>): List<TrackTarget> =
 /**
  * What one position means for the session. `entered`: targets the user is inside of for the first time in this
  * session (the moment the boundary was crossed, for the diagnostic record). `alert`: targets inside whose alert
- * should be tried now. `vehicle`: targets passed in a vehicle, named once each. `nearestM`: to the nearest target.
+ * should be tried now. `vehicle`: targets passed in a vehicle, named once each. `nearestM`: to the nearest target,
+ * resting or settled ones included.
  * `movedMps`: [movedSpeed] at this position, for the diagnostic record.
  */
 data class TrackTick(
@@ -180,7 +206,8 @@ class TrackSession(private val startedAt: Long, private val manual: Boolean) {
         if (!trackable(fix)) return TrackTick(motion, rate, moved, emptyList(), emptyList(), emptyList(), null)
 
         val nearest = targets.minOfOrNull { distanceMeters(fix.at, it.at) }
-        if (nearest != null && nearest <= TRACK_NEAR_M) lastNearAt = now
+        // Only what can still alert keeps an automatic session going: not a place in its cooldown, not one settled here.
+        if (targets.any { !it.resting && it.id !in settled && distanceMeters(fix.at, it.at) <= TRACK_NEAR_M }) lastNearAt = now
         val inside = insideTargets(fix, targets)
         val entered = inside.filter { seen.add(it.id) }
         val open = inside.filter { it.id !in settled }
@@ -213,8 +240,8 @@ class TrackSession(private val startedAt: Long, private val manual: Boolean) {
 
     /**
      * Why the session ends now ("max_time", "nothing_near", "no_steps"), or null while it goes on. One the user
-     * switched on runs until its time limit; an automatic one also ends when nothing is near or nobody is walking
-     * (on a phone that gives no step readings, only the first of the two).
+     * switched on runs until its time limit; an automatic one also ends when nothing that can still alert is near, or
+     * nobody is walking (on a phone that gives no step readings, only the first of the two).
      */
     fun stopReason(now: Long): String? = when {
         now - startedAt >= (if (manual) TRACK_MANUAL_MAX_MS else TRACK_AUTO_MAX_MS) -> "max_time"

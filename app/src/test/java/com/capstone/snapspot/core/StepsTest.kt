@@ -72,9 +72,9 @@ class StepsTest {
     }
 
     @Test
-    fun `while walk tracking runs an arrival is only kept for it, whatever the speed and steps say`() {
+    fun `while the walk tracker runs an arrival is left to it, whatever the speed and steps say`() {
         for (speed in listOf(8f, 1.2f, 0f, null)) for (steps in listOf(true, false)) {
-            assertEquals(EntryAction.HOLD_FOR_TRACKER, entryAction(speed, stepsReadable = steps, tracking = true))
+            assertEquals(EntryAction.LEAVE_TO_TRACKER, entryAction(speed, stepsReadable = steps, tracking = true))
         }
     }
 

@@ -24,6 +24,39 @@ class TrackingTest {
     }
 
     @Test
+    fun `a place alerted within its cooldown is watched as resting`() {
+        val places = listOf(place(id = "fresh"), place(id = "told", lastNotifiedAt = NOW - min), place(id = "long ago", lastNotifiedAt = NOW - PLACE_COOLDOWN_MS))
+        assertEquals(listOf(false, true, false), trackTargets(places, emptyMap(), NOW).map { it.resting })
+    }
+
+    @Test
+    fun `coming inside a place or a branch wakes the tracker, the refresh region and resting alerts do not`() {
+        assertTrue(wakesTracker(enter = true, listOf("p1"), pausedUntil = null, NOW))
+        assertTrue(wakesTracker(enter = true, listOf(REFRESH_ID, "b|k|1"), pausedUntil = null, NOW))
+        assertFalse(wakesTracker(enter = true, listOf(REFRESH_ID), pausedUntil = null, NOW))
+        assertFalse(wakesTracker(enter = false, listOf("p1"), pausedUntil = null, NOW)) // leaving
+        assertFalse(wakesTracker(enter = true, listOf("p1"), pausedUntil = NOW + min, NOW)) // 알림 쉬기
+        assertTrue(wakesTracker(enter = true, listOf("p1"), pausedUntil = NOW - min, NOW)) // the rest is over
+    }
+
+    @Test
+    fun `only an entered place that can still alert wakes the tracker`() {
+        fun wakes(ids: List<String>, targets: List<TrackTarget>?) = wakesTracker(enter = true, ids, pausedUntil = null, NOW, targets)
+        val told = TrackTarget("told", at(0.0), 200.0, resting = true)
+        val watched = listOf(told, target("next", 598.0), target("b|k|1", 100.0))
+        // Opening the app repeats the entry of a place alerted an hour ago: nothing to track for, though another
+        // place that has not been alerted is 598 m away.
+        assertFalse(wakes(listOf("told"), watched))
+        assertTrue(wakes(listOf("told", "next"), watched))
+        assertTrue(wakes(listOf("b|k|1"), watched))
+        // A muted or ended place is not watched at all.
+        assertFalse(wakes(listOf("muted"), watched))
+        // Started by this very event, nothing read yet: wake, the tracker ends by itself.
+        assertTrue(wakes(listOf("told"), null))
+        assertTrue(wakes(listOf("told"), emptyList()))
+    }
+
+    @Test
     fun `the step rate needs 30 seconds of readings and looks at the last minute`() {
         val t0 = NOW
         assertNull(recentStepRate(emptyList(), t0))
@@ -290,6 +323,23 @@ class TrackingTest {
         (0..1800 step 5).forEach { t -> busy.onFix(fix(0.0), 1000 + t * 2L, NOW - min, near, NOW + t * sec) }
         assertNull(TrackSession(NOW, manual = false).apply { onFix(fix(0.0), 1000, NOW - min, near, NOW) }.stopReason(NOW + min))
         assertEquals("max_time", busy.stopReason(NOW + 30 * min))
+    }
+
+    @Test
+    fun `an automatic session ends five minutes after the last place that can still alert, though the walk goes on`() {
+        val s = TrackSession(NOW, manual = false)
+        // One shop to alert, and one alerted earlier today that only rests.
+        val targets = listOf(target("shop", 100.0), TrackTarget("told", at(150.0), 200.0, resting = true))
+        walk(s, targets, fromM = 0.0, seconds = 60)
+        s.settle("shop") // its alert went out
+        // Walking on for five minutes, never further than 600 m from either.
+        walk(s, targets, fromM = 84.0, seconds = 300, startAt = NOW + 65 * sec, steps0 = 1108)
+        assertNull(s.stopReason(NOW + 4 * min))
+        assertEquals("nothing_near", s.stopReason(NOW + 65 * sec + 5 * min))
+        // The same walk with the shop still open goes on.
+        val open = TrackSession(NOW, manual = false)
+        walk(open, targets, fromM = 0.0, seconds = 365)
+        assertNull(open.stopReason(NOW + 365 * sec))
     }
 
     @Test
