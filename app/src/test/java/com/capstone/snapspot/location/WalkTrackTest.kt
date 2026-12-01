@@ -51,7 +51,7 @@ class WalkTrackTest {
         for (t in 0..seconds step 5) {
             now = start + t * sec
             val fix = Fix(at(fromM + speed * t), fixSpeed, timeMs = now, accuracyM = 10f)
-            track.onFix(fix, 1000 + (now - NOW) / sec * stepsPerMin / 60, NOW - 60 * sec, trackTargets(repo.places.value, branches, now), now)
+            track.onFix(fix, 1000 + (now - NOW) / sec * stepsPerMin / 60, NOW - 60 * sec, trackTargets(repo.places.value, branches, repo.coupons.value, now), now)
         }
         now += 5 * sec
     }

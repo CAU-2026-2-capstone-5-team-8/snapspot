@@ -91,13 +91,12 @@ class WalkTrackingService : Service() {
         val manual = intent?.getBooleanExtra(EXTRA_MANUAL, true) ?: true
         val limit = if (manual) TRACK_MANUAL_MAX_MS else TRACK_AUTO_MAX_MS
         // Started as a foreground service: the notification has to come first, whatever happens next.
-        if (!goForeground(limit, manual) || !hasFineLocation(this) || !requestPositions()) {
+        if (!goForeground(limit, manual) || !hasFineLocation(this) || !requestPositions(c, System.currentTimeMillis() + limit)) {
             c.history.record(EVENT_START, Trace(reason = if (manual) "manual" else "auto"), "refused")
             end(c, "refused", record = false)
             return START_NOT_STICKY
         }
         keepAwake(limit)
-        c.walkTrackingUntil.value = System.currentTimeMillis() + limit
         loop = scope.launch { run(c, manual) }
         return START_NOT_STICKY
     }
@@ -112,18 +111,27 @@ class WalkTrackingService : Service() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun requestPositions(): Boolean = try {
+    private fun requestPositions(c: AppContainer, until: Long): Boolean = try {
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, TRACK_INTERVAL_MS)
             .setMinUpdateIntervalMillis(TRACK_INTERVAL_MS)
             .setWaitForAccurateLocation(false)
             .build()
         // The request can still fail after this returns (the task reports it): then there is nothing to track with,
-        // and the session must not sit there showing "켜짐" and holding the processor awake.
+        // and the session must not sit there showing "켜짐" and holding the processor awake. So the tracking counts as
+        // on only once the request is accepted: the geofence worker hands its entries over when it sees that
+        // (GeofenceWorker.trackerRunning), and after a failure they have to stay with the worker.
         LocationServices.getFusedLocationProviderClient(this).requestLocationUpdates(request, callback, Looper.getMainLooper())
+            .addOnSuccessListener { up(c, until) }
             .addOnFailureListener { end(container(), "location_failed") }
         true
     } catch (_: Exception) {
         false
+    }
+
+    /** The positions are coming: the tracking is on, unless it has been ended meanwhile. */
+    @Synchronized
+    private fun up(c: AppContainer, until: Long) {
+        if (!stopped) c.walkTrackingUntil.value = until
     }
 
     /** With the screen off the processor would sleep between positions; the step counter is read with each one. */
@@ -260,7 +268,7 @@ internal fun currentTrackTargets(c: AppContainer, now: Long): List<TrackTarget> 
     val branches = c.repo.window.value?.branches.orEmpty()
         .filterNot { (id, _) -> isBranchMuted(id, s.mutedBrandKeys, s.mutedBranchIds) }
         .mapValues { Coords(it.value.latitude, it.value.longitude) }
-    return trackTargets(withoutMuted(c.repo.places.value, s.mutedPlaceIds), branches, now)
+    return trackTargets(withoutMuted(c.repo.places.value, s.mutedPlaceIds), branches, c.repo.coupons.value, now)
 }
 
 private fun Location.toFix() = Fix(

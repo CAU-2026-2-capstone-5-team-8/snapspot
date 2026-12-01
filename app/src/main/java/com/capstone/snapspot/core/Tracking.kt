@@ -10,6 +10,7 @@
  */
 package com.capstone.snapspot.core
 
+import com.capstone.snapspot.core.model.Coupon
 import com.capstone.snapspot.core.model.Place
 
 /** How often the tracker asks for a position. */
@@ -47,21 +48,26 @@ const val TRACK_SPEED_WINDOW_MS = 60_000L
 
 /**
  * Something the tracker watches: a saved place (its id) or a registered branch (its region id). `resting`: a place
- * that was alerted within its cooldown. It is still watched (and named once in the record when walked into), but it
- * cannot alert, so it does not keep an automatic session going.
+ * alerted within its cooldown, or a branch whose brand was alerted within its own or has no gifticon left to use. It
+ * is still watched (and named once in the record when walked into), but it cannot alert, so it neither wakes the
+ * tracker nor keeps an automatic session going.
  */
 data class TrackTarget(val id: String, val at: Coords, val radiusM: Double, val resting: Boolean = false)
 
 /**
  * What to watch: the saved places that have not ended, with their own radius, and the branches of the registered
  * window (`branches`: region id → position). The caller leaves out what the user muted. Nothing is registered with
- * the OS for these, so the window's limit is not touched.
+ * the OS for these, so the window's limit is not touched. `coupons`: the gifticons, to tell which branches can alert
+ * (the same two questions `AlertService.onBranchEnter` asks first).
  */
-fun trackTargets(places: List<Place>, branches: Map<String, Coords>, now: Long): List<TrackTarget> =
+fun trackTargets(places: List<Place>, branches: Map<String, Coords>, coupons: List<Coupon>, now: Long): List<TrackTarget> =
     places.filterNot { placeEnded(it, now) }.map {
         val resting = it.lastNotifiedAt?.let { last -> now - last < PLACE_COOLDOWN_MS } ?: false
         TrackTarget(it.id, Coords(it.latitude, it.longitude), it.radius.toDouble(), resting)
-    } + branches.map { (id, at) -> TrackTarget(id, at, BRANCH_RADIUS_M) }
+    } + branches.map { (id, at) ->
+        val key = brandKeyOfRegion(id)
+        TrackTarget(id, at, BRANCH_RADIUS_M, resting = couponsForBrand(coupons, key, now).isEmpty() || brandCoolingDown(coupons, key, now))
+    }
 
 /**
  * Whether a geofence event wakes the tracker: the user came inside the radius of a saved place or a branch (not the
@@ -69,16 +75,17 @@ fun trackTargets(places: List<Place>, branches: Map<String, Coords>, now: Long):
  * seconds to 10 minutes late on a real phone, so it is used for this and nothing else: from here the tracker measures
  * and decides, and ends by itself ([TrackSession.stopReason]).
  *
- * `targets`: what the tracker would watch ([trackTargets]). When that is known, only a place or branch that can still
- * alert wakes it: opening the app registers the geofences again and repeats the entry of every radius the user
- * already sits in, places alerted an hour ago included, and those are nothing to track for. (On the phone a place
- * not yet alerted 598 m away would otherwise have switched the tracker on at every opening of the app.) Unknown,
- * because the app was started by this very event and has read nothing yet, wakes it; it ends by itself.
+ * `targets`: what the tracker would watch ([trackTargets]). Only a place or branch that can still alert wakes it:
+ * opening the app registers the geofences again and repeats the entry of every radius the user already sits in,
+ * places alerted an hour ago included, and those are nothing to track for. (On the phone a place not yet alerted
+ * 598 m away would otherwise have switched the tracker on at every opening of the app.) An empty list is known too
+ * (the stored places and window are read when the app starts): everything entered is muted or has ended. Only null,
+ * a caller that cannot tell, wakes it; it ends by itself.
  */
 fun wakesTracker(enter: Boolean, regionIds: List<String>, pausedUntil: Long?, now: Long, targets: List<TrackTarget>? = null): Boolean {
     val entered = regionIds.filter { it != REFRESH_ID }
     if (!enter || entered.isEmpty() || alertsPaused(pausedUntil, now)) return false
-    if (targets.isNullOrEmpty()) return true
+    if (targets == null) return true
     return targets.any { it.id in entered && !it.resting }
 }
 

@@ -18,7 +18,7 @@ class TrackingTest {
     @Test
     fun `the targets are the places that have not ended and the registered branches`() {
         val places = listOf(place(id = "p"), place(id = "gone", endDate = "2026-10-01"))
-        val targets = trackTargets(places, mapOf("b|k|1" to at(500.0)), NOW)
+        val targets = trackTargets(places, mapOf("b|k|1" to at(500.0)), emptyList(), NOW)
         assertEquals(listOf("p", "b|k|1"), targets.map { it.id })
         assertEquals(listOf(200.0, BRANCH_RADIUS_M), targets.map { it.radiusM })
     }
@@ -26,7 +26,19 @@ class TrackingTest {
     @Test
     fun `a place alerted within its cooldown is watched as resting`() {
         val places = listOf(place(id = "fresh"), place(id = "told", lastNotifiedAt = NOW - min), place(id = "long ago", lastNotifiedAt = NOW - PLACE_COOLDOWN_MS))
-        assertEquals(listOf(false, true, false), trackTargets(places, emptyMap(), NOW).map { it.resting })
+        assertEquals(listOf(false, true, false), trackTargets(places, emptyMap(), emptyList(), NOW).map { it.resting })
+    }
+
+    @Test
+    fun `a branch rests when its brand was alerted within its cooldown or has no gifticon to use`() {
+        val star = brandKey("스타벅스"); val mega = brandKey("메가커피"); val gone = brandKey("이디야")
+        val branches = mapOf("b|$star|1" to at(100.0), "b|$mega|2" to at(200.0), "b|$gone|3" to at(300.0), "b|none|4" to at(400.0))
+        val coupons = listOf(
+            coupon(id = "s", brand = "스타벅스", expiresAt = "2026-12-31"),
+            coupon(id = "m", brand = "메가커피", expiresAt = "2026-12-31", lastNotifiedAt = NOW - min),
+            coupon(id = "e", brand = "이디야", expiresAt = "2026-01-01"), // ran out long ago
+        )
+        assertEquals(listOf(false, true, true, true), trackTargets(emptyList(), branches, coupons, NOW).map { it.resting })
     }
 
     @Test
@@ -51,9 +63,10 @@ class TrackingTest {
         assertTrue(wakes(listOf("b|k|1"), watched))
         // A muted or ended place is not watched at all.
         assertFalse(wakes(listOf("muted"), watched))
-        // Started by this very event, nothing read yet: wake, the tracker ends by itself.
+        // Nothing watched at all: everything is muted or has ended.
+        assertFalse(wakes(listOf("told"), emptyList()))
+        // A caller that cannot tell what is watched wakes it; the tracker ends by itself.
         assertTrue(wakes(listOf("told"), null))
-        assertTrue(wakes(listOf("told"), emptyList()))
     }
 
     @Test
