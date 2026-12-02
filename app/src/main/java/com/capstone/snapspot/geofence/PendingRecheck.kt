@@ -20,7 +20,6 @@ class PendingRecheck(
     private val pending: PendingStore,
     private val alerts: AlertService,
     private val history: EventHistory = EventHistory(),
-    private val onScreen: () -> Boolean = { false },
     /** Walk tracking is running: it alerts by itself, and what is held here waits for it to end. */
     private val tracking: () -> Boolean = { false },
     private val clock: () -> Long = System::currentTimeMillis,
@@ -42,7 +41,7 @@ class PendingRecheck(
             val trace = (p.trace ?: Trace(regionId = p.regionId)).copy(reason = "vehicle_recheck",
                 retry = workerTrace.retry, workerId = workerTrace.workerId, motion = describeSteps(steps, stepsSince, now),
                 location = fix?.let { LocationEvidence(it.at.latitude, it.at.longitude, it.timeMs, it.elapsedMs, it.accuracyM, it.speed) })
-            val decision = decidePending(p, fix, now, onScreen = onScreen(), stepsPerMin = stepRateOf(p, steps, now, stepsSince), tracking = tracking())
+            val decision = decidePending(p, fix, now, stepsPerMin = stepRateOf(p, steps, now, stepsSince), tracking = tracking())
             history.record("vehicle_recheck", trace, decision.name.lowercase())
             when (decision) {
                 PendingDecision.ALERT -> {

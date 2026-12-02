@@ -77,30 +77,6 @@ class AlertServiceTest {
         assertFalse(svc.onBranchEnter("b|${brandKey("스타벅스")}|42"))
     }
 
-    @Test
-    fun `on screen, nothing is shown or recorded`() = runTest {
-        val repo = Repository(dir)
-        val notifier = FakeNotifier()
-        var onScreen = true
-        val svc = AlertService(repo, notifier, onScreen = { onScreen }) { NOW }
-        repo.upsertPlace(place(id = "p"))
-        repo.upsertCoupon(coupon(id = "c", brand = "스타벅스"))
-        repo.saveWindow(
-            WindowState(NOW, null, 90, emptyMap(), mapOf("b|${brandKey("스타벅스")}|1" to WindowBranch("스타벅스 성수점", brandKey("스타벅스"), 37.0, 127.0, false)), 0),
-        )
-
-        assertFalse(svc.onPlaceEnter("p"))
-        assertFalse(svc.onBranchEnter("b|${brandKey("스타벅스")}|1"))
-        assertEquals(0, notifier.shown.size)
-        assertEquals(null, repo.places.value.single().lastNotifiedAt)
-
-        assertTrue(svc.onPlaceEnter("p", force = true))
-
-        onScreen = false
-        assertTrue(svc.onBranchEnter("b|${brandKey("스타벅스")}|1"))
-        assertEquals(2, notifier.shown.size)
-    }
-
     private suspend fun seongsuBundle(repo: Repository, lastNotifiedC: Long? = null) {
         repo.upsertPlace(place(id = "a", name = "어니언 성수", latitude = 37.5446, longitude = 127.0560))
         repo.upsertPlace(place(id = "b", name = "로우키", latitude = 37.5450, longitude = 127.0565))
@@ -143,20 +119,10 @@ class AlertServiceTest {
     }
 
     @Test
-    fun `place alerts stay quiet on screen`() = runTest {
+    fun `forcing a place previews its own alert, even cooling down`() = runTest {
         val repo = Repository(dir)
         val notifier = FakeNotifier()
-        val svc = AlertService(repo, notifier, onScreen = { true }) { NOW }
-        seongsuBundle(repo)
-        assertFalse(svc.onPlaceEnter("a"))
-        assertEquals(0, notifier.shown.size)
-    }
-
-    @Test
-    fun `forcing a place previews its own alert, even on screen and cooling down`() = runTest {
-        val repo = Repository(dir)
-        val notifier = FakeNotifier()
-        val svc = AlertService(repo, notifier, onScreen = { true }) { NOW }
+        val svc = AlertService(repo, notifier) { NOW }
         seongsuBundle(repo, lastNotifiedC = NOW - 60_000)
         assertTrue(svc.onPlaceEnter("c", force = true))
         assertEquals("📍 저장해 둔 카페 근처예요", notifier.shown.single().first)

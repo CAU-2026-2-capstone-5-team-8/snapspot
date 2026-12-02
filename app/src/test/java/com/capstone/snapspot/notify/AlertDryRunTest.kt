@@ -1,6 +1,5 @@
 package com.capstone.snapspot.notify
 
-import com.capstone.snapspot.core.BLOCKED_ON_SCREEN
 import com.capstone.snapspot.core.NOW
 import com.capstone.snapspot.core.brandKey
 import com.capstone.snapspot.core.coupon
@@ -34,8 +33,8 @@ class AlertDryRunTest {
     private val notifier = AlertServiceTest.FakeNotifier()
     private var now = NOW
 
-    private fun service(repo: Repository, onScreen: () -> Boolean = { false }, pausedUntil: () -> Long? = { null }, dailyCap: () -> Int = { 3 }) =
-        AlertService(repo, notifier, onScreen = onScreen, history = EventHistory(EventSink { events += it }),
+    private fun service(repo: Repository, pausedUntil: () -> Long? = { null }, dailyCap: () -> Int = { 3 }) =
+        AlertService(repo, notifier, history = EventHistory(EventSink { events += it }),
             log = AlertLogStore(File(dir, "log")), pausedUntil = pausedUntil, dailyCap = dailyCap) { now }
 
     @Test
@@ -66,12 +65,11 @@ class AlertDryRunTest {
     }
 
     @Test
-    fun `a brand without a usable coupon, paused alerts and the open app each give their own reason`() = runTest {
+    fun `a brand without a usable coupon and paused alerts each give their own reason`() = runTest {
         val repo = Repository(dir)
         repo.upsertCoupon(coupon(id = "c", usedAt = 1))
         assertEquals("no_usable_coupon", service(repo).blockedReason(region))
         assertEquals("paused", service(repo, pausedUntil = { NOW + 60_000 }).blockedReason(region))
-        assertEquals(BLOCKED_ON_SCREEN, service(repo, onScreen = { true }).blockedReason(region))
         assertTrue(events.isEmpty())
     }
 

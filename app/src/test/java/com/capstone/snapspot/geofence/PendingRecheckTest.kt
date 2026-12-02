@@ -85,16 +85,13 @@ class PendingRecheckTest {
         assertTrue(pending.all().isEmpty())
     }
 
-    @Test fun `on-screen holds wait and expired holds drop without posting`() = runTest {
+    @Test fun `expired holds drop without posting`() = runTest {
         val repo = Repository(dir)
         repo.upsertCoupon(coupon(id = "c"))
         val pending = PendingStore(dir)
         pending.add(held())
         val notifier = FakeNotifier()
         val alerts = AlertService(repo, notifier) { NOW }
-        val recheck = PendingRecheck(pending, alerts, onScreen = { true }) { NOW }
-        recheck.check(fix, Trace())
-        assertEquals(1, pending.all().size)
         val expired = PendingRecheck(pending, alerts) { NOW + PENDING_MAX_MS }
         expired.check(null, Trace())
         assertTrue(pending.all().isEmpty())

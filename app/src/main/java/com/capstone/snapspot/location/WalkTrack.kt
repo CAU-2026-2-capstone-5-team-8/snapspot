@@ -1,6 +1,5 @@
 package com.capstone.snapspot.location
 
-import com.capstone.snapspot.core.BLOCKED_ON_SCREEN
 import com.capstone.snapspot.core.Fix
 import com.capstone.snapspot.core.TrackSession
 import com.capstone.snapspot.core.TrackTarget
@@ -55,7 +54,7 @@ class WalkTrack(
     }
 
     private companion object {
-        /** Reasons that pass while the user may still be there: the open app, resting alerts. */
-        val WAITS = setOf(BLOCKED_ON_SCREEN, "paused")
+        /** Reasons that pass while the user may still be there: resting alerts. */
+        val WAITS = setOf("paused")
     }
 }

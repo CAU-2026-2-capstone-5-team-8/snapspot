@@ -590,7 +590,6 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onResume() {
-        c.onScreen = true
         refreshPerms()
         viewModelScope.launch {
             c.repo.reload()
@@ -604,7 +603,6 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Out of sight, geofences take over; continuous updates would only drain the battery. */
     fun onStop() {
-        c.onScreen = false
         c.location.stop()
     }
 

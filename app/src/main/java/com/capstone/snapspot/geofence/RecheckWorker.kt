@@ -35,7 +35,7 @@ suspend fun recheckHeld(ctx: Context, c: AppContainer, trace: Trace) = c.recheck
     val tracking = c.walkTrackingUntil.value != null
     val needFix = !tracking && ready.any { needsPosition(stepRateOf(it, reading?.count, readAt, reading?.countingSinceMs)) }
     val fix = if (needFix) currentFix(ctx, needSpeed = true) else null
-    PendingRecheck(c.pending, c.alerts, c.history, onScreen = { c.onScreen }, tracking = { c.walkTrackingUntil.value != null })
+    PendingRecheck(c.pending, c.alerts, c.history, tracking = { c.walkTrackingUntil.value != null })
         .check(fix, trace, steps = reading?.count, stepsSince = reading?.countingSinceMs, readAt = readAt)
 }
 
