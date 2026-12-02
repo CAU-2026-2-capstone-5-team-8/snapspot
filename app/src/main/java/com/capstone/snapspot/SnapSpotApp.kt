@@ -92,9 +92,7 @@ class AppContainer(ctx: Context) {
     val tasteDislikes = TasteDislikes(dir)
     /** The last taste suggestions, for the 동네 widget. */
     val suggestionCache = SuggestionCache(dir)
-    /** Set by the home screen's lifecycle; read by [AlertService]. */
-    @Volatile var onScreen = false
-    val alerts = AlertService(repo, AndroidNotifier(ctx), onScreen = { onScreen },
+    val alerts = AlertService(repo, AndroidNotifier(ctx),
         history = history, branchName = registration::branchName, log = alertLog,
         regionLimitMs = { regionLimitMs(settings.state.value.regionHours) },
         pausedUntil = { settings.state.value.alertsPausedUntil },

@@ -95,14 +95,6 @@ class PendingTest {
     }
 
     @Test
-    fun `while the app is on screen a due alert stays held for after it closes`() {
-        val walking = Fix(north(600.0), 1.2f)
-        assertEquals(PendingDecision.RECHECK, decidePending(held, walking, NOW + 3 * 60_000, onScreen = true))
-        assertEquals(PendingDecision.ALERT, decidePending(held, walking, NOW + 6 * 60_000, onScreen = false))
-        assertEquals(PendingDecision.DROP, decidePending(held, walking, NOW + PENDING_MAX_MS + 1, onScreen = true))
-    }
-
-    @Test
     fun `while walk tracking runs a held alert is not decided here, and goes on when tracking ends`() {
         // What happened on a real bus: held at vehicle speed, looked at again three minutes later while the bus stood
         // at a red light. The steps of three minutes are not trusted ("unknown"), and the fix reads 0 m/s.

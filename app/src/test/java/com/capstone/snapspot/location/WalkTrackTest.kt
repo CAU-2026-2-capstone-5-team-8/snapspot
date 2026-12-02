@@ -30,7 +30,7 @@ class WalkTrackTest {
 
     private val sec = 1_000L
     private var now = NOW
-    private var onScreen = false
+    private var pausedUntil: Long? = null
     private val events = mutableListOf<HistoryEvent>()
     private val history = EventHistory(EventSink { events += it })
     private val notifier = AlertServiceTest.FakeNotifier()
@@ -39,7 +39,7 @@ class WalkTrackTest {
     private suspend fun shop(repo: Repository, id: String, m: Double, lastNotifiedAt: Long? = null) =
         repo.upsertPlace(place(id = id, name = id, latitude = at(m).latitude, longitude = at(m).longitude, lastNotifiedAt = lastNotifiedAt))
 
-    private fun service(repo: Repository) = AlertService(repo, notifier, onScreen = { onScreen }, history = history) { now }
+    private fun service(repo: Repository) = AlertService(repo, notifier, history = history, pausedUntil = { pausedUntil }) { now }
 
     /** Walks north from `fromM` for `seconds`, feeding the tracker; `speed` and `stepsPerMin` as given. `fixSpeed`: what the fix says of it. */
     private suspend fun walk(
@@ -74,29 +74,39 @@ class WalkTrackTest {
     }
 
     @Test
-    fun `with the app open the alert waits, and goes out at the next position after it closes`() = runTest {
+    fun `with the app open the alert goes out at once`() = runTest {
         val repo = Repository(dir)
         shop(repo, "shop", 60.0)
         val track = WalkTrack(TrackSession(now, manual = true), service(repo), history)
-        onScreen = true
+        // The same walk as the resting case below: there it waits, here it goes out on the way.
+        walk(track, repo, fromM = 0.0, seconds = 60)
+        assertEquals("snapspot://place/shop", notifier.shown.single().third)
+    }
+
+    @Test
+    fun `while alerts rest the alert waits, and goes out at the next position after they resume`() = runTest {
+        val repo = Repository(dir)
+        shop(repo, "shop", 60.0)
+        val track = WalkTrack(TrackSession(now, manual = true), service(repo), history)
+        pausedUntil = now + 3_600_000
         walk(track, repo, fromM = 0.0, seconds = 60)
         assertTrue(notifier.shown.isEmpty())
         assertTrue(types("notification_suppressed").isEmpty()) // asking leaves no line each time
-        onScreen = false
+        pausedUntil = null
         walk(track, repo, fromM = 90.0, seconds = 5)
         assertEquals(1, notifier.shown.size)
     }
 
     @Test
-    fun `the app opening between the question and the alert leaves the shop open for the next position`() = runTest {
+    fun `alerts resting between the question and the alert leave the shop open for the next position`() = runTest {
         val repo = Repository(dir)
         shop(repo, "shop", 300.0)
-        // The screen is asked about once per question and once per entry: closed, then open for the first real entry.
+        // The pause is asked about once per question and once per entry: off, then on for the first real entry.
         var asked = 0
-        val alerts = AlertService(repo, notifier, onScreen = { asked++ == 1 }, history = history) { now }
+        val alerts = AlertService(repo, notifier, history = history, pausedUntil = { if (asked++ == 1) now + 60_000 else null }) { now }
         val track = WalkTrack(TrackSession(now, manual = true), alerts, history)
         walk(track, repo, fromM = 0.0, seconds = 120)
-        assertEquals(listOf("app_on_screen"), types("notification_suppressed").map { it.outcome })
+        assertEquals(listOf("paused"), types("notification_suppressed").map { it.outcome })
         assertEquals("snapspot://place/shop", notifier.shown.single().third)
         assertTrue(types("track_skip").isEmpty())
     }

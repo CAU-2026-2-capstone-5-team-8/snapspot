@@ -55,7 +55,7 @@ interface Notifier {
 }
 
 /**
- * What a real entry did. `posted`: the alert went out. `suppressedBy`: the reason it was held back ("app_on_screen",
+ * What a real entry did. `posted`: the alert went out. `suppressedBy`: the reason it was held back ("paused",
  * "place_ended_or_cooldown", ...). Neither: the phone refused the post (permission, channel).
  */
 data class Entered(val posted: Boolean, val suppressedBy: String?)
@@ -64,7 +64,6 @@ data class Entered(val posted: Boolean, val suppressedBy: String?)
 class AlertService(
     private val repo: Repository,
     private val notifier: Notifier,
-    private val onScreen: () -> Boolean = { false },
     private val history: EventHistory = EventHistory(),
     private val branchName: (String, String?) -> String? = { _, _ -> null },
     /** Where and when alerts were posted, for the daily cap, minimum gap and region limit; null = no limits. */
@@ -99,7 +98,7 @@ class AlertService(
 
     /**
      * Why an alert for this region (a place id or a branch region id) could not go out right now: the reason an
-     * entry would record ("brand_cooldown", "daily_cap", "app_on_screen", ...), or null when it would be posted.
+     * entry would record ("brand_cooldown", "daily_cap", "paused", ...), or null when it would be posted.
      * Asked before an alert is held for a step check, so that a check which cannot end in an alert is not started.
      */
     suspend fun blockedReason(regionId: String): String? {
@@ -116,7 +115,7 @@ class AlertService(
 
     /**
      * A real entry that says what became of it, for a caller that tries again later (the walk tracker). The answer
-     * of [blockedReason] can be out of date by the time the entry runs: the app may have opened in between.
+     * of [blockedReason] can be out of date by the time the entry runs: alerts may have been paused in between.
      */
     suspend fun enter(regionId: String, trace: Trace = Trace()): Entered {
         val report = Report()
@@ -207,7 +206,6 @@ class AlertService(
     suspend fun onPlaceEnter(placeId: String, force: Boolean = false, trace: Trace = Trace()): Boolean = lock.withLock {
         val t = trace.copy(regionId = placeId)
         if (!force && alertsPaused(pausedUntil(), clock())) return@withLock suppressed(t, "paused")
-        if (!force && onScreen()) return@withLock suppressed(t, "app_on_screen")
         val all = repo.places.value
         val place = all.firstOrNull { it.id == placeId } ?: return@withLock suppressed(t, "unknown_place")
         val muted = if (force) emptySet() else mutedPlaceIds()
@@ -225,7 +223,6 @@ class AlertService(
     suspend fun onBranchEnter(regionId: String, force: Boolean = false, trace: Trace = Trace()): Boolean = lock.withLock {
         val t = trace.copy(regionId = regionId)
         if (!force && alertsPaused(pausedUntil(), clock())) return@withLock suppressed(t, "paused")
-        if (!force && onScreen()) return@withLock suppressed(t, "app_on_screen")
         if (!force && isBranchMuted(regionId, mutedBrandKeys(), mutedBranchIds())) return@withLock suppressed(t, "branch_muted")
         val key = brandKeyOfRegion(regionId)
         val now = clock()

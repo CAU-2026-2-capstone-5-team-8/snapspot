@@ -193,12 +193,6 @@ class StepsTest {
     }
 
     @Test
-    fun `while the app is open the alert is held for after it closes, and nothing has to keep the app awake`() {
-        assertEquals(StepCheckPlan.HOLD, stepCheckPlan(BLOCKED_ON_SCREEN, evenIfBlocked = false))
-        assertEquals(StepCheckPlan.HOLD, stepCheckPlan(BLOCKED_ON_SCREEN, evenIfBlocked = true))
-    }
-
-    @Test
     fun `a stale hold is replaced with its new step window`() {
         val fresh = PendingAlert("p1", "p1", target.latitude, target.longitude, since = NOW + PENDING_MAX_MS + 1, stepBase = 5000, stepAt = NOW + PENDING_MAX_MS + 1)
         assertEquals(fresh, mergePending(listOf(held), fresh).single())

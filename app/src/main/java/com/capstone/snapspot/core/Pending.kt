@@ -155,36 +155,30 @@ fun entryAction(speed: Float?, stepsReadable: Boolean, tracking: Boolean = false
 }
 
 /**
- * `onScreen`: the app shows no notifications while open, and a held place up to 1km away is outside
- * its "지금 근처예요" radius, so an alert due now waits for the app to close instead of vanishing.
  * `stepsPerMin`: from [stepRate]; null when steps are unknown, then the position decides alone.
  * `tracking`: walk tracking is running and decides by itself ([entryAction]); a hold made before it started waits
  * for it to end.
  */
 fun decidePending(
-    p: PendingAlert, fix: Fix?, now: Long, onScreen: Boolean = false, stepsPerMin: Float? = null, tracking: Boolean = false,
+    p: PendingAlert, fix: Fix?, now: Long, stepsPerMin: Float? = null, tracking: Boolean = false,
 ): PendingDecision {
     if (now - p.since > PENDING_MAX_MS) return PendingDecision.DROP
     if (tracking) return PendingDecision.RECHECK
     // Still sitting: no need for a position at all.
     if (stepsPerMin != null && stepsPerMin < STEP_WALK_PER_MIN) return PendingDecision.RECHECK
     val stepping = stepsPerMin != null && stepsPerMin >= STEP_RUN_PER_MIN
-    return decideByPosition(p, fix, onScreen, stepping)
+    return decideByPosition(p, fix, stepping)
 }
 
 /**
  * The position part of a recheck, shared by every way of telling motion: no fix, or a fast fix of a user who is not
- * clearly on foot, keeps waiting; too far from the held place drops; the open app waits; otherwise alert.
+ * clearly on foot, keeps waiting; too far from the held place drops; otherwise alert.
  * `onFoot`: motion says the user is clearly stepping, so a fast-looking fix is not a vehicle.
  */
-fun decideByPosition(p: PendingAlert, fix: Fix?, onScreen: Boolean, onFoot: Boolean): PendingDecision {
+fun decideByPosition(p: PendingAlert, fix: Fix?, onFoot: Boolean): PendingDecision {
     if (fix == null || (isVehicleSpeed(fix.speed) && !onFoot)) return PendingDecision.RECHECK
     val near = distanceMeters(fix.at, Coords(p.latitude, p.longitude)) <= PENDING_NEAR_M
-    return when {
-        !near -> PendingDecision.DROP
-        onScreen -> PendingDecision.RECHECK
-        else -> PendingDecision.ALERT
-    }
+    return if (near) PendingDecision.ALERT else PendingDecision.DROP
 }
 
 /**
@@ -226,15 +220,10 @@ fun nextRecheckDelayMs(held: List<PendingAlert>, now: Long): Long? {
     return (firstCheck - now).coerceIn(0L, RECHECK_DELAY_MS)
 }
 
-/** The reason `AlertService` gives while the app is open: its alerts wait for the app to close. */
-const val BLOCKED_ON_SCREEN = "app_on_screen"
-
 /** What a slow arrival does once steps can be counted. */
 enum class StepCheckPlan {
     /** No alert could go out anyway: no hold, no check. */
     SKIP,
-    /** Hold and let the scheduled recheck look; nothing needs to keep the app awake. */
-    HOLD,
     /** Hold and keep the app awake for the minute, so the check runs on time with the counter on. */
     HOLD_AWAKE,
 }
@@ -242,12 +231,10 @@ enum class StepCheckPlan {
 /**
  * `blocked`: why an alert for this place could not go out right now, or null when it could
  * (`AlertService.blockedReason`). A step check that cannot end in an alert is skipped: it would only put the
- * "checking" notification on the screen for nothing. The open app is the exception: its alert waits for the app to
- * close, and the open app keeps the counter on by itself. `evenIfBlocked`: the debug build measures every arrival.
+ * "checking" notification on the screen for nothing. `evenIfBlocked`: the debug build measures every arrival.
  */
 fun stepCheckPlan(blocked: String?, evenIfBlocked: Boolean): StepCheckPlan = when {
     blocked == null -> StepCheckPlan.HOLD_AWAKE
-    blocked == BLOCKED_ON_SCREEN -> StepCheckPlan.HOLD
     evenIfBlocked -> StepCheckPlan.HOLD_AWAKE
     else -> StepCheckPlan.SKIP
 }
