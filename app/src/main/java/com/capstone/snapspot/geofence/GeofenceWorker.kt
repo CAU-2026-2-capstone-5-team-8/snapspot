@@ -27,6 +27,8 @@ import com.capstone.snapspot.location.StepReading
 import com.capstone.snapspot.location.currentFix
 import com.capstone.snapspot.location.evidence
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import com.capstone.snapspot.diagnostics.decodeLocationEvidence
 import com.capstone.snapspot.notify.CHANNEL_ID
 import com.capstone.snapspot.notify.ensureChannel
@@ -55,6 +57,7 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             if (steps != null) trace = trace.copy(motion = describeSteps(steps.count, steps.countingSinceMs, System.currentTimeMillis()))
             var outcome = WorkOutcome.SUCCESS
             var failureReason: String? = null
+            val tracking = transition == Geofence.GEOFENCE_TRANSITION_ENTER && trackerRunning(c)
             for (regionId in ids) {
                 val t = trace.copy(regionId = regionId)
                 when {
@@ -72,7 +75,7 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                         }
                     }
                     transition != Geofence.GEOFENCE_TRANSITION_ENTER -> Unit
-                    else -> enter(c, regionId, t, speed, steps)
+                    else -> enter(c, regionId, t, speed, steps, tracking)
                 }
             }
             return workResult(c.history, trace, outcome, failureReason)
@@ -85,13 +88,24 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
     }
 
     /**
-     * Fast → hold; slow with a step reading → hold and check steps in a minute; otherwise alert now. While walk
-     * tracking runs it decides instead: the arrival is only kept for when tracking ends, and nothing is alerted here.
+     * The walk tracker is running: the user switched it on, or the receiver woke it for this event. Started a moment
+     * ago, it may not be up yet; if it does not come up (Android refused the foreground service) the entry is decided
+     * here after all.
      */
-    private suspend fun enter(c: AppContainer, id: String, trace: Trace, speed: Float?, steps: StepReading?) {
-        val held = when (entryAction(speed, stepsReadable = steps != null, tracking = c.walkTrackingUntil.value != null)) {
-            EntryAction.HOLD_FOR_TRACKER -> {
-                holdForTracker(c, id, trace, steps?.count)
+    private suspend fun trackerRunning(c: AppContainer): Boolean {
+        if (c.walkTrackingUntil.value != null) return true
+        if (!inputData.getBoolean(TRACKER, false)) return false
+        return withTimeoutOrNull(TRACKER_WAIT_MS) { c.walkTrackingUntil.first { it != null } } != null
+    }
+
+    /**
+     * Fast → hold; slow with a step reading → hold and check steps in a minute; otherwise alert now. While the walk
+     * tracker runs (`tracking`) it decides instead: nothing is alerted or held here, the entry is only recorded.
+     */
+    private suspend fun enter(c: AppContainer, id: String, trace: Trace, speed: Float?, steps: StepReading?, tracking: Boolean) {
+        val held = when (entryAction(speed, stepsReadable = steps != null, tracking = tracking)) {
+            EntryAction.LEAVE_TO_TRACKER -> {
+                c.history.record("entry_left", trace, "walk_tracking")
                 return
             }
             EntryAction.ALERT_NOW -> false
@@ -118,20 +132,6 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         // Refused by Android: the recheck that `hold` scheduled does the check, late or not, as before the service existed.
         if (plan == StepCheckPlan.HOLD_AWAKE) StepCheckService.start(applicationContext, c.history, trace.eventId)
         return true
-    }
-
-    /**
-     * Walk tracking is running: it alerts this place by itself when the user walks inside its radius. The arrival is
-     * kept like one passed in a vehicle, for the recheck after tracking ends. Not when no alert could go out anyway (a
-     * cooldown, a limit: the tracker's own alert a moment ago is the usual one); then it is recorded and left.
-     */
-    private suspend fun holdForTracker(c: AppContainer, id: String, trace: Trace, steps: Long?) {
-        val blocked = c.alerts.blockedReason(id)
-        if (stepCheckPlan(blocked, evenIfBlocked = false) == StepCheckPlan.SKIP) {
-            c.history.record("hold_skipped", trace, blocked)
-            return
-        }
-        hold(c, id, trace, steps, RECHECK_DELAY_MS, "walk_tracking", stepCheck = false)
     }
 
     /**
@@ -193,5 +193,11 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         const val IDS = "ids"
         const val TRANSITION = "transition"
         const val SPEED = "speed"
+
+        /** The receiver woke the walk tracker for this event (boolean). */
+        const val TRACKER = "tracker"
+
+        /** How long the worker waits for a tracker the receiver has just started to come up. */
+        private const val TRACKER_WAIT_MS = 3_000L
     }
 }

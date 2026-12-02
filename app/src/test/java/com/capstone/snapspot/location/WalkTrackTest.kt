@@ -51,7 +51,7 @@ class WalkTrackTest {
         for (t in 0..seconds step 5) {
             now = start + t * sec
             val fix = Fix(at(fromM + speed * t), fixSpeed, timeMs = now, accuracyM = 10f)
-            track.onFix(fix, 1000 + (now - NOW) / sec * stepsPerMin / 60, NOW - 60 * sec, trackTargets(repo.places.value, branches, now), now)
+            track.onFix(fix, 1000 + (now - NOW) / sec * stepsPerMin / 60, NOW - 60 * sec, trackTargets(repo.places.value, branches, repo.coupons.value, now), now)
         }
         now += 5 * sec
     }
@@ -130,8 +130,9 @@ class WalkTrackTest {
         assertTrue(notifier.shown.isEmpty())
         val skip = types("track_skip").single()
         assertEquals("vehicle", skip.outcome)
-        // The record says what decided: 40 "steps" a minute, and 6.3 m/s by the distance covered.
-        assertEquals("track=vehicle;spm=40;moved=6.3", skip.trace.motion)
+        // Without a speed the first minute waits for GPS; then the record says what decided: 40 "steps" a minute, and
+        // 6.7 m/s by the distance covered.
+        assertEquals("track=vehicle;spm=40;moved=6.7", skip.trace.motion)
     }
 
     @Test

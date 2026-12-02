@@ -18,7 +18,7 @@ internal const val PAUSE_EXPLANATION =
 
 internal const val WALK_MODE_TITLE = "걷기 모드"
 internal const val WALK_MODE_EXPLANATION =
-    "켜 두면 걷는 동안 위치를 5초마다 확인해서, 저장한 곳에 닿기 전에 알려 드려요. 켜져 있는 동안 알림이 하나 떠 있고 배터리를 더 써요. 2시간 뒤에는 저절로 꺼져요."
+    "저장한 곳 근처에 가면 저절로 켜져서, 걷는 동안 위치를 5초마다 확인하고 닿기 전에 알려 드려요. 근처를 벗어나거나 걷지 않으면 저절로 꺼져요. 켜져 있는 동안 알림이 하나 떠 있고 배터리를 더 써요. 직접 켜면 2시간 동안 켜져 있어요."
 internal const val WALK_MODE_REFUSED = "켜지 못했어요. 아래 휴대폰 상태에서 위치 권한을 확인해 주세요."
 
 /** The 걷기 모드 section's one-line value. `until`: when the running tracking ends by itself (ms), null while it is off. */

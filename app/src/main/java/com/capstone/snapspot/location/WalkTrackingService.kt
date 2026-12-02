@@ -26,8 +26,10 @@ import com.capstone.snapspot.core.TRACK_INTERVAL_MS
 import com.capstone.snapspot.core.TRACK_AUTO_MAX_MS
 import com.capstone.snapspot.core.TRACK_MANUAL_MAX_MS
 import com.capstone.snapspot.core.TrackSession
+import com.capstone.snapspot.core.TrackStatus
 import com.capstone.snapspot.core.TrackTarget
 import com.capstone.snapspot.core.isBranchMuted
+import com.capstone.snapspot.core.trackStatus
 import com.capstone.snapspot.core.trackTargets
 import com.capstone.snapspot.core.withoutMuted
 import com.capstone.snapspot.diagnostics.EventHistory
@@ -66,6 +68,10 @@ class WalkTrackingService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var stopped = false
 
+    /** What the notification says right now, and whether the user switched this run on. */
+    private var shown: TrackStatus? = null
+    private var manualRun = true
+
     /** The running session and when it began, for the last line of the record. */
     @Volatile private var session: TrackSession? = null
     @Volatile private var startedAt = 0L
@@ -91,19 +97,21 @@ class WalkTrackingService : Service() {
         val manual = intent?.getBooleanExtra(EXTRA_MANUAL, true) ?: true
         val limit = if (manual) TRACK_MANUAL_MAX_MS else TRACK_AUTO_MAX_MS
         // Started as a foreground service: the notification has to come first, whatever happens next.
-        if (!goForeground(limit) || !hasFineLocation(this) || !requestPositions()) {
+        manualRun = manual
+        if (!goForeground() || !hasFineLocation(this) || !requestPositions(c, System.currentTimeMillis() + limit)) {
             c.history.record(EVENT_START, Trace(reason = if (manual) "manual" else "auto"), "refused")
             end(c, "refused", record = false)
             return START_NOT_STICKY
         }
         keepAwake(limit)
-        c.walkTrackingUntil.value = System.currentTimeMillis() + limit
         loop = scope.launch { run(c, manual) }
         return START_NOT_STICKY
     }
 
-    private fun goForeground(limitMs: Long): Boolean = try {
-        val n = notification(limitMs)
+    private fun goForeground(): Boolean = try {
+        val first = trackStatus(located = false, nextName = null, nextM = null, motion = null, manual = manualRun)
+        shown = first
+        val n = notification(first)
         if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         else startForeground(NOTIFICATION_ID, n)
         true
@@ -112,18 +120,27 @@ class WalkTrackingService : Service() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun requestPositions(): Boolean = try {
+    private fun requestPositions(c: AppContainer, until: Long): Boolean = try {
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, TRACK_INTERVAL_MS)
             .setMinUpdateIntervalMillis(TRACK_INTERVAL_MS)
             .setWaitForAccurateLocation(false)
             .build()
         // The request can still fail after this returns (the task reports it): then there is nothing to track with,
-        // and the session must not sit there showing "켜짐" and holding the processor awake.
+        // and the session must not sit there showing "켜짐" and holding the processor awake. So the tracking counts as
+        // on only once the request is accepted: the geofence worker hands its entries over when it sees that
+        // (GeofenceWorker.trackerRunning), and after a failure they have to stay with the worker.
         LocationServices.getFusedLocationProviderClient(this).requestLocationUpdates(request, callback, Looper.getMainLooper())
+            .addOnSuccessListener { up(c, until) }
             .addOnFailureListener { end(container(), "location_failed") }
         true
     } catch (_: Exception) {
         false
+    }
+
+    /** The positions are coming: the tracking is on, unless it has been ended meanwhile. */
+    @Synchronized
+    private fun up(c: AppContainer, until: Long) {
+        if (!stopped) c.walkTrackingUntil.value = until
     }
 
     /** With the screen off the processor would sleep between positions; the step counter is read with each one. */
@@ -148,7 +165,10 @@ class WalkTrackingService : Service() {
                 if (loc != null) {
                     val steps = c.steps.read()
                     val now = System.currentTimeMillis()
-                    track.onFix(loc.toFix(), steps?.count, steps?.countingSinceMs, targets(c, now), now)
+                    val tick = track.onFix(loc.toFix(), steps?.count, steps?.countingSinceMs, currentTrackTargets(c, now), now)
+                    show(trackStatus(tick.located, tick.next?.let { nameOf(c, it.id) }, tick.nextM, tick.motion, manual))
+                } else {
+                    show(trackStatus(located = false, nextName = null, nextM = null, motion = null, manual = manual))
                 }
                 val ended = session.stopReason(System.currentTimeMillis())
                 if (ended != null) {
@@ -164,13 +184,16 @@ class WalkTrackingService : Service() {
         end(c, reason)
     }
 
-    /** What to watch right now: read again at every position, so a place saved or muted on the way counts at once. */
-    private fun targets(c: AppContainer, now: Long): List<TrackTarget> {
-        val s = c.settings.state.value
-        val branches = c.repo.window.value?.branches.orEmpty()
-            .filterNot { (id, _) -> isBranchMuted(id, s.mutedBrandKeys, s.mutedBranchIds) }
-            .mapValues { Coords(it.value.latitude, it.value.longitude) }
-        return trackTargets(withoutMuted(c.repo.places.value, s.mutedPlaceIds), branches, now)
+    /** The name a target goes by: the saved place's, or the branch's. */
+    private fun nameOf(c: AppContainer, id: String): String? =
+        c.repo.places.value.firstOrNull { it.id == id }?.name ?: c.repo.window.value?.branches?.get(id)?.name
+
+    /** Puts `status` on the notification that stays up, when it says something new. Not after the tracking has ended. */
+    @Synchronized
+    private fun show(status: TrackStatus) {
+        if (stopped || status == shown) return
+        shown = status
+        runCatching { getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(status)) }
     }
 
     /** Ends the tracking once, whoever asks: the session's own limit, the notification's button, or a failure. */
@@ -199,8 +222,12 @@ class WalkTrackingService : Service() {
         super.onDestroy()
     }
 
-    /** Silent and low in the list: it says why the position is being followed, and how to stop it. */
-    private fun notification(limitMs: Long): Notification {
+    /**
+     * Silent and low in the list. Android wants it there for as long as the position is followed, so it says how far
+     * the next saved place is (core/Tracking.kt [trackStatus]) and how to stop. Kept off the lock screen, where the
+     * alerts themselves belong.
+     */
+    private fun notification(status: TrackStatus): Notification {
         val channel = NotificationChannel(CHANNEL, "걷기 모드", NotificationManager.IMPORTANCE_LOW).apply {
             description = "걷는 동안 저장한 곳에 가까워지는지 확인하는 동안 보여요."
             setShowBadge(false)
@@ -208,13 +235,15 @@ class WalkTrackingService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, WalkTrackingService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
-        val hours = limitMs / (60 * 60_000L)
-        val limit = if (hours >= 1) "${hours}시간" else "${limitMs / 60_000L}분"
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.notification_icon)
-            .setContentTitle("걷기 모드가 켜져 있어요")
-            .setContentText("저장한 곳에 가까워지면 알려 드려요. $limit 뒤에 꺼져요.")
+            .setContentTitle(status.title)
+            .setContentText(status.text)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .setOngoing(true)
+            // The distance changes every few seconds: no sound, no time stamp jumping about.
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
             .setContentIntent(open)
             .addAction(0, "끄기", stop)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
@@ -231,8 +260,9 @@ class WalkTrackingService : Service() {
 
         /**
          * Starts the tracking, or leaves a running one as it is. `manual`: the user switched it on (the longer time
-         * limit, and only that ends it). False when it cannot start: no precise location permission, or Android
-         * does not allow a foreground service right now.
+         * limit, and only that ends it); otherwise a geofence event woke it (core/Tracking.kt wakesTracker) and it
+         * ends by itself when nothing is near or nobody walks. False when it cannot start: no precise location
+         * permission, or Android does not allow a foreground service right now.
          */
         fun start(ctx: Context, history: EventHistory, manual: Boolean): Boolean {
             if (!hasFineLocation(ctx)) return false
@@ -250,6 +280,18 @@ class WalkTrackingService : Service() {
             runCatching { ctx.startService(Intent(ctx, WalkTrackingService::class.java).setAction(ACTION_STOP)) }
         }
     }
+}
+
+/**
+ * What the tracker watches right now: read again at every position, so a place saved or muted on the way counts at
+ * once. Also asked by the geofence receiver, to see whether waking the tracker is worth it.
+ */
+internal fun currentTrackTargets(c: AppContainer, now: Long): List<TrackTarget> {
+    val s = c.settings.state.value
+    val branches = c.repo.window.value?.branches.orEmpty()
+        .filterNot { (id, _) -> isBranchMuted(id, s.mutedBrandKeys, s.mutedBranchIds) }
+        .mapValues { Coords(it.value.latitude, it.value.longitude) }
+    return trackTargets(withoutMuted(c.repo.places.value, s.mutedPlaceIds), branches, c.repo.coupons.value, now)
 }
 
 private fun Location.toFix() = Fix(

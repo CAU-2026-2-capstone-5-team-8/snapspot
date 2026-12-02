@@ -18,9 +18,55 @@ class TrackingTest {
     @Test
     fun `the targets are the places that have not ended and the registered branches`() {
         val places = listOf(place(id = "p"), place(id = "gone", endDate = "2026-10-01"))
-        val targets = trackTargets(places, mapOf("b|k|1" to at(500.0)), NOW)
+        val targets = trackTargets(places, mapOf("b|k|1" to at(500.0)), emptyList(), NOW)
         assertEquals(listOf("p", "b|k|1"), targets.map { it.id })
         assertEquals(listOf(200.0, BRANCH_RADIUS_M), targets.map { it.radiusM })
+    }
+
+    @Test
+    fun `a place alerted within its cooldown is watched as resting`() {
+        val places = listOf(place(id = "fresh"), place(id = "told", lastNotifiedAt = NOW - min), place(id = "long ago", lastNotifiedAt = NOW - PLACE_COOLDOWN_MS))
+        assertEquals(listOf(false, true, false), trackTargets(places, emptyMap(), emptyList(), NOW).map { it.resting })
+    }
+
+    @Test
+    fun `a branch rests when its brand was alerted within its cooldown or has no gifticon to use`() {
+        val star = brandKey("스타벅스"); val mega = brandKey("메가커피"); val gone = brandKey("이디야")
+        val branches = mapOf("b|$star|1" to at(100.0), "b|$mega|2" to at(200.0), "b|$gone|3" to at(300.0), "b|none|4" to at(400.0))
+        val coupons = listOf(
+            coupon(id = "s", brand = "스타벅스", expiresAt = "2026-12-31"),
+            coupon(id = "m", brand = "메가커피", expiresAt = "2026-12-31", lastNotifiedAt = NOW - min),
+            coupon(id = "e", brand = "이디야", expiresAt = "2026-01-01"), // ran out long ago
+        )
+        assertEquals(listOf(false, true, true, true), trackTargets(emptyList(), branches, coupons, NOW).map { it.resting })
+    }
+
+    @Test
+    fun `coming inside a place or a branch wakes the tracker, the refresh region and resting alerts do not`() {
+        assertTrue(wakesTracker(enter = true, listOf("p1"), pausedUntil = null, NOW))
+        assertTrue(wakesTracker(enter = true, listOf(REFRESH_ID, "b|k|1"), pausedUntil = null, NOW))
+        assertFalse(wakesTracker(enter = true, listOf(REFRESH_ID), pausedUntil = null, NOW))
+        assertFalse(wakesTracker(enter = false, listOf("p1"), pausedUntil = null, NOW)) // leaving
+        assertFalse(wakesTracker(enter = true, listOf("p1"), pausedUntil = NOW + min, NOW)) // 알림 쉬기
+        assertTrue(wakesTracker(enter = true, listOf("p1"), pausedUntil = NOW - min, NOW)) // the rest is over
+    }
+
+    @Test
+    fun `only an entered place that can still alert wakes the tracker`() {
+        fun wakes(ids: List<String>, targets: List<TrackTarget>?) = wakesTracker(enter = true, ids, pausedUntil = null, NOW, targets)
+        val told = TrackTarget("told", at(0.0), 200.0, resting = true)
+        val watched = listOf(told, target("next", 598.0), target("b|k|1", 100.0))
+        // Opening the app repeats the entry of a place alerted an hour ago: nothing to track for, though another
+        // place that has not been alerted is 598 m away.
+        assertFalse(wakes(listOf("told"), watched))
+        assertTrue(wakes(listOf("told", "next"), watched))
+        assertTrue(wakes(listOf("b|k|1"), watched))
+        // A muted or ended place is not watched at all.
+        assertFalse(wakes(listOf("muted"), watched))
+        // Nothing watched at all: everything is muted or has ended.
+        assertFalse(wakes(listOf("told"), emptyList()))
+        // A caller that cannot tell what is watched wakes it; the tracker ends by itself.
+        assertTrue(wakes(listOf("told"), null))
     }
 
     @Test
@@ -148,8 +194,49 @@ class TrackingTest {
                 s.onFix(fix(1.4 * t + off, speed = speed, accuracy = 40f), 1000 + t * 70L / 60, NOW - min, targets, NOW + t * sec)
             }
             assertTrue(ticks.none { it.motion == TrackMotion.VEHICLE })
-            assertTrue(ticks.drop(6).all { it.motion == TrackMotion.WALKING && it.alert.isNotEmpty() })
+            assertTrue(ticks.drop(6).all { it.motion == TrackMotion.WALKING })
+            // With a speed on the fix the first half minute waits for the steps; without one, the first minute for GPS.
+            assertTrue(ticks.drop(if (speed == null) 12 else 6).all { it.alert.isNotEmpty() })
         }
+    }
+
+    @Test
+    fun `once GPS has been seen, a fix without a speed is not measured with`() {
+        val s = TrackSession(NOW, manual = true)
+        val far = listOf(target("far", 650.0, radius = 100.0))
+        // A minute of walking on GPS fixes, nowhere near the far shop.
+        assertTrue(walk(s, far, fromM = 0.0, seconds = 60).all { it.entered.isEmpty() })
+        // Then a Wi-Fi fix: no speed, said to be good to 20 m, and 560 m off, right at the far shop (what the phone did).
+        val wrong = s.onFix(fix(650.0, speed = null, accuracy = 20f), 1108, NOW - min, far, NOW + 65 * sec)
+        assertTrue(wrong.entered.isEmpty() && wrong.alert.isEmpty())
+        assertNull(wrong.movedMps)
+        // The next GPS fix goes on where the walk was, at walking pace: the wrong one left nothing behind.
+        val back = s.onFix(fix(98.0), 1116, NOW - min, far, NOW + 70 * sec)
+        assertEquals(TrackMotion.WALKING, back.motion)
+        assertFalse(isVehicleSpeed(back.movedMps))
+        assertTrue(back.entered.isEmpty())
+    }
+
+    @Test
+    fun `at the start a fix without a speed waits a minute for GPS, and counts after it on a phone that gives none`() {
+        // No step readings and no speed: by motion alone this is a walker at once.
+        val targets = listOf(target("shop", 0.0))
+        val s = TrackSession(NOW, manual = false)
+        val early = (0..55 step 5).map { t -> s.onFix(fix(0.0, speed = null), null, null, targets, NOW + t * sec) }
+        assertTrue(early.all { it.motion == TrackMotion.WALKING && it.entered.isEmpty() && it.alert.isEmpty() })
+        val after = s.onFix(fix(0.0, speed = null), null, null, targets, NOW + 60 * sec)
+        assertEquals(listOf("shop"), after.alert.map { it.id })
+    }
+
+    @Test
+    fun `positions kept before the first GPS fix are dropped when it comes`() {
+        val s = TrackSession(NOW, manual = true)
+        // What the phone did: a Wi-Fi fix 663 m from where the user was, and the GPS fix six seconds later.
+        s.onFix(fix(663.0, speed = null, accuracy = 20f), 1000, NOW - min, emptyList(), NOW)
+        val ticks = (6..66 step 5).map { t -> s.onFix(fix(1.4 * t), 1000 + t * 100L / 60, NOW - min, emptyList(), NOW + t * sec) }
+        // Measured from the wrong fix this would be 663 m in half a minute: a vehicle.
+        assertTrue(ticks.none { it.motion == TrackMotion.VEHICLE })
+        assertTrue(ticks.mapNotNull { it.movedMps }.all { it < 1.4f })
     }
 
     @Test
@@ -266,6 +353,52 @@ class TrackingTest {
     }
 
     @Test
+    fun `the next place is the nearest one that can still alert, with its distance`() {
+        val s = TrackSession(NOW, manual = true)
+        val targets = listOf(TrackTarget("told", at(50.0), 200.0, resting = true), target("near", 120.0), target("far", 400.0))
+        val tick = s.onFix(fix(0.0), 1000, NOW - min, targets, NOW)
+        assertTrue(tick.located)
+        assertEquals("near", tick.next?.id)
+        assertEquals(120.0, tick.nextM!!, 1.0)
+        // Its alert has gone out: the one after it is next.
+        s.settle("near")
+        assertEquals("far", s.onFix(fix(0.0), 1000, NOW - min, targets, NOW + 5 * sec).next?.id)
+        s.settle("far")
+        assertNull(s.onFix(fix(0.0), 1000, NOW - min, targets, NOW + 10 * sec).next)
+        // A fix too rough to measure with says nothing about what is next.
+        val rough = s.onFix(fix(0.0, accuracy = 80f), 1000, NOW - min, targets, NOW + 15 * sec)
+        assertFalse(rough.located)
+        assertNull(rough.next)
+    }
+
+    @Test
+    fun `the notification that stays up says how far the next place is`() {
+        assertEquals("120m", trackDistanceText(123.0))
+        assertEquals("10m", trackDistanceText(2.0))
+        assertEquals("1.0km", trackDistanceText(996.0))
+        assertEquals("1.2km", trackDistanceText(1249.0))
+        // Walking, switched on by hand.
+        assertEquals(TrackStatus("성수 카페까지 120m", "걷다가 가까워지면 알려 드려요."),
+            trackStatus(located = true, "성수 카페", 123.0, TrackMotion.WALKING, manual = true))
+        // Woken by a geofence event, standing.
+        assertEquals(TrackStatus("성수 카페까지 80m", "근처에 저장한 장소가 있어요."),
+            trackStatus(located = true, "성수 카페", 80.0, TrackMotion.WAITING, manual = false))
+        // On a bus, however it was switched on.
+        assertEquals("차량으로 이동 중이에요.", trackStatus(true, "성수 카페", 300.0, TrackMotion.VEHICLE, manual = true).text)
+        assertEquals("차량으로 이동 중이에요.", trackStatus(true, "성수 카페", 300.0, TrackMotion.VEHICLE, manual = false).text)
+        // Nothing left to alert.
+        assertEquals(TrackStatus("근처에 알릴 장소가 없어요", "알림을 곧 종료할게요."),
+            trackStatus(located = true, null, null, TrackMotion.WALKING, manual = false))
+        assertEquals(TrackStatus("걷기 모드가 켜져 있어요", "근처에 저장한 곳이 없어요."),
+            trackStatus(located = true, null, null, TrackMotion.WALKING, manual = true))
+        // No position yet: the setting's name only for one who switched it on.
+        assertEquals(TrackStatus("걷기 모드가 켜져 있어요", "위치를 확인하고 있어요."),
+            trackStatus(located = false, null, null, null, manual = true))
+        assertEquals(TrackStatus("근처에 저장한 장소가 있어요", "위치를 확인하고 있어요."),
+            trackStatus(located = false, null, null, null, manual = false))
+    }
+
+    @Test
     fun `a session the user switched on ends only at its time limit`() {
         val s = TrackSession(NOW, manual = true)
         s.onFix(fix(0.0), 1000, NOW - min, emptyList(), NOW)
@@ -290,6 +423,49 @@ class TrackingTest {
         (0..1800 step 5).forEach { t -> busy.onFix(fix(0.0), 1000 + t * 2L, NOW - min, near, NOW + t * sec) }
         assertNull(TrackSession(NOW, manual = false).apply { onFix(fix(0.0), 1000, NOW - min, near, NOW) }.stopReason(NOW + min))
         assertEquals("max_time", busy.stopReason(NOW + 30 * min))
+    }
+
+    @Test
+    fun `an automatic session ends five minutes after the last place that can still alert, though the walk goes on`() {
+        val s = TrackSession(NOW, manual = false)
+        // One shop to alert, and one alerted earlier today that only rests.
+        val targets = listOf(target("shop", 100.0), TrackTarget("told", at(150.0), 200.0, resting = true))
+        walk(s, targets, fromM = 0.0, seconds = 60)
+        s.settle("shop") // its alert went out
+        // Walking on for five minutes, never further than 600 m from either.
+        walk(s, targets, fromM = 84.0, seconds = 300, startAt = NOW + 65 * sec, steps0 = 1108)
+        assertNull(s.stopReason(NOW + 4 * min))
+        assertEquals("nothing_near", s.stopReason(NOW + 65 * sec + 5 * min))
+        // The same walk with the shop still open goes on.
+        val open = TrackSession(NOW, manual = false)
+        walk(open, targets, fromM = 0.0, seconds = 365)
+        assertNull(open.stopReason(NOW + 365 * sec))
+    }
+
+    @Test
+    fun `a ride does not end an automatic session for missing steps, and a place passed on it alerts once off`() {
+        val s = TrackSession(NOW, manual = false)
+        val targets = listOf(target("shop", 0.0))
+        // Five and a half minutes on the bus at 5 m/s, the counter standing still, stopping at the shop's door.
+        val ride = (0..330 step 5).map { t -> s.onFix(fix(-1650.0 + 5.0 * t, speed = 5f), 1000, NOW - min, targets, NOW + t * sec) }
+        assertEquals(1, ride.count { it.vehicle.isNotEmpty() })
+        assertTrue(ride.all { it.alert.isEmpty() })
+        // Without a step for more than five minutes, but riding: the session goes on.
+        assertNull(s.stopReason(NOW + 330 * sec))
+        // Off the bus inside the radius: no entry comes again for it, the session alerts it.
+        val walked = walk(s, targets, fromM = 0.0, seconds = 60, startAt = NOW + 335 * sec)
+        assertEquals(listOf("shop"), walked.first { it.alert.isNotEmpty() }.alert.map { it.id })
+    }
+
+    @Test
+    fun `sitting still after a ride ends an automatic session five minutes after the vehicle last moved`() {
+        val s = TrackSession(NOW, manual = false)
+        val targets = listOf(target("shop", 500.0))
+        ride(s, targets, fromM = 0.0, seconds = 60, speed = 6f, stepsPerMin = 0)
+        // Stopped 360 m on, no step taken: still a vehicle while the last minute holds the ride, then waiting.
+        (65..480 step 5).forEach { t -> s.onFix(fix(360.0, speed = 0f), 1000, NOW - min, targets, NOW + t * sec) }
+        assertNull(s.stopReason(NOW + 60 * sec + 5 * min - sec))
+        assertEquals("no_steps", s.stopReason(NOW + 60 * sec + 6 * min))
     }
 
     @Test
