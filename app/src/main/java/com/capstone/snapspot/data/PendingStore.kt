@@ -31,4 +31,7 @@ class PendingStore(dir: File) {
     suspend fun remove(settled: List<PendingAlert>) = lock.withLock {
         file.write(file.read().orEmpty().filterNot { it in settled })
     }
+
+    /** Drops every held alert (설정 > 관리자); a recheck that runs after finds nothing to do. */
+    suspend fun clear() = lock.withLock { file.write(emptyList()) }
 }
