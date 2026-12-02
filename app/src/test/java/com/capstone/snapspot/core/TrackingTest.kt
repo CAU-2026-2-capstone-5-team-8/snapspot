@@ -381,16 +381,21 @@ class TrackingTest {
         assertEquals(TrackStatus("성수 카페까지 120m", "걷다가 가까워지면 알려 드려요."),
             trackStatus(located = true, "성수 카페", 123.0, TrackMotion.WALKING, manual = true))
         // Woken by a geofence event, standing.
-        assertEquals(TrackStatus("성수 카페까지 80m", "근처라 저절로 켜졌어요. 벗어나면 꺼져요."),
+        assertEquals(TrackStatus("성수 카페까지 80m", "근처에 저장한 장소가 있어요."),
             trackStatus(located = true, "성수 카페", 80.0, TrackMotion.WAITING, manual = false))
-        // On a bus.
-        assertEquals("차로 이동하는 동안에는 알리지 않아요.", trackStatus(true, "성수 카페", 300.0, TrackMotion.VEHICLE, manual = true).text)
-        // Nothing left to alert, and no position yet.
-        assertEquals(TrackStatus("걷기 모드가 켜져 있어요", "지금은 알릴 저장한 곳이 없어요. 곧 꺼져요."),
+        // On a bus, however it was switched on.
+        assertEquals("차량으로 이동 중이에요.", trackStatus(true, "성수 카페", 300.0, TrackMotion.VEHICLE, manual = true).text)
+        assertEquals("차량으로 이동 중이에요.", trackStatus(true, "성수 카페", 300.0, TrackMotion.VEHICLE, manual = false).text)
+        // Nothing left to alert.
+        assertEquals(TrackStatus("근처에 알릴 장소가 없어요", "알림을 곧 종료할게요."),
             trackStatus(located = true, null, null, TrackMotion.WALKING, manual = false))
-        assertEquals(TrackStatus("걷기 모드가 켜져 있어요", "위치를 확인하는 중이에요."),
+        assertEquals(TrackStatus("걷기 모드가 켜져 있어요", "근처에 저장한 곳이 없어요."),
+            trackStatus(located = true, null, null, TrackMotion.WALKING, manual = true))
+        // No position yet: the setting's name only for one who switched it on.
+        assertEquals(TrackStatus("걷기 모드가 켜져 있어요", "위치를 확인하고 있어요."),
             trackStatus(located = false, null, null, null, manual = true))
-        assertEquals("근처라 저절로 켜졌어요. 위치를 확인하는 중이에요.", trackStatus(false, null, null, null, manual = false).text)
+        assertEquals(TrackStatus("근처에 저장한 장소가 있어요", "위치를 확인하고 있어요."),
+            trackStatus(located = false, null, null, null, manual = false))
     }
 
     @Test

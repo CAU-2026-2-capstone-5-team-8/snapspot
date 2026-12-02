@@ -192,17 +192,22 @@ fun trackDistanceText(meters: Double): String {
  * Android makes the tracker keep a notification up for as long as it follows the position, so it says something worth
  * a glance: how far the next saved place that can still alert is. `located`: the last position was measured with.
  * `nextName`, `nextM`: that place and the distance ([TrackTick.next]); null when nothing can alert. `manual`: the user
- * switched tracking on, otherwise a geofence event woke it.
+ * switched tracking on, otherwise a geofence event woke it. "걷기 모드" is named only when the user switched it on: one
+ * who never touched the setting does not know the word, so a woken run says what is near instead.
  */
-fun trackStatus(located: Boolean, nextName: String?, nextM: Double?, motion: TrackMotion?, manual: Boolean): TrackStatus {
-    val why = if (manual) "" else "근처라 저절로 켜졌어요. "
-    return when {
-        !located -> TrackStatus("걷기 모드가 켜져 있어요", "${why}위치를 확인하는 중이에요.")
-        nextName == null || nextM == null ->
-            TrackStatus("걷기 모드가 켜져 있어요", if (manual) "지금은 알릴 저장한 곳이 없어요." else "지금은 알릴 저장한 곳이 없어요. 곧 꺼져요.")
-        motion == TrackMotion.VEHICLE -> TrackStatus("${nextName}까지 ${trackDistanceText(nextM)}", "차로 이동하는 동안에는 알리지 않아요.")
-        else -> TrackStatus("${nextName}까지 ${trackDistanceText(nextM)}", if (manual) "걷다가 가까워지면 알려 드려요." else "${why}벗어나면 꺼져요.")
-    }
+fun trackStatus(located: Boolean, nextName: String?, nextM: Double?, motion: TrackMotion?, manual: Boolean): TrackStatus = when {
+    !located -> TrackStatus(if (manual) "걷기 모드가 켜져 있어요" else "근처에 저장한 장소가 있어요", "위치를 확인하고 있어요.")
+    nextName == null || nextM == null ->
+        if (manual) TrackStatus("걷기 모드가 켜져 있어요", "근처에 저장한 곳이 없어요.")
+        else TrackStatus("근처에 알릴 장소가 없어요", "알림을 곧 종료할게요.")
+    else -> TrackStatus(
+        "${nextName}까지 ${trackDistanceText(nextM)}",
+        when {
+            motion == TrackMotion.VEHICLE -> "차량으로 이동 중이에요."
+            manual -> "걷다가 가까워지면 알려 드려요."
+            else -> "근처에 저장한 장소가 있어요."
+        },
+    )
 }
 
 /**
