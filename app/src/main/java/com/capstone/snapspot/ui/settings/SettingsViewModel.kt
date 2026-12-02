@@ -6,6 +6,8 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.capstone.snapspot.SnapSpotApp
+import com.capstone.snapspot.core.ALERT_RESET_AT
+import com.capstone.snapspot.core.AlertRest
 import com.capstone.snapspot.core.DAILY_ALERT_CAP
 import com.capstone.snapspot.core.DeviceCheck
 import com.capstone.snapspot.core.GAP_HOURS_DEFAULT
@@ -14,8 +16,12 @@ import com.capstone.snapspot.core.MutedKind
 import com.capstone.snapspot.core.REGION_HOURS_DEFAULT
 import com.capstone.snapspot.core.TasteDislike
 import com.capstone.snapspot.core.deviceChecks
+import com.capstone.snapspot.core.alertRest
+import com.capstone.snapspot.core.model.Coupon
+import com.capstone.snapspot.core.model.Place
 import com.capstone.snapspot.core.mutedItems
 import com.capstone.snapspot.data.Settings
+import com.capstone.snapspot.diagnostics.Trace
 import com.capstone.snapspot.location.readDeviceState
 import com.capstone.snapspot.notify.MorningWorker
 import com.capstone.snapspot.ui.widget.setAlertPause
@@ -112,6 +118,35 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             store.setMorningAlert(on)
             if (on) MorningWorker.schedule(getApplication()) else MorningWorker.cancel(getApplication())
+        }
+    }
+
+    /** For the 관리자 section: which places and brands were alerted, and when. */
+    val places: StateFlow<List<Place>> = c.repo.places
+    val coupons: StateFlow<List<Coupon>> = c.repo.coupons
+
+    private val _resetDone = MutableStateFlow<AlertRest?>(null)
+    /** What rested just before the last reset, or null when none was made since the screen opened. */
+    val resetDone: StateFlow<AlertRest?> = _resetDone.asStateFlow()
+
+    /**
+     * 관리자 > 알림 기록 초기화 (debug builds only): every saved place and brand can alert again, and the daily cap, the
+     * gap and the region limit count from zero. Held alerts go too. A running walk mode is stopped, since its session
+     * keeps what it has alerted; the next entry into a radius starts a fresh one.
+     */
+    fun resetAlerts() {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val before = alertRest(c.repo.places.value, c.repo.coupons.value, now)
+            WalkTrackingService.stop(getApplication())
+            val placeIds = c.repo.places.value.filter { it.lastNotifiedAt != null }.map { it.id }.toSet()
+            if (placeIds.isNotEmpty()) c.repo.markPlacesNotified(placeIds, ALERT_RESET_AT)
+            val couponIds = c.repo.coupons.value.filter { it.lastNotifiedAt != null }.map { it.id }
+            if (couponIds.isNotEmpty()) c.repo.updateCoupons(couponIds) { it.copy(lastNotifiedAt = null) }
+            c.alertLog.clear()
+            c.pending.clear()
+            c.history.record("alert_reset", Trace(reason = "admin"), "cleared", regionIds = placeIds.toList())
+            _resetDone.value = before
         }
     }
 

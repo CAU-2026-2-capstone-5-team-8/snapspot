@@ -53,6 +53,7 @@ import com.capstone.snapspot.BuildConfig
 import com.capstone.snapspot.core.ALERTS_OFF
 import com.capstone.snapspot.core.AlertMode
 import com.capstone.snapspot.core.AlertPauseState
+import com.capstone.snapspot.core.AlertRest
 import com.capstone.snapspot.core.CheckLevel
 import com.capstone.snapspot.core.DAILY_ALERT_CAP
 import com.capstone.snapspot.core.DAILY_CAP_MAX
@@ -65,6 +66,9 @@ import com.capstone.snapspot.core.GAP_HOURS_MIN
 import com.capstone.snapspot.core.REGION_HOURS_DEFAULT
 import com.capstone.snapspot.core.TasteDislike
 import com.capstone.snapspot.core.alertPauseState
+import com.capstone.snapspot.core.alertResetDone
+import com.capstone.snapspot.core.alertRest
+import com.capstone.snapspot.core.alertRestValue
 import com.capstone.snapspot.core.deviceSummary
 import com.capstone.snapspot.core.pauseForHour
 import com.capstone.snapspot.core.pauseUntilEndOfToday
@@ -103,6 +107,9 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
     val device by vm.device.collectAsState()
     val walkUntil by vm.walkModeUntil.collectAsState()
     val walkRefused by vm.walkModeRefused.collectAsState()
+    val places by vm.places.collectAsState()
+    val coupons by vm.coupons.collectAsState()
+    val resetDone by vm.resetDone.collectAsState()
     val ctx = LocalContext.current
     val now = minuteClock()
     val pause = alertPauseState(settings.alertsPausedUntil, now)
@@ -161,6 +168,9 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
             SettingSection("휴대폰 상태", deviceSummary(device), urgent = device.any { it.level == CheckLevel.BLOCKED }) {
                 device.forEach { DeviceRow(it) { fix -> openFix(ctx, fix) } }
             }
+            if (BuildConfig.DEBUG) SettingSection(ADMIN_TITLE, alertRestValue(alertRest(places, coupons, now))) {
+                AdminBody(resetDone, vm::resetAlerts)
+            }
             Card {
                 // As tall as a folded section, whose 24dp chevron sets its height.
                 Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(SnapSpace.card), verticalAlignment = Alignment.CenterVertically) {
@@ -209,6 +219,15 @@ private fun DislikeBody(dislikes: List<TasteDislike>, now: Long, onRemove: (Stri
         "별로예요 기록 ${dislikes.size}곳 삭제", "지우면 이 장소들과 비슷한 곳이 다시 추천될 수 있어요.",
         onConfirm = { confirm = false; onClear() }, onDismiss = { confirm = false },
     )
+}
+
+/** What the reset clears, its button, and what the last press did. */
+@Composable
+private fun AdminBody(done: AlertRest?, onReset: () -> Unit) {
+    Text(ADMIN_RESET_EXPLANATION, style = SnapType.meta)
+    Text(ADMIN_RESET_DETAIL, style = SnapType.meta)
+    SecondaryButton(ADMIN_RESET_BUTTON, onReset, Modifier.fillMaxWidth())
+    done?.let { Text(alertResetDone(it), style = SnapType.meta.copy(color = SnapColors.ink)) }
 }
 
 /** A name, what it is, and the one thing that can be done with it. */

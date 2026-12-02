@@ -2,10 +2,12 @@
 package com.capstone.snapspot.ui.settings
 
 import com.capstone.snapspot.core.AlertMode
+import com.capstone.snapspot.core.BRAND_COOLDOWN_MS
 import com.capstone.snapspot.core.AlertPauseState
 import com.capstone.snapspot.core.DISLIKE_DAYS
 import com.capstone.snapspot.core.DeviceFix
 import com.capstone.snapspot.core.MORNING_HOUR
+import com.capstone.snapspot.core.PLACE_COOLDOWN_MS
 import com.capstone.snapspot.core.TasteDislike
 import com.capstone.snapspot.core.URGENT_DAYS
 import com.capstone.snapspot.core.recentDislikes
@@ -66,6 +68,15 @@ internal fun dislikeMeta(d: TasteDislike, now: Long, zone: ZoneId = ZoneId.syste
     }
     return listOf(kind, ago).filter { it.isNotEmpty() }.joinToString(" · ")
 }
+
+/** Debug builds only: the section that lets a demo walk the same street again. */
+internal const val ADMIN_TITLE = "관리자"
+internal const val ADMIN_RESET_EXPLANATION =
+    "보낸 알림 기록을 지워서, 이미 알린 곳도 다시 지나가면 알림이 오게 해요. 시연처럼 같은 길을 오갈 때 쓰는 개발용 기능이에요."
+internal val ADMIN_RESET_DETAIL =
+    "장소마다 ${PLACE_COOLDOWN_MS / 3_600_000}시간, 브랜드마다 ${BRAND_COOLDOWN_MS / 3_600_000}시간 쉬는 시간과 하루 개수·간격 기록이 지워져요. " +
+        "켜져 있는 걷기 모드는 꺼지고, 지금 반경 안에 있는 곳은 한 번 벗어났다가 다시 들어가면 알려요."
+internal const val ADMIN_RESET_BUTTON = "알림 기록 초기화"
 
 internal fun fixLabel(fix: DeviceFix): String = when (fix) {
     DeviceFix.APP_PERMISSIONS -> "앱 권한 열기"
