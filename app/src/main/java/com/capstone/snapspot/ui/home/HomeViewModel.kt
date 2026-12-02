@@ -68,6 +68,7 @@ import com.capstone.snapspot.geofence.SyncResult
 import com.capstone.snapspot.geofence.hasBackgroundLocation
 import com.capstone.snapspot.geofence.hasFineLocation
 import com.capstone.snapspot.notify.notificationsAllowed
+import com.capstone.snapspot.ui.map.ME_GLIDE_MS
 import com.capstone.snapspot.ui.map.MapFocus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -155,6 +156,8 @@ private data class TastePool(val at: Coords, val saves: List<TasteSave>, val can
 class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private val c = (app as SnapSpotApp).container
     val here: StateFlow<Coords?> = c.location.here
+    /** The map's dot: every GPS fix while the app is open, so it glides along on a bus. */
+    val dot: StateFlow<Coords?> = c.location.dot
     val window = c.repo.window
     val registration = c.registration.state
     /** Places the user turned alerts off for. */
@@ -304,8 +307,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         refreshPerms()
         // While following, the map keeps the user in view and searches again after moving 1.5km.
         viewModelScope.launch {
-            combine(here, _following) { at, on -> at.takeIf { on } }.filterNotNull().collect { at ->
-                _focus.value = MapFocus(at, System.nanoTime(), zoom = null, keepZoom = holdZoom)
+            // The camera follows the dot, gliding over the time to the next fix instead of jumping every 25m.
+            combine(dot, _following) { at, on -> at.takeIf { on } }.filterNotNull().collect { at ->
+                _focus.value = MapFocus(at, System.nanoTime(), zoom = null, keepZoom = holdZoom, animMs = ME_GLIDE_MS)
                 if (needsMapSearch(_mapSearchAt.value, at)) searchMap(at)
             }
         }

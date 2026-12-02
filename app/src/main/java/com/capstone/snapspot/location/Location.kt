@@ -9,6 +9,7 @@ import android.os.SystemClock
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.Fix
 import com.capstone.snapspot.core.LiveFix
+import com.capstone.snapspot.core.distanceMeters
 import com.capstone.snapspot.diagnostics.LocationEvidence
 import kotlinx.coroutines.CancellationException
 import com.capstone.snapspot.geofence.hasFineLocation
@@ -25,11 +26,18 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
-/** The user's position while the app is open (25m steps), for distances, the map and the in-app watcher. */
+/**
+ * The user's position while the app is open. GPS about every second feeds [dot] (the map's blue dot and its
+ * follow camera, which glide between fixes); [here] (distances, routes, the in-app watcher) moves in 25m steps
+ * as before, so the heavier work does not re-run every second.
+ */
 class LocationTracker(private val ctx: Context) {
     private val fused = LocationServices.getFusedLocationProviderClient(ctx)
     private val _here = MutableStateFlow<Coords?>(null)
     val here: StateFlow<Coords?> = _here.asStateFlow()
+    private val _dot = MutableStateFlow<Coords?>(null)
+    /** Every usable fix while the app tracks: on a bus it moves every second or so instead of jumping 80m every 10s. */
+    val dot: StateFlow<Coords?> = _dot.asStateFlow()
     /** The tracked fix while the app tracks one, with when it was taken; null once tracking stops (the widgets). */
     private val _live = MutableStateFlow<LiveFix?>(null)
     val live: StateFlow<LiveFix?> = _live.asStateFlow()
@@ -37,6 +45,11 @@ class LocationTracker(private val ctx: Context) {
 
     private fun take(loc: Location) {
         val at = Coords(loc.latitude, loc.longitude)
+        // A rough network fix between GPS ones would make the dot hop back and forth.
+        if (_dot.value != null && loc.hasAccuracy() && loc.accuracy > ROUGH_FIX_M) return
+        _dot.value = at
+        val last = _here.value
+        if (last != null && distanceMeters(last, at) < HERE_STEP_M) return
         _here.value = at
         if (running) _live.value = LiveFix(at, loc.time)
     }
@@ -52,7 +65,9 @@ class LocationTracker(private val ctx: Context) {
         if (running || !hasFineLocation(ctx)) return
         running = true
         fused.lastLocation.addOnSuccessListener { loc -> if (loc != null && _live.value == null) take(loc) }
-        val req = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 10_000).setMinUpdateDistanceMeters(25f).build()
+        // GPS only while the app is on screen (stopped in onStop): Wi-Fi/cell every 10s lagged and jumped on a bus.
+        val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 2_000)
+            .setMinUpdateIntervalMillis(1_000).setMinUpdateDistanceMeters(2f).build()
         fused.requestLocationUpdates(req, callback, Looper.getMainLooper())
     }
 
@@ -61,6 +76,13 @@ class LocationTracker(private val ctx: Context) {
         running = false
         _live.value = null
         fused.removeLocationUpdates(callback)
+    }
+
+    private companion object {
+        /** [here] moves in steps this long, like the old 25m update distance. */
+        const val HERE_STEP_M = 25.0
+        /** A fix less sure than this is skipped once the dot has a position. */
+        const val ROUGH_FIX_M = 60f
     }
 
     @SuppressLint("MissingPermission")
