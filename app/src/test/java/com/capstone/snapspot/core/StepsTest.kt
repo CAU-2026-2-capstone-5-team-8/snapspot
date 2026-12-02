@@ -72,6 +72,13 @@ class StepsTest {
     }
 
     @Test
+    fun `while walk tracking runs an arrival is only kept for it, whatever the speed and steps say`() {
+        for (speed in listOf(8f, 1.2f, 0f, null)) for (steps in listOf(true, false)) {
+            assertEquals(EntryAction.HOLD_FOR_TRACKER, entryAction(speed, stepsReadable = steps, tracking = true))
+        }
+    }
+
+    @Test
     fun `no steps means still sitting, so it waits without needing a position`() {
         assertEquals(PendingDecision.RECHECK, decidePending(held, null, NOW + min, stepsPerMin = 3f))
         // even a slow fix next to the place does not alert while the steps say sitting

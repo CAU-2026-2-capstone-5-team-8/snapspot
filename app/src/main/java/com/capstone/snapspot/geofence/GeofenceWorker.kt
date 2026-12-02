@@ -84,9 +84,16 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         }
     }
 
-    /** Fast → hold; slow with a step reading → hold and check steps in a minute; otherwise alert now. */
+    /**
+     * Fast → hold; slow with a step reading → hold and check steps in a minute; otherwise alert now. While walk
+     * tracking runs it decides instead: the arrival is only kept for when tracking ends, and nothing is alerted here.
+     */
     private suspend fun enter(c: AppContainer, id: String, trace: Trace, speed: Float?, steps: StepReading?) {
-        val held = when (entryAction(speed, stepsReadable = steps != null)) {
+        val held = when (entryAction(speed, stepsReadable = steps != null, tracking = c.walkTrackingUntil.value != null)) {
+            EntryAction.HOLD_FOR_TRACKER -> {
+                holdForTracker(c, id, trace, steps?.count)
+                return
+            }
             EntryAction.ALERT_NOW -> false
             EntryAction.HOLD -> hold(c, id, trace, steps?.count, RECHECK_DELAY_MS, "speed_above_threshold", stepCheck = false)
             EntryAction.HOLD_AND_CHECK_STEPS -> holdForStepCheck(c, id, trace, steps?.count)
@@ -111,6 +118,20 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         // Refused by Android: the recheck that `hold` scheduled does the check, late or not, as before the service existed.
         if (plan == StepCheckPlan.HOLD_AWAKE) StepCheckService.start(applicationContext, c.history, trace.eventId)
         return true
+    }
+
+    /**
+     * Walk tracking is running: it alerts this place by itself when the user walks inside its radius. The arrival is
+     * kept like one passed in a vehicle, for the recheck after tracking ends. Not when no alert could go out anyway (a
+     * cooldown, a limit: the tracker's own alert a moment ago is the usual one); then it is recorded and left.
+     */
+    private suspend fun holdForTracker(c: AppContainer, id: String, trace: Trace, steps: Long?) {
+        val blocked = c.alerts.blockedReason(id)
+        if (stepCheckPlan(blocked, evenIfBlocked = false) == StepCheckPlan.SKIP) {
+            c.history.record("hold_skipped", trace, blocked)
+            return
+        }
+        hold(c, id, trace, steps, RECHECK_DELAY_MS, "walk_tracking", stepCheck = false)
     }
 
     /**

@@ -64,6 +64,27 @@ class PendingRecheckTest {
         }
     }
 
+    @Test fun `while walk tracking runs a hold waits, and is alerted by the first check after it ends`() = runTest {
+        val repo = Repository(dir)
+        repo.upsertCoupon(coupon(id = "c", expiresAt = "2026-12-31"))
+        val pending = PendingStore(dir)
+        pending.add(held())
+        val notifier = FakeNotifier()
+        val alerts = AlertService(repo, notifier) { NOW }
+        var tracking = true
+        val recheck = PendingRecheck(pending, alerts, tracking = { tracking }) { NOW }
+        // A bus at a red light: slow, close, steps unknown. Without tracking this alerts.
+        val redLight = Fix(Coords(37.5, 127.0), 0f)
+        recheck.check(redLight, Trace())
+        recheck.check(redLight, Trace())
+        assertTrue(notifier.shown.isEmpty())
+        assertEquals(1, pending.all().size)
+        tracking = false
+        recheck.check(redLight, Trace())
+        assertEquals(1, notifier.shown.size)
+        assertTrue(pending.all().isEmpty())
+    }
+
     @Test fun `on-screen holds wait and expired holds drop without posting`() = runTest {
         val repo = Repository(dir)
         repo.upsertCoupon(coupon(id = "c"))
