@@ -22,7 +22,7 @@ const val TRACK_MAX_ACCURACY_M = 50f
 /** A target within this distance keeps an automatic session going. */
 const val TRACK_NEAR_M = 600.0
 
-/** An automatic session ends after this long with nothing near, or without a step. */
+/** An automatic session ends after this long with nothing near, or without a step or a ride. */
 const val TRACK_IDLE_MS = 5 * 60_000L
 
 /** The longest an automatic session runs, and one the user switched on. */
@@ -212,8 +212,8 @@ fun trackStatus(located: Boolean, nextName: String?, nextM: Double?, motion: Tra
 
 /**
  * One run of the tracker, from its start to its stop. Keeps what has been seen and settled, the recent step
- * readings, and when a target was last near and a step last taken. `manual`: the user switched it on; then only
- * the time limit ends it. Not thread-safe: the service feeds it one position at a time.
+ * readings, and when a target was last near, a step last taken and a vehicle last moving. `manual`: the user switched
+ * it on; then only the time limit ends it. Not thread-safe: the service feeds it one position at a time.
  */
 class TrackSession(private val startedAt: Long, private val manual: Boolean) {
     private val seen = HashSet<String>()
@@ -226,6 +226,13 @@ class TrackSession(private val startedAt: Long, private val manual: Boolean) {
     private var gpsSeen = false
     private var lastNearAt = startedAt
     private var lastStepAt = startedAt
+
+    /**
+     * The last measured fix that read a vehicle. A ride takes no steps but is not standing still: ended on the bus, a
+     * session would not see the places passed on it once the user gets off inside their radius, and no entry would
+     * come again for them.
+     */
+    private var lastRideAt = startedAt
     private var stepsReadable = false
 
     /** Positions taken so far, and how many of them carried a speed of their own, for the diagnostic record. */
@@ -270,6 +277,7 @@ class TrackSession(private val startedAt: Long, private val manual: Boolean) {
         if (!located || (fix.speed == null && now - startedAt < TRACK_GPS_WAIT_MS)) {
             return TrackTick(motion, rate, moved, emptyList(), emptyList(), emptyList(), null)
         }
+        if (motion == TrackMotion.VEHICLE) lastRideAt = now
 
         val nearest = targets.minOfOrNull { distanceMeters(fix.at, it.at) }
         // Only what can still alert keeps an automatic session going: not a place in its cooldown, not one settled here.
@@ -308,13 +316,13 @@ class TrackSession(private val startedAt: Long, private val manual: Boolean) {
     /**
      * Why the session ends now ("max_time", "nothing_near", "no_steps"), or null while it goes on. One the user
      * switched on runs until its time limit; an automatic one also ends when nothing that can still alert is near, or
-     * nobody is walking (on a phone that gives no step readings, only the first of the two).
+     * nobody is walking or riding (on a phone that gives no step readings, only the first of the two).
      */
     fun stopReason(now: Long): String? = when {
         now - startedAt >= (if (manual) TRACK_MANUAL_MAX_MS else TRACK_AUTO_MAX_MS) -> "max_time"
         manual -> null
         now - lastNearAt >= TRACK_IDLE_MS -> "nothing_near"
-        stepsReadable && now - lastStepAt >= TRACK_IDLE_MS -> "no_steps"
+        stepsReadable && now - maxOf(lastStepAt, lastRideAt) >= TRACK_IDLE_MS -> "no_steps"
         else -> null
     }
 }

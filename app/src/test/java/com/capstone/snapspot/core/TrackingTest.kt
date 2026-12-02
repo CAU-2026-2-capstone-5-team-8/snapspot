@@ -443,6 +443,32 @@ class TrackingTest {
     }
 
     @Test
+    fun `a ride does not end an automatic session for missing steps, and a place passed on it alerts once off`() {
+        val s = TrackSession(NOW, manual = false)
+        val targets = listOf(target("shop", 0.0))
+        // Five and a half minutes on the bus at 5 m/s, the counter standing still, stopping at the shop's door.
+        val ride = (0..330 step 5).map { t -> s.onFix(fix(-1650.0 + 5.0 * t, speed = 5f), 1000, NOW - min, targets, NOW + t * sec) }
+        assertEquals(1, ride.count { it.vehicle.isNotEmpty() })
+        assertTrue(ride.all { it.alert.isEmpty() })
+        // Without a step for more than five minutes, but riding: the session goes on.
+        assertNull(s.stopReason(NOW + 330 * sec))
+        // Off the bus inside the radius: no entry comes again for it, the session alerts it.
+        val walked = walk(s, targets, fromM = 0.0, seconds = 60, startAt = NOW + 335 * sec)
+        assertEquals(listOf("shop"), walked.first { it.alert.isNotEmpty() }.alert.map { it.id })
+    }
+
+    @Test
+    fun `sitting still after a ride ends an automatic session five minutes after the vehicle last moved`() {
+        val s = TrackSession(NOW, manual = false)
+        val targets = listOf(target("shop", 500.0))
+        ride(s, targets, fromM = 0.0, seconds = 60, speed = 6f, stepsPerMin = 0)
+        // Stopped 360 m on, no step taken: still a vehicle while the last minute holds the ride, then waiting.
+        (65..480 step 5).forEach { t -> s.onFix(fix(360.0, speed = 0f), 1000, NOW - min, targets, NOW + t * sec) }
+        assertNull(s.stopReason(NOW + 60 * sec + 5 * min - sec))
+        assertEquals("no_steps", s.stopReason(NOW + 60 * sec + 6 * min))
+    }
+
+    @Test
     fun `without step readings an automatic session is not ended for missing steps`() {
         val s = TrackSession(NOW, manual = false)
         val near = listOf(target("shop", 400.0))
