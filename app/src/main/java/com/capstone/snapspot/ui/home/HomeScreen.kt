@@ -216,6 +216,7 @@ fun HomeScreen(
     val places by vm.places.collectAsState()
     val coupons by vm.coupons.collectAsState()
     val here by vm.here.collectAsState()
+    val dot by vm.dot.collectAsState()
     val hereName by vm.hereName.collectAsState()
     val win by vm.window.collectAsState()
     val perms by vm.perms.collectAsState()
@@ -484,7 +485,7 @@ fun HomeScreen(
                 SpotMap(
                     places = mapPlaces,
                     branches = mapBranches,
-                    here = here,
+                    here = dot ?: here,
                     focus = focus,
                     fit = fit,
                     modifier = Modifier.fillMaxSize(),

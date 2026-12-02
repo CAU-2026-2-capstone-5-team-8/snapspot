@@ -98,7 +98,7 @@ data class MapBranch(val id: String, val at: Coords, val urgent: Boolean, val ne
  * Without a `zoom`, the map keeps its own, zooming in only as far as [FOLLOW_ZOOM] (following the user);
  * with `keepZoom` it only moves, so a view the user widened (a brand's branches spread out) stays wide.
  */
-data class MapFocus(val at: Coords, val seq: Long, val zoom: Int? = 16, val keepZoom: Boolean = false)
+data class MapFocus(val at: Coords, val seq: Long, val zoom: Int? = 16, val keepZoom: Boolean = false, val animMs: Int = 350)
 
 /** Points the camera should bring into view; `seq` changes for every request. */
 data class MapFit(val points: List<Coords>, val seq: Long)
@@ -219,9 +219,14 @@ fun SpotMap(
         photos = photos + loaded
     }
     val overlays = remember(map) { Overlays() }
-    LaunchedEffect(map, places, branches, here, refresh, route, photos) {
+    LaunchedEffect(map, places, branches, refresh, route, photos) {
         val m = map ?: return@LaunchedEffect
-        draw(m, overlays, places, branches, here, refresh, route, density, face, photos)
+        draw(m, overlays, places, branches, refresh, route, density, face, photos)
+    }
+    // The user's dot on its own: it changes every second while moving, and gliding it keeps the rest untouched.
+    LaunchedEffect(map, here) {
+        val m = map ?: return@LaunchedEffect
+        drawMe(m, overlays, here, density, face)
     }
     LaunchedEffect(map, interactive) {
         val m = map ?: return@LaunchedEffect
@@ -247,7 +252,7 @@ fun SpotMap(
         val m = map ?: return@LaunchedEffect
         val f = focus ?: return@LaunchedEffect
         val zoom = f.zoom ?: if (f.keepZoom) m.zoomLevel else maxOf(m.zoomLevel, FOLLOW_ZOOM)
-        m.moveCamera(CameraUpdateFactory.newCenterPosition(LatLng.from(f.at.latitude, f.at.longitude), zoom), CameraAnimation.from(350))
+        m.moveCamera(CameraUpdateFactory.newCenterPosition(LatLng.from(f.at.latitude, f.at.longitude), zoom), CameraAnimation.from(f.animMs))
         onFocusDone(f.seq)
     }
 
@@ -313,7 +318,7 @@ private class Overlays {
 }
 
 private fun draw(
-    m: KakaoMap, o: Overlays, places: List<MapPlace>, branches: List<MapBranch>, here: Coords?, refresh: Pair<Coords, Double>?,
+    m: KakaoMap, o: Overlays, places: List<MapPlace>, branches: List<MapBranch>, refresh: Pair<Coords, Double>?,
     route: List<Coords>, density: Float, face: Typeface, photos: Map<String, Bitmap>,
 ) {
     val shapes = m.shapeManager?.layer ?: return
@@ -366,14 +371,29 @@ private fun draw(
                 .setTag(p.id).setClickable(true).setRank(rank)
         }
     }
-    here?.let {
-        put(ME_ID, it) {
-            LabelOptions.from("$ME_ID#${o.gen}", latLng(it)).setStyles(LabelStyles.from(LabelStyle.from(badge(ME_PIN, density, face)).setAnchorPoint(0.5f, 0.5f))).setRank(20)
-        }
-    }
+    keep += ME_ID // drawn by drawMe
     val gone = o.labels.keys - keep
     for (id in gone) o.labels.remove(id)?.second?.let { labels.remove(it) }
 }
+
+/** The user's dot: added once, then glided to each new fix instead of jumping there. */
+private fun drawMe(m: KakaoMap, o: Overlays, here: Coords?, density: Float, face: Typeface) {
+    val labels = m.labelManager?.layer ?: return
+    val old = o.labels[ME_ID]
+    when {
+        here == null -> o.labels.remove(ME_ID)?.second?.let { labels.remove(it) }
+        old == null -> o.labels[ME_ID] = here to labels.addLabel(
+            LabelOptions.from("$ME_ID#${o.gen}", latLng(here)).setStyles(LabelStyles.from(LabelStyle.from(badge(ME_PIN, density, face)).setAnchorPoint(0.5f, 0.5f))).setRank(20),
+        )
+        old.first != here -> {
+            old.second.moveTo(latLng(here), ME_GLIDE_MS)
+            o.labels[ME_ID] = here to old.second
+        }
+    }
+}
+
+/** How long the dot and the follow camera take to reach a new fix: about the time to the next one. */
+const val ME_GLIDE_MS = 900
 
 /** The user's dot; place and branch ids never take this form. */
 private const val ME_ID = "me"
