@@ -99,19 +99,20 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { store.setRegionHours(hours) }
     }
 
-    fun resetRegionHours() = setRegionHours(REGION_HOURS_DEFAULT)
-
     fun setDailyCap(cap: Int) {
         viewModelScope.launch { store.setDailyCap(cap) }
     }
-
-    fun resetDailyCap() = setDailyCap(DAILY_ALERT_CAP)
 
     fun setGapHours(hours: Int) {
         viewModelScope.launch { store.setGapHours(hours) }
     }
 
-    fun resetGapHours() = setGapHours(GAP_HOURS_DEFAULT)
+    /** All three gifticon alert limits back to the defaults, in one write. */
+    fun resetLimits() {
+        viewModelScope.launch {
+            store.update { it.copy(dailyCap = DAILY_ALERT_CAP, gapHours = GAP_HOURS_DEFAULT, regionHours = REGION_HOURS_DEFAULT) }
+        }
+    }
 
     /** Turning it off takes the planned one away; turning it on plans the next morning's. */
     fun setMorningAlert(on: Boolean) {
