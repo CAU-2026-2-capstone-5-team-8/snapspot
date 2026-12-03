@@ -9,8 +9,10 @@ import androidx.work.WorkerParameters
 import com.capstone.snapspot.AppContainer
 import com.capstone.snapspot.R
 import com.capstone.snapspot.SnapSpotApp
+import com.capstone.snapspot.core.BRANCH_RADIUS_M
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.EntryAction
+import com.capstone.snapspot.core.PendingAlert
 import com.capstone.snapspot.core.RECHECK_DELAY_MS
 import com.capstone.snapspot.core.REFRESH_ID
 import com.capstone.snapspot.core.STEP_CHECK_DELAY_MS
@@ -20,6 +22,7 @@ import com.capstone.snapspot.core.averageSpeed
 import com.capstone.snapspot.core.entryAction
 import com.capstone.snapspot.core.heldAlert
 import com.capstone.snapspot.core.isBranchRegion
+import com.capstone.snapspot.core.outsideAlertRadius
 import com.capstone.snapspot.core.stepCheckPlan
 import com.capstone.snapspot.diagnostics.Trace
 import com.capstone.snapspot.diagnostics.describeSteps
@@ -101,6 +104,11 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
     /**
      * Fast → hold; slow with a step reading → hold and check steps in a minute; otherwise alert now. While the walk
      * tracker runs (`tracking`) it decides instead: nothing is alerted or held here, the entry is only recorded.
+     *
+     * The region is registered wider than the alert radius, to wake the tracker in time (core/Window.kt
+     * WAKE_MARGIN_M). Without the tracker, a walker's entry whose position is clearly outside the alert radius is not
+     * alerted there: it is held to be looked at again until the user comes inside ([outsideAlertRadius]). A vehicle's
+     * hold is left as it was: it alerts when the user gets off anywhere near.
      */
     private suspend fun enter(c: AppContainer, id: String, trace: Trace, speed: Float?, steps: StepReading?, tracking: Boolean) {
         val held = when (entryAction(speed, stepsReadable = steps != null, tracking = tracking)) {
@@ -108,27 +116,43 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                 c.history.record("entry_left", trace, "walk_tracking")
                 return
             }
-            EntryAction.ALERT_NOW -> false
+            EntryAction.ALERT_NOW -> {
+                val outside = outsideOf(c, id, trace)
+                // Nothing to hold for when no alert could go out anyway: the alert below records why at once.
+                outside != null && c.alerts.blockedReason(id) == null &&
+                    hold(c, id, trace, null, STEP_CHECK_DELAY_MS, "outside_alert_radius", stepCheck = true, alertWithinM = outside)
+            }
             EntryAction.HOLD -> hold(c, id, trace, steps?.count, RECHECK_DELAY_MS, "speed_above_threshold", stepCheck = false)
-            EntryAction.HOLD_AND_CHECK_STEPS -> holdForStepCheck(c, id, trace, steps?.count)
+            EntryAction.HOLD_AND_CHECK_STEPS -> holdForStepCheck(c, id, trace, steps?.count, outsideOf(c, id, trace))
         }
         if (held) return
         if (isBranchRegion(id)) c.alerts.onBranchEnter(id, trace = trace) else c.alerts.onPlaceEnter(id, trace = trace)
+    }
+
+    /** [outsideAlertRadius] of this entry: the event's own position against the place's or branch's alert radius. */
+    private fun outsideOf(c: AppContainer, id: String, trace: Trace): Double? {
+        val loc = trace.location ?: return null
+        val at = targetOf(c, id, trace.attemptId) ?: return null
+        val radius = if (isBranchRegion(id)) BRANCH_RADIUS_M
+            else c.repo.places.value.firstOrNull { it.id == id }?.radius?.toDouble() ?: return null
+        return outsideAlertRadius(Coords(loc.latitude, loc.longitude), loc.accuracyM, at, radius)
     }
 
     /**
      * A slow arrival waits a minute for its step check, with [StepCheckService] keeping the app awake so that the
      * check runs on time and the counter keeps counting. Not when no alert could go out anyway (a limit, a cooldown):
      * then nothing is held and the entry is recorded as suppressed at once, like any other. False when it was not held.
+     * `alertWithinM`: the arrival is still outside the alert radius ([outsideAlertRadius]); it alerts only inside.
      */
-    private suspend fun holdForStepCheck(c: AppContainer, id: String, trace: Trace, steps: Long?): Boolean {
+    private suspend fun holdForStepCheck(c: AppContainer, id: String, trace: Trace, steps: Long?, alertWithinM: Double?): Boolean {
         val blocked = c.alerts.blockedReason(id)
         val plan = stepCheckPlan(blocked, evenIfBlocked = false)
         if (plan == StepCheckPlan.SKIP) {
             c.history.record("hold_skipped", trace, blocked)
             return false
         }
-        if (!hold(c, id, trace, steps, STEP_CHECK_DELAY_MS, "step_check", stepCheck = true)) return false
+        val reason = if (alertWithinM != null) "step_check_outside_alert_radius" else "step_check"
+        if (!hold(c, id, trace, steps, STEP_CHECK_DELAY_MS, reason, stepCheck = true, alertWithinM = alertWithinM)) return false
         // Refused by Android: the recheck that `hold` scheduled does the check, late or not, as before the service existed.
         if (plan == StepCheckPlan.HOLD_AWAKE) StepCheckService.start(applicationContext, c.history, trace.eventId)
         return true
@@ -160,14 +184,16 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
     /**
      * Passing by in a vehicle (or arriving slowly, to check steps): keep the alert for when the user gets off
      * nearby. `steps` starts the step window the recheck compares against; `stepCheck`: that window's first check is
-     * due in `delayMs`, and not before. False if the target is unknown.
+     * due in `delayMs`, and not before. `alertWithinM`: [PendingAlert.alertWithinM]. False if the target is unknown.
      */
     private suspend fun hold(
         c: AppContainer, id: String, trace: Trace, steps: Long?, delayMs: Long, reason: String, stepCheck: Boolean,
+        alertWithinM: Double? = null,
     ): Boolean {
         val now = System.currentTimeMillis()
         val at = targetOf(c, id, trace.attemptId) ?: return false
-        c.pending.add(heldAlert(id, at.latitude, at.longitude, now, steps, if (stepCheck) delayMs else null, trace.copy(location = null)))
+        c.pending.add(heldAlert(id, at.latitude, at.longitude, now, steps, if (stepCheck) delayMs else null,
+            trace.copy(location = null), alertWithinM))
         c.history.record("vehicle_hold", trace, reason)
         // KEEP: a check that is already scheduled stays, so a second hold may be looked at a little later than `delayMs`.
         RecheckWorker.schedule(applicationContext, ExistingWorkPolicy.KEEP, delayMs)

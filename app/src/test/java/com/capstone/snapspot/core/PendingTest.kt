@@ -107,4 +107,39 @@ class PendingTest {
         assertEquals(PendingDecision.ALERT, decidePending(held, Fix(north(170.0), 1.3f), NOW + 6 * 60_000, stepsPerMin = 90f))
         assertEquals(PendingDecision.DROP, decidePending(held, redLight, NOW + PENDING_MAX_MS + 1, tracking = true))
     }
+
+    @Test
+    fun `an entry is outside the alert radius only when it is farther even after its error radius`() {
+        assertEquals(200.0, outsideAlertRadius(north(350.0), 20f, target, 200.0))
+        assertEquals(null, outsideAlertRadius(north(150.0), 20f, target, 200.0))
+        // 230 m away but good to 40 m: may be inside, so it is decided as before.
+        assertEquals(null, outsideAlertRadius(north(230.0), 40f, target, 200.0))
+        assertEquals(200.0, outsideAlertRadius(north(230.0), null, target, 200.0))
+        assertEquals(null, outsideAlertRadius(null, null, target, 200.0))
+    }
+
+    @Test
+    fun `a hold from the wake circle alerts only inside the alert radius and waits while on the way`() {
+        val approaching = held.copy(alertWithinM = 200.0)
+        val later = NOW + 3 * 60_000
+        assertEquals(PendingDecision.RECHECK, decidePending(approaching, Fix(north(350.0), 1.3f, accuracyM = 10f), later))
+        assertEquals(PendingDecision.ALERT, decidePending(approaching, Fix(north(180.0), 1.3f, accuracyM = 10f), later))
+        // On the edge within the fix's error radius counts as inside, as the entry was judged.
+        assertEquals(PendingDecision.ALERT, decidePending(approaching, Fix(north(220.0), 1.3f, accuracyM = 30f), later))
+        // Still a vehicle, or gone more than a kilometre, or past 30 minutes: as any hold.
+        assertEquals(PendingDecision.RECHECK, decidePending(approaching, Fix(north(150.0), 8f), later))
+        assertEquals(PendingDecision.DROP, decidePending(approaching, Fix(north(1100.0), 1.3f), later))
+        assertEquals(PendingDecision.DROP, decidePending(approaching, Fix(north(150.0), 1.3f), NOW + PENDING_MAX_MS + 1))
+        // A hold by speed still alerts anywhere within a kilometre.
+        assertEquals(PendingDecision.ALERT, decidePending(held, Fix(north(350.0), 1.3f), later))
+    }
+
+    @Test
+    fun `merging takes the alert radius of the latest entry`() {
+        val wake = heldAlert("p1", target.latitude, target.longitude, NOW, steps = null, stepCheckInMs = STEP_CHECK_DELAY_MS, trace = null, alertWithinM = 200.0)
+        val bus = heldAlert("p1", target.latitude, target.longitude, NOW + 60_000, steps = null, stepCheckInMs = null, trace = null)
+        assertEquals(200.0, mergePending(listOf(bus), wake).single().alertWithinM)
+        assertEquals(null, mergePending(listOf(wake), bus).single().alertWithinM)
+        assertEquals(null, heldAlert("p1", 0.0, 0.0, NOW, null, null, null).alertWithinM)
+    }
 }

@@ -19,8 +19,14 @@ const val TRACK_INTERVAL_MS = 5_000L
 /** A fix less exact than this decides nothing: on the phone, ±65 m fixes jumped 200 m within seconds. */
 const val TRACK_MAX_ACCURACY_M = 50f
 
-/** A target within this distance keeps an automatic session going. */
+/** A target within this distance keeps an automatic session going; one registered wider, within that ([trackNearM]). */
 const val TRACK_NEAR_M = 600.0
+
+/**
+ * How near `t` keeps an automatic session going: [TRACK_NEAR_M], or the circle registered for it when that is wider
+ * ([wakeRadiusM], a place with a 500 m radius). A session woken at the edge of that circle must not end there.
+ */
+fun trackNearM(t: TrackTarget): Double = maxOf(TRACK_NEAR_M, wakeRadiusM(t.radiusM))
 
 /** An automatic session ends after this long with nothing near, or without a step or a ride. */
 const val TRACK_IDLE_MS = 5 * 60_000L
@@ -79,8 +85,9 @@ fun trackTargets(places: List<Place>, branches: Map<String, Coords>, coupons: Li
     }
 
 /**
- * Whether a geofence event wakes the tracker: the user came inside the radius of a saved place or a branch (not the
- * refresh region, which only says "moved a kilometre"), and alerts are not resting. The OS event itself came 80
+ * Whether a geofence event wakes the tracker: the user came inside the circle registered for a saved place or a branch
+ * (its alert radius and [WAKE_MARGIN_M] more; not the refresh region, which only says "moved a kilometre"), and alerts
+ * are not resting. The OS event itself came 80
  * seconds to 10 minutes late on a real phone, so it is used for this and nothing else: from here the tracker measures
  * and decides, and ends by itself ([TrackSession.stopReason]).
  *
@@ -281,7 +288,7 @@ class TrackSession(private val startedAt: Long, private val manual: Boolean) {
 
         val nearest = targets.minOfOrNull { distanceMeters(fix.at, it.at) }
         // Only what can still alert keeps an automatic session going: not a place in its cooldown, not one settled here.
-        if (targets.any { !it.resting && it.id !in settled && distanceMeters(fix.at, it.at) <= TRACK_NEAR_M }) lastNearAt = now
+        if (targets.any { !it.resting && it.id !in settled && distanceMeters(fix.at, it.at) <= trackNearM(it) }) lastNearAt = now
         val inside = insideTargets(fix, targets)
         val entered = inside.filter { seen.add(it.id) }
         val open = inside.filter { it.id !in settled }
