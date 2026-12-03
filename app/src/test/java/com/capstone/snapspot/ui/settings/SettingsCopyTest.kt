@@ -1,10 +1,15 @@
 package com.capstone.snapspot.ui.settings
 
 import com.capstone.snapspot.core.ALERTS_OFF
+import com.capstone.snapspot.core.DAILY_ALERT_CAP
 import com.capstone.snapspot.core.DISLIKE_DAYS
+import com.capstone.snapspot.core.GAP_HOURS_DEFAULT
+import com.capstone.snapspot.core.REGION_HOURS_DEFAULT
 import com.capstone.snapspot.core.TasteDislike
 import com.capstone.snapspot.core.alertPauseState
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -46,6 +51,30 @@ class SettingsCopyTest {
         val old = TasteDislike("1", "", now)
         assertEquals("이름을 모르는 곳", dislikeTitle(old))
         assertEquals("오늘", dislikeMeta(old, now, zone))
+    }
+
+    @Test
+    fun `the limits row says the daily cap and the gap`() {
+        assertEquals("하루 3개 · 3시간 간격", limitsValue(3, 3))
+        assertEquals("하루 8개 · 1시간 간격", limitsValue(8, 1))
+    }
+
+    @Test
+    fun `the limits reset shows only once one of the three moved`() {
+        assertTrue(limitsAtDefault(DAILY_ALERT_CAP, GAP_HOURS_DEFAULT, REGION_HOURS_DEFAULT))
+        assertFalse(limitsAtDefault(DAILY_ALERT_CAP + 1, GAP_HOURS_DEFAULT, REGION_HOURS_DEFAULT))
+        assertFalse(limitsAtDefault(DAILY_ALERT_CAP, GAP_HOURS_DEFAULT + 1, REGION_HOURS_DEFAULT))
+        assertFalse(limitsAtDefault(DAILY_ALERT_CAP, GAP_HOURS_DEFAULT, REGION_HOURS_DEFAULT - 1), "the region time is not in the row's value")
+    }
+
+    @Test
+    fun `the region step names its radius`() {
+        assertEquals("반경 1km 안에서 한 번 받은 뒤", LIMIT_REGION_META)
+    }
+
+    @Test
+    fun `the walk mode button says how long it stays on`() {
+        assertEquals("2시간 켜기", WALK_MODE_ON_BUTTON)
     }
 
     @Test

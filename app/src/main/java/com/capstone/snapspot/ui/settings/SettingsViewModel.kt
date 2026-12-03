@@ -95,23 +95,29 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { c.tasteDislikes.clear() }
     }
 
-    fun setRegionHours(hours: Int) {
-        viewModelScope.launch { store.setRegionHours(hours) }
+    /*
+     * One stepper tap each. The step is added to the stored value inside the store's lock, not to the value on
+     * screen: the screen hears of a change only after the file is written, so two quick taps on "3" would both
+     * save 4. The store keeps each value in its range.
+     */
+    fun stepDailyCap(delta: Int) {
+        viewModelScope.launch { store.update { it.copy(dailyCap = it.dailyCap + delta) } }
     }
 
-    fun resetRegionHours() = setRegionHours(REGION_HOURS_DEFAULT)
-
-    fun setDailyCap(cap: Int) {
-        viewModelScope.launch { store.setDailyCap(cap) }
+    fun stepGapHours(delta: Int) {
+        viewModelScope.launch { store.update { it.copy(gapHours = it.gapHours + delta) } }
     }
 
-    fun resetDailyCap() = setDailyCap(DAILY_ALERT_CAP)
-
-    fun setGapHours(hours: Int) {
-        viewModelScope.launch { store.setGapHours(hours) }
+    fun stepRegionHours(delta: Int) {
+        viewModelScope.launch { store.update { it.copy(regionHours = it.regionHours + delta) } }
     }
 
-    fun resetGapHours() = setGapHours(GAP_HOURS_DEFAULT)
+    /** All three gifticon alert limits back to the defaults, in one write. */
+    fun resetLimits() {
+        viewModelScope.launch {
+            store.update { it.copy(dailyCap = DAILY_ALERT_CAP, gapHours = GAP_HOURS_DEFAULT, regionHours = REGION_HOURS_DEFAULT) }
+        }
+    }
 
     /** Turning it off takes the planned one away; turning it on plans the next morning's. */
     fun setMorningAlert(on: Boolean) {
