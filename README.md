@@ -935,7 +935,7 @@ Android Studio로 프로젝트를 열고 실행하거나, 명령줄에서:
 ## 테스트와 측정
 
 ```bash
-./gradlew testDebugUnitTest                                   # 단위 테스트 약 800개 (그중 측정용 9개는 건너뜀)
+./gradlew testDebugUnitTest                                   # 단위 테스트 약 900개 (그중 측정용 9개는 건너뜀)
 ./gradlew :app:testDebugUnitTest -Psim -PsimWrite             # 갱신 반경 실험 + 실제 서울 데이터 확인 → docs/alerts/refresh-radius.md
 ./gradlew :app:testDebugUnitTest -PtasteBench -PtasteWrite   # 취향 추천 빼고 맞히기(분류 단계 vs 임베딩) → docs/recommend/taste.md
 ./gradlew :app:testDebugUnitTest -PtasteLive -PtasteLiveWrite # 취향 추천 실측(실제 카카오, 11명 × 13동네, 사람 정답표·블라인드 판정) → docs/recommend/taste-live.md
@@ -993,7 +993,7 @@ GitHub Actions가 push와 PR마다 단위 테스트와 디버그 빌드를 돌�
 | QR이 흐림 | "QR이 잘렸거나 흐려요…" | 보내는 폰 밝기 최대 |
 | 위젯 "주위" 숫자 | 위치가 3시간보다 오래되면 "앱을 열면 주위를 다시 볼게요" | 위젯을 보여 주기 직전에 앱을 한 번 열기 |
 | 위젯 바로 쓰기에 바코드 대신 버튼 | 바코드를 못 찾은 기프티콘은 "바코드 열기" | 시연 폰에서 미리 확인 |
-| 근처 알림이 늦음 | 진입 뒤 몇 분, 걸음 센서가 있으면 1분 더 | 영상 사용 |
+| 근처 알림이 늦음 | 걷기 모드를 깨우는 진입 신호가 80초~10분 늦게 와서, 저절로 켜질 때 첫 가게는 가게 바로 앞에서 알리기도 해요. 켜진 뒤 만나는 가게부터는 반경에 들어선 자리에서 알려요 | 영상 사용. 현장에서 걸어야 하면 설정에서 걷기 모드를 미리 켜고 걷기 |
 | 같은 길을 다시 걸으며 찍을 때 알림이 안 옴 | 이미 알린 곳은 6시간 동안 다시 알리지 않음 | 반경 밖에서 설정 → 관리자 → "알림 기록 초기화"(개발용 빌드만) |
 
 ## 한계와 다음 단계
