@@ -78,8 +78,10 @@ internal const val DISLIKE_EMPTY = "기록이 없어요. 추천 카드에서 \"�
 /** The card at the foot of the screen: what the app is, where its records stay, and what to check when alerts are late. */
 internal const val ABOUT_NAME = "SnapSpot"
 internal const val ABOUT_WHAT = "스크린샷으로 저장해 둔 장소와 기프티콘을, 그 근처를 지나갈 때 알려 주는 앱이에요."
+/** What is masked before a capture goes to Gemini, and what is not: docs/privacy/privacy.md "한계". */
 internal const val ABOUT_WHERE =
-    "따로 둔 서버 없이, 저장한 장소와 기프티콘은 이 휴대폰에만 남아요. 캡처는 휴대폰에서 먼저 읽고, 필요할 때만 개인정보를 가려 Gemini에 보내요."
+    "따로 둔 서버 없이, 저장한 장소와 기프티콘은 이 휴대폰에만 남아요. 캡처는 휴대폰에서 먼저 읽고, 필요할 때만 Gemini에 보내요. " +
+        "전화번호·카드번호·이메일은 가려서 보내지만, 이름·아이디처럼 가리지 못하는 것도 있어요."
 internal const val ABOUT_NOTE = "앱이 꺼져 있어도 알려 드려요. 알림이 안 오면 위 휴대폰 상태를 확인해 주세요."
 
 internal fun versionLabel(name: String): String = "버전 $name"

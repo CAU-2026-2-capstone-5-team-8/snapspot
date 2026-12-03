@@ -204,25 +204,28 @@ private fun PauseBody(pause: AlertPauseState, onPause: (Long?) -> Unit) {
 @Composable
 private fun LimitsBody(s: Settings, atDefault: Boolean, vm: SettingsViewModel) {
     Text(LIMITS_EXPLANATION, style = SnapType.meta)
-    Stepper(LIMIT_CAP_LABEL, LIMIT_CAP_META, s.dailyCap, "개", DAILY_CAP_MIN, DAILY_CAP_MAX, vm::setDailyCap)
-    Stepper(LIMIT_GAP_LABEL, LIMIT_GAP_META, s.gapHours, "시간", GAP_HOURS_MIN, GAP_HOURS_MAX, vm::setGapHours)
-    Stepper(LIMIT_REGION_LABEL, LIMIT_REGION_META, s.regionHours, "시간", REGION_HOURS_MIN, REGION_HOURS_MAX, vm::setRegionHours)
+    Stepper(LIMIT_CAP_LABEL, LIMIT_CAP_META, s.dailyCap, "개", DAILY_CAP_MIN, DAILY_CAP_MAX, vm::stepDailyCap)
+    Stepper(LIMIT_GAP_LABEL, LIMIT_GAP_META, s.gapHours, "시간", GAP_HOURS_MIN, GAP_HOURS_MAX, vm::stepGapHours)
+    Stepper(LIMIT_REGION_LABEL, LIMIT_REGION_META, s.regionHours, "시간", REGION_HOURS_MIN, REGION_HOURS_MAX, vm::stepRegionHours)
     if (!atDefault) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
         QuietButton("기본값으로 되돌리기", vm::resetLimits)
     }
 }
 
-/** A name and what it counts, then − value +. The value keeps one width, so the buttons line up row under row. */
+/**
+ * A name and what it counts, then − value +. The value keeps one width, so the buttons line up row under row.
+ * [onStep] gets −1 or +1, not the next value: the shown value can be a tap behind (SettingsViewModel.stepDailyCap).
+ */
 @Composable
-private fun Stepper(label: String, meta: String, value: Int, unit: String, min: Int, max: Int, onChange: (Int) -> Unit) {
+private fun Stepper(label: String, meta: String, value: Int, unit: String, min: Int, max: Int, onStep: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(label, style = SnapType.body)
             Text(meta, style = SnapType.meta)
         }
-        StepButton(Icons.Filled.Remove, "$label 줄이기", value > min) { onChange(value - 1) }
+        StepButton(Icons.Filled.Remove, "$label 줄이기", value > min) { onStep(-1) }
         Text("$value$unit", style = SnapType.title, textAlign = TextAlign.Center, modifier = Modifier.width(STEPPER_VALUE_WIDTH))
-        StepButton(Icons.Filled.Add, "$label 늘리기", value < max) { onChange(value + 1) }
+        StepButton(Icons.Filled.Add, "$label 늘리기", value < max) { onStep(1) }
     }
 }
 

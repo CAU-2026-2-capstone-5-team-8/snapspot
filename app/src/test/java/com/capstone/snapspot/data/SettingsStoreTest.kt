@@ -1,8 +1,11 @@
 package com.capstone.snapspot.data
 
 import com.capstone.snapspot.core.DAILY_ALERT_CAP
+import com.capstone.snapspot.core.DAILY_CAP_MAX
 import com.capstone.snapspot.core.GAP_HOURS_DEFAULT
 import com.capstone.snapspot.core.REGION_HOURS_DEFAULT
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -29,6 +32,17 @@ class SettingsStoreTest {
         val reopened = SettingsStore(dir).state.value
         assertEquals(9, reopened.regionHours)
         assertTrue(reopened.introSeen)
+    }
+
+    @Test
+    fun `stepper taps that arrive together each count, and stop at the top`() = runTest {
+        // As SettingsViewModel.stepDailyCap does: the step is added to the stored value, not to the one on screen.
+        val store = SettingsStore(dir)
+        assertEquals(DAILY_ALERT_CAP, store.state.value.dailyCap)
+        List(4) { launch { store.update { it.copy(dailyCap = it.dailyCap + 1) } } }.joinAll()
+        assertEquals(DAILY_ALERT_CAP + 4, store.state.value.dailyCap)
+        List(DAILY_CAP_MAX) { launch { store.update { it.copy(dailyCap = it.dailyCap + 1) } } }.joinAll()
+        assertEquals(DAILY_CAP_MAX, store.state.value.dailyCap)
     }
 
     @Test
