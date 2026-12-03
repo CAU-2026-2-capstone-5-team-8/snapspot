@@ -106,9 +106,9 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
      * tracker runs (`tracking`) it decides instead: nothing is alerted or held here, the entry is only recorded.
      *
      * The region is registered wider than the alert radius, to wake the tracker in time (core/Window.kt
-     * WAKE_MARGIN_M). Without the tracker, a walker's entry whose position is clearly outside the alert radius is not
-     * alerted there: it is held to be looked at again until the user comes inside ([outsideAlertRadius]). A vehicle's
-     * hold is left as it was: it alerts when the user gets off anywhere near.
+     * WAKE_MARGIN_M). Without the tracker, a walker's entry whose position is clearly outside the alert radius, or
+     * unknown, is not alerted there: it is held to be looked at again until the user comes inside
+     * ([outsideAlertRadius]). A vehicle's hold is left as it was: it alerts when the user gets off anywhere near.
      */
     private suspend fun enter(c: AppContainer, id: String, trace: Trace, speed: Float?, steps: StepReading?, tracking: Boolean) {
         val held = when (entryAction(speed, stepsReadable = steps != null, tracking = tracking)) {
@@ -120,7 +120,7 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                 val outside = outsideOf(c, id, trace)
                 // Nothing to hold for when no alert could go out anyway: the alert below records why at once.
                 outside != null && c.alerts.blockedReason(id) == null &&
-                    hold(c, id, trace, null, STEP_CHECK_DELAY_MS, "outside_alert_radius", stepCheck = true, alertWithinM = outside)
+                    hold(c, id, trace, null, STEP_CHECK_DELAY_MS, notInsideReason(trace), stepCheck = true, alertWithinM = outside)
             }
             EntryAction.HOLD -> hold(c, id, trace, steps?.count, RECHECK_DELAY_MS, "speed_above_threshold", stepCheck = false)
             EntryAction.HOLD_AND_CHECK_STEPS -> holdForStepCheck(c, id, trace, steps?.count, outsideOf(c, id, trace))
@@ -129,20 +129,29 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         if (isBranchRegion(id)) c.alerts.onBranchEnter(id, trace = trace) else c.alerts.onPlaceEnter(id, trace = trace)
     }
 
-    /** [outsideAlertRadius] of this entry: the event's own position against the place's or branch's alert radius. */
+    /**
+     * [outsideAlertRadius] of this entry: the event's own position against the place's or branch's alert radius. An
+     * event without a position counts as not inside yet. Null also when the place or branch is not known: then nothing
+     * can be held, and the entry goes on as before.
+     */
     private fun outsideOf(c: AppContainer, id: String, trace: Trace): Double? {
-        val loc = trace.location ?: return null
         val at = targetOf(c, id, trace.attemptId) ?: return null
         val radius = if (isBranchRegion(id)) BRANCH_RADIUS_M
             else c.repo.places.value.firstOrNull { it.id == id }?.radius?.toDouble() ?: return null
-        return outsideAlertRadius(Coords(loc.latitude, loc.longitude), loc.accuracyM, at, radius)
+        val loc = trace.location
+        return outsideAlertRadius(loc?.let { Coords(it.latitude, it.longitude) }, loc?.accuracyM, at, radius)
     }
+
+    /** Why an entry held by [outsideOf] is not alerted yet, for the event history. */
+    private fun notInsideReason(trace: Trace): String =
+        if (trace.location == null) "entry_position_unknown" else "outside_alert_radius"
 
     /**
      * A slow arrival waits a minute for its step check, with [StepCheckService] keeping the app awake so that the
      * check runs on time and the counter keeps counting. Not when no alert could go out anyway (a limit, a cooldown):
      * then nothing is held and the entry is recorded as suppressed at once, like any other. False when it was not held.
-     * `alertWithinM`: the arrival is still outside the alert radius ([outsideAlertRadius]); it alerts only inside.
+     * `alertWithinM`: the arrival is still outside the alert radius, or where it was is unknown ([outsideAlertRadius]);
+     * it alerts only inside.
      */
     private suspend fun holdForStepCheck(c: AppContainer, id: String, trace: Trace, steps: Long?, alertWithinM: Double?): Boolean {
         val blocked = c.alerts.blockedReason(id)
@@ -151,7 +160,7 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             c.history.record("hold_skipped", trace, blocked)
             return false
         }
-        val reason = if (alertWithinM != null) "step_check_outside_alert_radius" else "step_check"
+        val reason = if (alertWithinM != null) "step_check_${notInsideReason(trace)}" else "step_check"
         if (!hold(c, id, trace, steps, STEP_CHECK_DELAY_MS, reason, stepCheck = true, alertWithinM = alertWithinM)) return false
         // Refused by Android: the recheck that `hold` scheduled does the check, late or not, as before the service existed.
         if (plan == StepCheckPlan.HOLD_AWAKE) StepCheckService.start(applicationContext, c.history, trace.eventId)

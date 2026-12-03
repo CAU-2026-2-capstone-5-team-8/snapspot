@@ -115,7 +115,8 @@ class PendingTest {
         // 230 m away but good to 40 m: may be inside, so it is decided as before.
         assertEquals(null, outsideAlertRadius(north(230.0), 40f, target, 200.0))
         assertEquals(200.0, outsideAlertRadius(north(230.0), null, target, 200.0))
-        assertEquals(null, outsideAlertRadius(null, null, target, 200.0))
+        // No position: the entry only says the wake circle was reached, so it waits for one inside.
+        assertEquals(200.0, outsideAlertRadius(null, null, target, 200.0))
     }
 
     @Test
@@ -141,5 +142,29 @@ class PendingTest {
         assertEquals(200.0, mergePending(listOf(bus), wake).single().alertWithinM)
         assertEquals(null, mergePending(listOf(wake), bus).single().alertWithinM)
         assertEquals(null, heldAlert("p1", 0.0, 0.0, NOW, null, null, null).alertWithinM)
+    }
+
+    @Test
+    fun `wake holds of two branches of one brand are kept apart, so walking into the first still alerts`() {
+        val a = target
+        val b = north(600.0)
+        fun wake(id: String, at: Coords, since: Long) = heldAlert(id, at.latitude, at.longitude, since,
+            steps = null, stepCheckInMs = STEP_CHECK_DELAY_MS, trace = null, alertWithinM = BRANCH_RADIUS_M)
+        val held = mergePending(listOf(wake("b|starbucks|A", a, NOW)), wake("b|starbucks|B", b, NOW + 60_000))
+        assertEquals(listOf("b|starbucks|A", "b|starbucks|B"), held.map { it.regionId })
+        // 150 m from A, 450 m from B: A alerts (the brand's cooldown keeps B from a second alert), B keeps waiting.
+        val here = Fix(north(150.0), 1.3f, accuracyM = 10f)
+        val later = NOW + 3 * 60_000
+        assertEquals(listOf(PendingDecision.ALERT, PendingDecision.RECHECK), held.map { decidePending(it, here, later) })
+        // The same branch entered again still folds into its own hold.
+        assertEquals(1, mergePending(held, wake("b|starbucks|A", a, NOW + 120_000)).count { it.regionId == "b|starbucks|A" })
+    }
+
+    @Test
+    fun `a brand's holds by speed still fold into one, at the latest branch`() {
+        val bus = { id: String, since: Long -> heldAlert(id, 37.0, 127.0, since, steps = null, stepCheckInMs = null, trace = null) }
+        val held = mergePending(listOf(bus("b|starbucks|A", NOW)), bus("b|starbucks|B", NOW + 60_000))
+        assertEquals(listOf("b|starbucks|B"), held.map { it.regionId })
+        assertEquals("starbucks", held.single().group)
     }
 }
