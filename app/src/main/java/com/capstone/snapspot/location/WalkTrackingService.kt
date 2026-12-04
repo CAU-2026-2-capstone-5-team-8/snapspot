@@ -66,7 +66,7 @@ class WalkTrackingService : Service() {
     private val fixes = Channel<Location>(Channel.CONFLATED)
     private var loop: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
-    @Volatile private var stopped = false
+    private var stopped = false
 
     /** What the notification says right now, and whether the user switched this run on. */
     private var shown: TrackStatus? = null
@@ -86,6 +86,12 @@ class WalkTrackingService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /**
+     * On the same lock as [end], which the loop calls from another thread: a start either sees the tracking ended or
+     * finds the loop still running, never half of each (ended between the two checks, it would start over with
+     * nothing left to stop it).
+     */
+    @Synchronized
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val c = container()
         // Ended and on its way out: a start that still reaches this instance is dropped. Taking it would ask for
