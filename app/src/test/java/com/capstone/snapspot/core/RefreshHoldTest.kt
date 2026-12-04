@@ -1,0 +1,126 @@
+package com.capstone.snapspot.core
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class RefreshHoldTest {
+    private val sec = 1_000L
+    private val min = 60_000L
+
+    /** Time since boot at [NOW], for fixes that carry one. */
+    private val boot = 5_000_000L
+
+    /** `m` metres north of 어니언 성수, along the meridian so that [distanceMeters] gives back exactly `m`. */
+    private fun at(m: Double) = Coords(37.5447 + Math.toDegrees(m / 6_371_000.0), 127.0582)
+
+    private fun fix(m: Double, timeMs: Long? = NOW, elapsedMs: Long? = null, accuracy: Float? = 10f) =
+        HoldFix(at(m).latitude, at(m).longitude, accuracy, timeMs, elapsedMs)
+
+    @Test
+    fun `without a plan center, a time, or half a minute since the plan the speed is unknown, and unknown re-plans`() {
+        assertNull(speedSincePlan(null, NOW, fix(5000.0, NOW + 5 * min)))
+        assertNull(speedSincePlan(at(0.0), NOW, fix(5000.0, timeMs = null)))
+        assertNull(speedSincePlan(at(0.0), NOW, fix(5000.0, NOW + 29 * sec)))
+        assertNull(speedSincePlan(at(0.0), NOW, fix(5000.0, NOW - min))) // a fix older than the plan
+        assertEquals(ExitStep.REFRESH, decideAtExit(null))
+    }
+
+    @Test
+    fun `the fix's accuracy is taken off the distance, 50 m when it has none`() {
+        assertEquals(9.8f, speedSincePlan(at(0.0), NOW, fix(1000.0, NOW + 100 * sec, accuracy = 20f))!!, 1e-3f)
+        assertEquals(9.5f, speedSincePlan(at(0.0), NOW, fix(1000.0, NOW + 100 * sec, accuracy = null))!!, 1e-3f)
+        // A move inside the fix's error is no move at all.
+        assertEquals(0f, speedSincePlan(at(0.0), NOW, fix(30.0, NOW + min, accuracy = 50f))!!)
+        // Between two fixes both errors come off.
+        assertEquals(9.7f, moveSpeed(fix(0.0, NOW, accuracy = 10f), fix(1000.0, NOW + 100 * sec, accuracy = 20f))!!, 1e-3f)
+        assertEquals(9.0f, moveSpeed(fix(0.0, NOW, accuracy = null), fix(1000.0, NOW + 100 * sec, accuracy = null))!!, 1e-3f)
+    }
+
+    @Test
+    fun `leaving holds from 10 km h, not below`() {
+        assertEquals(2.78f, REFRESH_HOLD_SPEED_MPS, 0.01f)
+        assertEquals(ExitStep.HOLD, decideAtExit(REFRESH_HOLD_SPEED_MPS))
+        assertEquals(ExitStep.HOLD, decideAtExit(2.78f))
+        assertEquals(ExitStep.REFRESH, decideAtExit(2.77f))
+        // The same edge from positions: 277 m or 278 m beyond the 10 m error in 100 s.
+        assertEquals(ExitStep.REFRESH, decideAtExit(speedSincePlan(at(0.0), NOW, fix(287.0, NOW + 100 * sec))))
+        assertEquals(ExitStep.HOLD, decideAtExit(speedSincePlan(at(0.0), NOW, fix(288.0, NOW + 100 * sec))))
+        assertEquals(CheckStep.REFRESH, decideCheck(2.77f, min, min))
+        assertEquals(CheckStep.HOLD, decideCheck(REFRESH_HOLD_SPEED_MPS, min, min))
+    }
+
+    @Test
+    fun `the 11-21 subway is held on the way and re-planned once slow`() {
+        // 18:10:53 re-plan → 18:19:00 exit, 4.6 km in 487 s: held, even taking 50 m off for a fix without accuracy.
+        val onTheWay = speedSincePlan(at(0.0), NOW, fix(4600.0, NOW + 487 * sec, accuracy = null))
+        assertEquals(9.34f, onTheWay!!, 0.01f)
+        assertEquals(ExitStep.HOLD, decideAtExit(onTheWay))
+        // The 18:43:25 exit: 1.9 km in 732 s is slower than 10 km/h on average, so it re-plans.
+        val slowed = speedSincePlan(at(0.0), NOW, fix(1900.0, NOW + 732 * sec, accuracy = null))
+        assertEquals(2.53f, slowed!!, 0.01f)
+        assertEquals(ExitStep.REFRESH, decideAtExit(slowed))
+    }
+
+    @Test
+    fun `a minute at 60 km h keeps the hold, a slow minute re-plans`() {
+        val a = fix(0.0, NOW, boot)
+        val fast = fix(1000.0, NOW + min, boot + min)
+        assertEquals(CheckStep.HOLD, decideCheck(moveSpeed(a, fast), spanMs(a, fast), 3 * min))
+        val slow = fix(100.0, NOW + min, boot + min)
+        assertEquals(CheckStep.REFRESH, decideCheck(moveSpeed(a, slow), spanMs(a, slow), 3 * min))
+        // Unknown with enough time between the fixes counts as slow.
+        assertEquals(CheckStep.REFRESH, decideCheck(null, min, 3 * min))
+    }
+
+    @Test
+    fun `the same stale fix twice, or too little time between fixes, is looked at again`() {
+        val a = fix(500.0, NOW, boot)
+        assertEquals(CheckStep.RECHECK, decideCheck(moveSpeed(a, a), spanMs(a, a), min))
+        val early = fix(800.0, NOW + 20 * sec, boot + 20 * sec)
+        assertEquals(CheckStep.RECHECK, decideCheck(moveSpeed(a, early), spanMs(a, early), min))
+        val noTime = fix(800.0, timeMs = null, elapsedMs = null)
+        assertEquals(CheckStep.RECHECK, decideCheck(moveSpeed(a, noTime), spanMs(a, noTime), min))
+    }
+
+    @Test
+    fun `an hour held re-plans however fast, and so does a clock set back`() {
+        assertEquals(CheckStep.HOLD, decideCheck(20f, min, REFRESH_HOLD_MAX_MS - 1))
+        assertEquals(CheckStep.REFRESH, decideCheck(20f, min, REFRESH_HOLD_MAX_MS))
+        assertEquals(CheckStep.REFRESH, decideCheck(20f, null, REFRESH_HOLD_MAX_MS)) // the hour wins over looking again
+        assertEquals(CheckStep.REFRESH, decideCheck(20f, min, -1))
+        assertTrue(holdOver(-1))
+        assertFalse(holdOver(0))
+        assertTrue(holdOver(REFRESH_HOLD_MAX_MS))
+    }
+
+    @Test
+    fun `time since boot is used only when it agrees with the wall times`() {
+        val a = fix(0.0, NOW, boot)
+        // Agrees within 10 s: the steadier clock.
+        assertEquals(61_000L, spanMs(a, fix(0.0, NOW + 60_000, boot + 61_000)))
+        // A reboot in between: time since boot started again.
+        assertEquals(60_000L, spanMs(a, fix(0.0, NOW + 60_000, 30_000)))
+        // Disagrees by more than 10 s: the wall times.
+        assertEquals(120_000L, spanMs(a, fix(0.0, NOW + 120_000, boot + 40_000)))
+        // Only one of the two has a time since boot: the wall times.
+        assertEquals(60_000L, spanMs(a, fix(0.0, NOW + 60_000, null)))
+        // Without wall times nothing can check the time since boot.
+        assertNull(spanMs(fix(0.0, null, boot), fix(0.0, null, boot + min)))
+    }
+
+    @Test
+    fun `a fix becomes a hold position field for field`() {
+        val f = Fix(at(10.0), 1.2f, NOW, 99L, 8f)
+        assertEquals(HoldFix(f.at.latitude, f.at.longitude, 8f, NOW, 99L), f.toHoldFix())
+        assertEquals(f.at, f.toHoldFix().at)
+    }
+
+    @Test
+    fun `the diagnostic line shows speed, time since the last fix and time held`() {
+        assertEquals("spd=3.10;span=245s;held=180s", describeHold(3.1f, 245_000, 180_000))
+        assertEquals("spd=?;span=?;held=?", describeHold(null, null, null))
+    }
+}
