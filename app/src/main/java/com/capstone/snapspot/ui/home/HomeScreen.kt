@@ -222,6 +222,7 @@ fun HomeScreen(
     val perms by vm.perms.collectAsState()
     val watching by vm.watching.collectAsState()
     val pausedUntil by vm.alertsPausedUntil.collectAsState()
+    val showRadius by vm.showAlertRadius.collectAsState()
     val registration by vm.registration.collectAsState()
     val mutedIds by vm.mutedPlaceIds.collectAsState()
     val mutedBrands by vm.mutedBrandKeys.collectAsState()
@@ -288,9 +289,9 @@ fun HomeScreen(
     // A place whose end date has passed stays in the list but leaves the map.
     val mapPlaces = places.filter { !placeEnded(it, now) }.map {
         MapPlace(
-            // Alert circles stay up while the route is still straight lines; once it follows the streets,
-            // only the line and numbered stops show, since the circles would clutter it.
-            it.id, Coords(it.latitude, it.longitude), if (walked != null) 0.0 else it.radius.toDouble(), it.imageUri, placeEnded(it, now),
+            // Alert circles show only when switched on in the settings, and while the route is still straight
+            // lines; once it follows the streets, only the line and numbered stops show, since the circles would clutter it.
+            it.id, Coords(it.latitude, it.longitude), if (!showRadius || walked != null) 0.0 else it.radius.toDouble(), it.imageUri, placeEnded(it, now),
             it.id == selected, numberOf[it.id], near = it.id in near,
         )
     } + stops.mapIndexedNotNull { i, st ->

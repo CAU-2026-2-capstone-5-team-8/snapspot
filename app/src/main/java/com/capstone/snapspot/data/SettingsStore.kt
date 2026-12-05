@@ -41,6 +41,8 @@ data class Settings(
     val mutedBranchNames: Map<String, String> = emptyMap(),
     /** One alert a morning about what ends soon (core/MorningAlert.kt). */
     val morningAlert: Boolean = true,
+    /** Draw each saved place's alert radius on the home map. Off by default: the circles crowd the map. */
+    val showAlertRadius: Boolean = false,
 )
 
 /**
@@ -76,6 +78,8 @@ class SettingsStore(dir: File) {
     suspend fun setGapHours(hours: Int) = update { it.copy(gapHours = hours) }
 
     suspend fun setMorningAlert(on: Boolean) = update { it.copy(morningAlert = on) }
+
+    suspend fun setShowAlertRadius(on: Boolean) = update { it.copy(showAlertRadius = on) }
 
     suspend fun markIntroSeen() = update { it.copy(introSeen = true) }
 

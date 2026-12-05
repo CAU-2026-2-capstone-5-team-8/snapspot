@@ -64,6 +64,10 @@ internal fun limitsValue(dailyCap: Int, gapHours: Int): String = "하루 ${daily
 internal fun limitsAtDefault(dailyCap: Int, gapHours: Int, regionHours: Int): Boolean =
     dailyCap == DAILY_ALERT_CAP && gapHours == GAP_HOURS_DEFAULT && regionHours == REGION_HOURS_DEFAULT
 
+internal const val GROUP_MAP = "지도"
+internal const val RADIUS_TITLE = "알림 반경 보기"
+internal const val RADIUS_EXPLANATION = "저장한 곳마다 알림이 울리는 범위를 지도에 원으로 그려요. 꺼 두어도 알림은 똑같이 와요."
+
 internal const val MORNING_TITLE = "마감 임박 아침 알림"
 internal const val MORNING_EXPLANATION =
     "매일 오전 ${MORNING_HOUR}시쯤, ${URGENT_DAYS}일 안에 끝나는 기프티콘과 저장한 곳을 모아서 알려 드려요."
