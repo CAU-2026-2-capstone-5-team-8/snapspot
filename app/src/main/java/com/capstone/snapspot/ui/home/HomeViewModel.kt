@@ -169,6 +169,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, c.settings.state.value.mutedBranchIds)
 
     /** Alerts are resting until then (core/AlertPause.kt); null = on. */
+    /** Whether the map draws alert radius circles (설정 > 지도). */
+    val showAlertRadius: StateFlow<Boolean> = c.settings.state.map { it.showAlertRadius }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, c.settings.state.value.showAlertRadius)
+
     val alertsPausedUntil: StateFlow<Long?> = c.settings.state.map { it.alertsPausedUntil }.distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, c.settings.state.value.alertsPausedUntil)
 

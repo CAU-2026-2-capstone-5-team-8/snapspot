@@ -155,6 +155,10 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                 { SwitchRow(MORNING_TITLE, MORNING_EXPLANATION, settings.morningAlert, vm::setMorningAlert) },
             )
             SettingGroup(
+                GROUP_MAP,
+                { SwitchRow(RADIUS_TITLE, RADIUS_EXPLANATION, settings.showAlertRadius, vm::setShowAlertRadius) },
+            )
+            SettingGroup(
                 GROUP_MINE,
                 {
                     SettingRow("알림 끈 곳", countValue(muted.size)) {

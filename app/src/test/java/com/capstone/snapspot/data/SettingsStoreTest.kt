@@ -79,6 +79,17 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun `alert radius circles stay hidden until switched on, for files from before it too`() = runTest {
+        File(dir, "settings.json").writeText("""{"regionHours":9,"introSeen":true}""")
+        val store = SettingsStore(dir)
+        assertFalse(store.state.value.showAlertRadius)
+        store.setShowAlertRadius(true)
+        val reopened = SettingsStore(dir).state.value
+        assertTrue(reopened.showAlertRadius)
+        assertEquals(9, reopened.regionHours)
+    }
+
+    @Test
     fun `a new install starts with a cap of 3 alerts and a gap of 3 hours`() {
         val s = SettingsStore(dir).state.value
         assertEquals(3, DAILY_ALERT_CAP)
