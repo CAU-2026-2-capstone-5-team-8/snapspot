@@ -83,4 +83,17 @@ class WindowTest {
         assertEquals(mapOf("A" to 3, "B" to 2), p.byGroup)
         assertEquals("A-0", ids(p).first())
     }
+
+    @Test
+    fun `each spot is registered wider than its alert radius, the refresh region is not`() {
+        val near = Spot("p", "place", Tier.PLACE, here.latitude, here.longitude + 300 / 88_000.0, radius = 100.0)
+        val wide = Spot("q", "place", Tier.PLACE, here.latitude, here.longitude + 600 / 88_000.0, radius = 500.0)
+        val branch = line("A", 1, startM = 900).single()
+        val p = planRegions(here, listOf(near, wide, branch), slots = 10, refreshRadius = 1000.0)
+        val radius = p.regions.associate { it.identifier to it.radius }
+        assertEquals(400.0, radius["p"])
+        assertEquals(800.0, radius["q"])
+        assertEquals(500.0, radius["A-0"])
+        assertEquals(1000.0, radius[REFRESH_ID])
+    }
 }
