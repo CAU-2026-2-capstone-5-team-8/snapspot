@@ -135,3 +135,12 @@ fun courseStopsText(places: Int, gifticons: Int): String =
 
 /** "메가MGC커피 성수역점" → "성수역점" on the brand's own gifticon screen; a name that is only the brand stays whole. */
 fun branchShortName(name: String, brand: String): String = name.removePrefix(brand).trim().ifEmpty { name }
+
+/** The 장소 list: nearest first when the position is known, ended places last, as used or expired gifticons are. */
+fun homePlaceOrder(places: List<Place>, here: Coords?, now: Long): List<Place> {
+    val near = if (here == null) places else places.sortedBy { distanceMeters(here, Coords(it.latitude, it.longitude)) }
+    return near.sortedBy { placeEnded(it, now) }
+}
+
+/** The 장소 tab's count: places not ended, as the 기프티콘 tab counts usable gifticons. */
+fun openPlaceCount(places: List<Place>, now: Long): Int = places.count { !placeEnded(it, now) }

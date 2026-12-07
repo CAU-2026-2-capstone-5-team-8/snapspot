@@ -155,4 +155,18 @@ class HomeCopyTest {
         assertEquals("스타벅스", branchShortName("스타벅스", "스타벅스"))
         assertEquals("메가MGC커피 성수역점", branchShortName("메가MGC커피 성수역점", "메가커피"))
     }
+
+    @Test
+    fun `ended places go last and are not counted, like used gifticons`() {
+        val here = Coords(37.5447, 127.0582)
+        val endedNear = place("ended", latitude = 37.5447, longitude = 127.0582, endDate = "2020-01-01")
+        val mid = place("mid", latitude = 37.5457, longitude = 127.0582)
+        val far = place("far", latitude = 37.5500, longitude = 127.0582)
+        val list = listOf(far, endedNear, mid)
+        assertEquals(listOf("mid", "far", "ended"), homePlaceOrder(list, here, NOW).map { it.id })
+        // No position: saved order, ended still last.
+        assertEquals(listOf("far", "mid", "ended"), homePlaceOrder(list, null, NOW).map { it.id })
+        assertEquals(2, openPlaceCount(list, NOW))
+        assertEquals(0, openPlaceCount(emptyList(), NOW))
+    }
 }

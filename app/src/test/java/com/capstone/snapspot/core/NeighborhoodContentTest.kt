@@ -137,4 +137,17 @@ class NeighborhoodContentTest {
         assertEquals("카페와", withAnd("카페"))
         assertEquals("술집과", withAnd("술집"))
     }
+
+    @Test
+    fun `a suggestion saved since it was cached leaves the widget, by Kakao id or by name and place`() {
+        val kept = suggestion("k1", "카페", 37.5450, 127.0590, 80.0)
+        val byId = suggestion("k2", "카페", 37.5452, 127.0590, 90.0)
+        val byName = suggestion("k3", "와인바", 37.5455, 127.0590, 100.0)
+        val saved = places + place("s1", "다른 이름", kakaoId = "k2", latitude = 37.5452, longitude = 127.0590) +
+            place("s2", "가게 k3", latitude = 37.5455, longitude = 127.0590)
+        val c = neighborhoodContent(saved, emptyList(), emptyList(), listOf(kept, byId, byName), south, fresh, NOW)
+        assertEquals(listOf("k1"), c.suggestions.map { it.kakaoId })
+        // Nothing saved: the cached list is shown as it is.
+        assertEquals(listOf("k1", "k2", "k3"), content(south, suggestions = listOf(kept, byId, byName)).suggestions.map { it.kakaoId })
+    }
 }
