@@ -333,6 +333,7 @@ class AddViewModel(app: Application) : AndroidViewModel(app) {
         } else if (d.editing != null) {
             // Changing a saved place: it is not a duplicate of itself, and it keeps its id.
             val place = editedPlace(d, d.editing) ?: return SaveResult.NotReady
+            editDuplicate(c.repo.places.value, place)?.let { return SaveResult.DuplicatePlace(it) }
             c.repo.replacePlace(place)
             SaveResult.Saved("place", place.id)
         } else {

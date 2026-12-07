@@ -1,6 +1,7 @@
 /** The add flow's decisions, without Android: where the pin goes and what gets saved. */
 package com.capstone.snapspot.ui.add
 
+import com.capstone.snapspot.core.findDuplicatePlace
 import com.capstone.snapspot.core.Candidate
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.ReadRoute
@@ -183,6 +184,10 @@ fun editedPlace(d: Draft, original: Place): Place? {
         lastNotifiedAt = original.lastNotifiedAt,
     )
 }
+
+/** Another saved place [edited] would now be: moved or renamed onto it, refused like a new one so it does not alert twice. */
+fun editDuplicate(saved: List<Place>, edited: Place): Place? =
+    findDuplicatePlace(saved.filter { it.id != edited.id }, edited.name, edited.kakaoId, Coords(edited.latitude, edited.longitude))
 
 data class Located(val coords: Coords?, val matched: Candidate?, val candidates: List<Candidate>)
 
