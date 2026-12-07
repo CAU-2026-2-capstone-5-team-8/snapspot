@@ -22,7 +22,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -101,6 +104,8 @@ internal fun RoutePlacePicker(
     onDismiss: () -> Unit, onApply: (List<String>, List<MealFit>, Set<String>) -> Boolean,
     /** The course's gifticon brands when it takes gifticon stops; empty otherwise. */
     gifts: List<GiftChoice> = emptyList(),
+    /** A long press on a place: the same change-or-delete choice as the home list. */
+    onPlaceLongPress: (Place) -> Unit = {},
 ) {
     // The brands left out of the course: a draft like the places, applied with them.
     var giftsOff by rememberSaveable(requestId) { mutableStateOf(gifts.filterNot { it.on }.map { it.key }) }
@@ -221,7 +226,7 @@ internal fun RoutePlacePicker(
                     itemsIndexed(selected, key = { _, place -> place.id }) { i, place ->
                         val grabbed = drag.draggingId == place.id
                         RouteChoiceRow(
-                            place, i + 1, { toggle(place.id) },
+                            place, i + 1, { toggle(place.id) }, { onPlaceLongPress(place) },
                             modifier = (if (grabbed) Modifier else Modifier.animateItem()).zIndex(if (grabbed) 1f else 0f)
                                 .graphicsLayer { translationY = drag.translation(place.id) }
                                 .shadow(if (grabbed) 8.dp else 0.dp, SnapShapes.card),
@@ -261,7 +266,7 @@ internal fun RoutePlacePicker(
                         Text("저장한 다른 장소", style = SnapType.label, modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp))
                     }
                     items(excluded, key = { it.id }) { place ->
-                        RouteChoiceRow(place, null, { toggle(place.id) }, Modifier.animateItem())
+                        RouteChoiceRow(place, null, { toggle(place.id) }, { onPlaceLongPress(place) }, Modifier.animateItem())
                     }
                 }
                 error?.let { Text(it, style = SnapType.meta.copy(color = SnapColors.danger), modifier = Modifier.padding(start = 4.dp)) }
@@ -281,11 +286,18 @@ internal fun RoutePlacePicker(
 private val SortChipShape = RoundedCornerShape(50)
 
 @Composable
-private fun RouteChoiceRow(place: Place, number: Int?, onToggle: () -> Unit, modifier: Modifier = Modifier, handle: (@Composable () -> Unit)? = null) {
+private fun RouteChoiceRow(
+    place: Place, number: Int?, onToggle: () -> Unit, onLongPress: () -> Unit,
+    modifier: Modifier = Modifier, handle: (@Composable () -> Unit)? = null,
+) {
     Row(modifier.fillMaxWidth().clip(SnapShapes.card).background(SnapColors.surface), verticalAlignment = Alignment.CenterVertically) {
         Row(
-            Modifier.weight(1f).toggleable(value = number != null, role = Role.Checkbox, onValueChange = { onToggle() })
-                .semantics { stateDescription = number?.let { "${it}번째 방문" } ?: "코스에서 제외" }
+            // A tap still checks or unchecks; a long press changes or deletes the place, as in the home list.
+            Modifier.weight(1f).combinedClickable(role = Role.Checkbox, onLongClickLabel = "수정하거나 삭제", onLongClick = onLongPress, onClick = onToggle)
+                .semantics {
+                    toggleableState = ToggleableState(number != null)
+                    stateDescription = number?.let { "${it}번째 방문" } ?: "코스에서 제외"
+                }
                 .padding(horizontal = SnapSpace.card, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
