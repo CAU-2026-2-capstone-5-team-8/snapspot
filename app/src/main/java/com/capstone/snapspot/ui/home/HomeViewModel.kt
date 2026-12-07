@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.work.ExistingWorkPolicy
 import com.capstone.snapspot.SnapSpotApp
 import com.capstone.snapspot.core.Bundle
+import com.capstone.snapspot.core.placeRegionKey
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.CouponFetch
 import com.capstone.snapspot.core.CouponStop
@@ -325,7 +326,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         // Saved data or the first position changes what the window registers.
         viewModelScope.launch {
             combine(c.repo.places, c.repo.coupons, here.map { it != null }, perms.map { Triple(it.fg, it.bg, it.net) }) { pl, cp, known, access ->
-                listOf(pl.map { it.id to it.radius }, cp.filter { it.usedAt == null }.map { it.id }, known, access)
+                listOf(pl.map(::placeRegionKey), cp.filter { it.usedAt == null }.map { it.id }, known, access)
             }.distinctUntilChanged().collect { if (_perms.value.fg) resync() }
         }
         // Suggestions: asked again when the user enters another ~1km cell or the saved names change.

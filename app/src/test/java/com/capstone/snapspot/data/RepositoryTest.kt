@@ -35,6 +35,22 @@ class RepositoryTest {
     }
 
     @Test
+    fun `an edited place keeps its spot and an alert that came meanwhile, and a deleted one stays deleted`() = runTest {
+        val repo = Repository(dir)
+        repo.upsertPlace(place(id = "a"))
+        repo.upsertPlace(place(id = "b", name = "old"))
+        repo.upsertPlace(place(id = "c"))
+        repo.markPlaceNotified("b", 9_000L)
+        repo.replacePlace(place(id = "b", name = "new").copy(lastNotifiedAt = 1_000L))
+        assertEquals(listOf("c", "b", "a"), repo.places.value.map { it.id })
+        assertEquals("new", repo.places.value[1].name)
+        assertEquals(9_000L, repo.places.value[1].lastNotifiedAt)
+        repo.removePlace("b")
+        repo.replacePlace(place(id = "b", name = "again"))
+        assertEquals(listOf("c", "a"), Repository(dir).places.value.map { it.id })
+    }
+
+    @Test
     fun `a corrupted file reads as empty instead of crashing`() {
         File(dir, "places.json").writeText("{not json")
         assertEquals(0, Repository(dir).places.value.size)

@@ -99,6 +99,12 @@ class Repository(dir: File) {
     }
 
     suspend fun upsertPlace(p: Place) = editPlaces { list -> listOf(p) + list.filter { it.id != p.id } }
+    /**
+     * An edited place in its own spot of the list. The last alert time is the stored one: an alert that came while the form
+     * was open is kept. A place deleted meanwhile stays deleted.
+     */
+    suspend fun replacePlace(p: Place) =
+        editPlaces { list -> list.map { if (it.id == p.id) p.copy(lastNotifiedAt = it.lastNotifiedAt) else it } }
     suspend fun removePlace(id: String) = editPlaces { list -> list.filter { it.id != id } }
     suspend fun markPlaceNotified(id: String, at: Long) =
         editPlaces { list -> list.map { if (it.id == id) it.copy(lastNotifiedAt = at) else it } }

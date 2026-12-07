@@ -148,6 +148,12 @@ class AddViewModel(app: Application) : AndroidViewModel(app) {
         _batch.value = Batch(listOf(draftOf(c)), id = System.nanoTime())
     }
 
+    /** Opens the form on a saved place, to change it. */
+    fun startEdit(p: Place) {
+        cancel()
+        _batch.value = Batch(listOf(draftForEdit(p)), id = System.nanoTime())
+    }
+
     /** Opens the places of a tapped link for confirming. */
     fun startShared(share: ShareRead) {
         cancel()
@@ -324,6 +330,11 @@ class AddViewModel(app: Application) : AndroidViewModel(app) {
             }
             c.repo.upsertCoupon(coupon)
             SaveResult.Saved("coupon", coupon.id)
+        } else if (d.editing != null) {
+            // Changing a saved place: it is not a duplicate of itself, and it keeps its id.
+            val place = editedPlace(d, d.editing) ?: return SaveResult.NotReady
+            c.repo.replacePlace(place)
+            SaveResult.Saved("place", place.id)
         } else {
             val place = buildPlace(d, "p_${now.toString(36)}", now) ?: return SaveResult.NotReady
             findDuplicatePlace(c.repo.places.value, place.name, place.kakaoId, Coords(place.latitude, place.longitude))
