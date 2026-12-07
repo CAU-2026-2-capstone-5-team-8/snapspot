@@ -7,6 +7,7 @@ import com.capstone.snapspot.core.STAY_BAR_DEFAULT
 import com.capstone.snapspot.core.STAY_CAFE_DEFAULT
 import com.capstone.snapspot.core.STAY_MEAL_DEFAULT
 import com.capstone.snapspot.core.STAY_SHOW_DEFAULT
+import com.capstone.snapspot.core.STAY_SIGHT_DEFAULT
 import com.capstone.snapspot.core.StayTimes
 import com.capstone.snapspot.core.clampStay
 import com.capstone.snapspot.core.clampDailyCap
@@ -54,8 +55,9 @@ data class Settings(
     val stayMealMin: Int = STAY_MEAL_DEFAULT,
     val stayCafeMin: Int = STAY_CAFE_DEFAULT,
     val stayShowMin: Int = STAY_SHOW_DEFAULT,
+    val staySightMin: Int = STAY_SIGHT_DEFAULT,
 ) {
-    fun stayTimes(): StayTimes = StayTimes(bar = stayBarMin, meal = stayMealMin, cafe = stayCafeMin, show = stayShowMin)
+    fun stayTimes(): StayTimes = StayTimes(bar = stayBarMin, meal = stayMealMin, cafe = stayCafeMin, show = stayShowMin, sight = staySightMin)
 }
 
 /**
@@ -79,6 +81,7 @@ class SettingsStore(dir: File) {
             stayMealMin = clampStay(it.stayMealMin),
             stayCafeMin = clampStay(it.stayCafeMin),
             stayShowMin = clampStay(it.stayShowMin),
+            staySightMin = clampStay(it.staySightMin),
         )
     }
 

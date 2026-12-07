@@ -78,9 +78,11 @@ internal const val STAY_BAR_LABEL = "술집"
 internal const val STAY_BAR_META = "호프·포차·와인바"
 internal const val STAY_SHOW_LABEL = "전시"
 internal const val STAY_SHOW_META = "미술관·박물관·공연"
+internal const val STAY_SIGHT_LABEL = "관광"
+internal const val STAY_SIGHT_META = "공원·고궁·명소"
 
-/** The row's value: each kind's minutes, in the order the steppers show them. */
-internal fun stayValue(meal: Int, cafe: Int, bar: Int, show: Int): String = "식당 ${meal}분 · 카페 ${cafe}분 · 술집 ${bar}분 · 전시 ${show}분"
+/** The row's value: five kinds' minutes do not fit on the row, so only whether any was changed. */
+internal fun stayValue(changed: Int): String = if (changed == 0) "기본값" else "${changed}개 바꿈"
 internal const val RADIUS_TITLE = "알림 반경 보기"
 internal const val RADIUS_EXPLANATION = "저장한 곳마다 알림이 울리는 범위를 지도에 원으로 그려요. 꺼 두어도 알림은 똑같이 와요."
 

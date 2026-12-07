@@ -131,13 +131,14 @@ class ScheduleTest {
     }
 
     @Test
-    fun `the user's stays replace the four kinds and leave the rest fixed`() {
-        val mine = StayTimes(bar = 120, meal = 50, cafe = 70, show = 150)
+    fun `the user's stays replace the five kinds and leave the rest fixed`() {
+        val mine = StayTimes(bar = 120, meal = 50, cafe = 70, show = 150, sight = 100)
         assertEquals(120, stayMinutes("호프,요리주점", stays = mine))
         assertEquals(50, stayMinutes("한식", stays = mine))
         assertEquals(70, stayMinutes("디저트", stays = mine))
         assertEquals(150, stayMinutes("미술관", stays = mine))
-        assertEquals(STAY_SIGHT_MIN, stayMinutes("관광", stays = mine))
+        assertEquals(100, stayMinutes("관광", stays = mine))
+        assertEquals(100, stayMinutes("공원", stays = mine))
         assertEquals(STAY_DEFAULT_MIN, stayMinutes("쇼핑", stays = mine))
         assertEquals(STAY_COUPON_MIN, stayMinutes("식당", isCoupon = true, stays = mine))
     }

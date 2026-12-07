@@ -2,7 +2,7 @@
  * When a course reaches each stop: the route's order is already decided ([shortestRoute] and
  * friends), this only lays clock times over it. Walking legs are straight-line estimates with the
  * home card's own factors, stretched to the street path's total once TMAP has answered. Stays go by
- * category: bars, meals, cafés and shows by the user's [StayTimes] (설정 > 머무는 시간), the rest fixed.
+ * category: bars, meals, cafés, shows and sights by the user's [StayTimes] (설정 > 머무는 시간), the rest fixed.
  */
 package com.capstone.snapspot.core
 
@@ -17,13 +17,11 @@ const val STAY_COUPON_MIN = 10
 /** A category no [Kind] recognizes (팝업, 쇼핑, 기타, a blank or a hand-typed one). */
 const val STAY_DEFAULT_MIN = 30
 
-/** Sights (관광, 공원, ...): not one of the four the user sets. */
-const val STAY_SIGHT_MIN = 40
-
 const val STAY_BAR_DEFAULT = 90
 const val STAY_MEAL_DEFAULT = 60
 const val STAY_CAFE_DEFAULT = 40
 const val STAY_SHOW_DEFAULT = 60
+const val STAY_SIGHT_DEFAULT = 40
 
 /** The range and step of a stay the user sets: half an hour to three, by ten minutes. */
 const val STAY_SET_MIN = 30
@@ -40,6 +38,7 @@ data class StayTimes(
     val meal: Int = STAY_MEAL_DEFAULT,
     val cafe: Int = STAY_CAFE_DEFAULT,
     val show: Int = STAY_SHOW_DEFAULT,
+    val sight: Int = STAY_SIGHT_DEFAULT,
 ) {
     val isDefault: Boolean get() = this == StayTimes()
 }
@@ -78,7 +77,7 @@ private fun Kind.minutes(stays: StayTimes): Int = when (this) {
     Kind.CAFE -> stays.cafe
     Kind.MEAL -> stays.meal
     Kind.SHOW -> stays.show
-    Kind.SIGHT -> STAY_SIGHT_MIN
+    Kind.SIGHT -> stays.sight
 }
 
 private fun kindOf(category: String): Kind? = Kind.entries.firstOrNull { k -> category in k.names || k.words.any { it in category } }

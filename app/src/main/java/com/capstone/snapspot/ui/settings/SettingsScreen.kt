@@ -160,7 +160,7 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                 GROUP_COURSE,
                 {
                     val stays = settings.stayTimes()
-                    SettingRow(STAY_TITLE, stayValue(stays.meal, stays.cafe, stays.bar, stays.show), bottom = if (stays.isDefault) SnapSpace.card else AFTER_TEXT_BUTTON) {
+                    SettingRow(STAY_TITLE, stayValue(StayKind.entries.count { it.of(settings) != it.of(Settings()) }), bottom = if (stays.isDefault) SnapSpace.card else AFTER_TEXT_BUTTON) {
                         StaysBody(settings, stays.isDefault, vm)
                     }
                 },
