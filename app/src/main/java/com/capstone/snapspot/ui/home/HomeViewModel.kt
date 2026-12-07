@@ -203,8 +203,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     val mapSearchAt: StateFlow<Coords?> = _mapSearchAt.asStateFlow()
     private var mapSearch: Job? = null
 
+    /** Nearest first; ended places last, as used or expired gifticons are. */
     val places: StateFlow<List<Place>> = combine(c.repo.places, here) { list, at ->
-        if (at == null) list else list.sortedBy { distanceMeters(at, Coords(it.latitude, it.longitude)) }
+        homePlaceOrder(list, at, System.currentTimeMillis())
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** Urgent first, then by expiry; used or expired coupons last. */

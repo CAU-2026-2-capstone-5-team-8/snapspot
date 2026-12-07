@@ -83,6 +83,14 @@ fun neighborhoodContent(
         region = at?.let(regionName),
         course = courseCard(places, coupons, branches, at, now, regionName),
         nearBranch = at?.let { nearBranchCard(coupons, branches, it, now) },
-        suggestions = suggestionCards(suggestions, at),
+        suggestions = suggestionCards(notSaved(suggestions, places), at),
     )
 }
+
+/**
+ * The cached [suggestions] without the places saved since they were made, by the same test the app's own
+ * suggestions use ([findDuplicatePlace], core/TasteNearby.kt tasteCandidates): the cache is only replaced when the
+ * app looks again, and a place saved from the share sheet would otherwise stay on the widget as "근처에 이런 곳".
+ */
+fun notSaved(suggestions: List<Suggestion>, places: List<Place>): List<Suggestion> =
+    suggestions.filter { s -> findDuplicatePlace(places, s.name, s.kakaoId, Coords(s.latitude, s.longitude)) == null }

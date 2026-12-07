@@ -264,6 +264,8 @@ fun HomeScreen(
     // Nothing else recomposes a course left open: its "leaving now" times follow this clock.
     val clock = minuteClock()
     val near = nearPlaces(places, here, now)
+    // Counted like the 기프티콘 tab counts usable gifticons: ended places are listed (last) but not counted.
+    val openPlaces = openPlaceCount(places, now)
     val header = listHeader(perms.alertsOn, bundleItems.isNotEmpty())
     val scope = rememberCoroutineScope()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -364,7 +366,7 @@ fun HomeScreen(
                         // Header rows: keep in step with listHeader().
                         item(key = "headline") {
                             HeadlineTitle(
-                                homeHeadline(hereName, near.size, places.size, perms.alertsOn),
+                                homeHeadline(hereName, near.size, openPlaces.takeIf { it > 0 } ?: places.size, perms.alertsOn),
                                 Modifier.padding(start = 4.dp, top = 4.dp, bottom = 12.dp),
                             )
                         }
@@ -388,7 +390,7 @@ fun HomeScreen(
                                 options = Tab.entries,
                                 value = tab,
                                 onChange = { tab = it },
-                                format = { if (it == Tab.PLACES) "장소 ${places.size}" else "기프티콘 ${coupons.count { c -> c.active }}" },
+                                format = { if (it == Tab.PLACES) "장소 $openPlaces" else "기프티콘 ${coupons.count { c -> c.active }}" },
                                 modifier = Modifier.padding(bottom = SnapSpace.gap),
                             )
                         }
