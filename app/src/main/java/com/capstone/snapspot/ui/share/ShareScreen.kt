@@ -1,5 +1,6 @@
 package com.capstone.snapspot.ui.share
 
+import com.capstone.snapspot.ui.components.rememberStayTimes
 import android.util.Log
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
@@ -84,12 +85,13 @@ internal const val SHARE_HOW = "SnapSpot에서 찍거나 갤러리에서 고르�
 fun ShareScreen(places: List<Place>, initialIds: List<String>, start: CourseStart?, onBack: () -> Unit) {
     val course = start != null
     val ctx = LocalContext.current
+    val stayTimes = rememberStayTimes()
     val scope = rememberCoroutineScope()
     val now = remember { System.currentTimeMillis() }
     val open = remember(places) { places.filter { !placeEnded(it, now) } }
     val byId = open.associateBy { it.id }
     // The street path's time is for the course as it was opened; with other places the walk is an estimate.
-    fun timesFor(ps: List<Place>) = start?.let { s -> courseTimes(ps, s.startAt, s.walkSeconds.takeIf { ps.map { p -> p.id } == initialIds }, s.movedMeals) }
+    fun timesFor(ps: List<Place>) = start?.let { s -> courseTimes(ps, s.startAt, s.walkSeconds.takeIf { ps.map { p -> p.id } == initialIds }, s.movedMeals, stayTimes = stayTimes) }
     fun linkFor(ps: List<Place>) = shareLink(ps, course, timesFor(ps))
     // Of the places it was opened with, as many from the first as one code holds; a longer course is cut and says so.
     val opened = remember(open) { initialIds.distinct().mapNotNull { byId[it] } }

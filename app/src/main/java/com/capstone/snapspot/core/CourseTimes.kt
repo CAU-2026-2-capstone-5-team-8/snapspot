@@ -43,11 +43,12 @@ fun placeWalkSeconds(start: Coords?, stops: List<Coords>, places: List<Coords>, 
  * these places, or null to estimate it. Null when there is no order to time (fewer than two places) or it takes over a day.
  */
 fun courseTimes(
-    places: List<Place>, startAt: Long, walkSeconds: Int?, movedMeals: List<MealFit>, zone: ZoneId = ZoneId.systemDefault(),
+    places: List<Place>, startAt: Long, walkSeconds: Int?, movedMeals: List<MealFit>,
+    zone: ZoneId = ZoneId.systemDefault(), stayTimes: StayTimes = StayTimes(),
 ): CourseTimes? {
     if (places.size < 2) return null
     val from = roundedTime(startAt, 1)
-    val stays = places.map { stayMinutes(it.category) }
+    val stays = places.map { stayMinutes(it.category, stays = stayTimes) }
     val legs = legSeconds(null, places.map { Coords(it.latitude, it.longitude) }, walkSeconds)
     val visits = schedule(startAt, legs, stays)
     val stops = places.mapIndexed { i, p ->
