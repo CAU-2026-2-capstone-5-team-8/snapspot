@@ -2,7 +2,7 @@
  * When a course reaches each stop: the route's order is already decided ([shortestRoute] and
  * friends), this only lays clock times over it. Walking legs are straight-line estimates with the
  * home card's own factors, stretched to the street path's total once TMAP has answered. Stays go by
- * category: bars, meals, cafés, shows and sights by the user's [StayTimes] (설정 > 머무는 시간), the rest fixed.
+ * category: every kind by the user's [StayTimes] (설정 > 머무는 시간).
  */
 package com.capstone.snapspot.core
 
@@ -11,10 +11,10 @@ import kotlin.math.roundToLong
 /** One stop of a timed course, in epoch milliseconds. */
 data class Visit(val arriveAt: Long, val leaveAt: Long)
 
-/** Picking up a gifticon order at a branch. */
+/** Picking up a gifticon order at a branch, until the user sets another. */
 const val STAY_COUPON_MIN = 10
 
-/** A category no [Kind] recognizes (팝업, 쇼핑, 기타, a blank or a hand-typed one). */
+/** A category no [Kind] recognizes (팝업, 쇼핑, 기타, a blank or a hand-typed one), until the user sets another. */
 const val STAY_DEFAULT_MIN = 30
 
 const val STAY_BAR_DEFAULT = 90
@@ -23,8 +23,8 @@ const val STAY_CAFE_DEFAULT = 40
 const val STAY_SHOW_DEFAULT = 60
 const val STAY_SIGHT_DEFAULT = 40
 
-/** The range and step of a stay the user sets: half an hour to three, by ten minutes. */
-const val STAY_SET_MIN = 30
+/** The range and step of a stay the user sets: ten minutes to three hours, by ten minutes. */
+const val STAY_SET_MIN = 10
 const val STAY_SET_MAX = 180
 const val STAY_SET_STEP = 10
 
@@ -39,6 +39,8 @@ data class StayTimes(
     val cafe: Int = STAY_CAFE_DEFAULT,
     val show: Int = STAY_SHOW_DEFAULT,
     val sight: Int = STAY_SIGHT_DEFAULT,
+    val coupon: Int = STAY_COUPON_MIN,
+    val other: Int = STAY_DEFAULT_MIN,
 ) {
     val isDefault: Boolean get() = this == StayTimes()
 }
@@ -101,8 +103,8 @@ fun isMeal(category: String): Boolean = kindOf(category) == Kind.MEAL
 
 /** How long a stop is expected to take, by the user's [stays]. A coupon stop has no category of its own. */
 fun stayMinutes(category: String, isCoupon: Boolean = false, stays: StayTimes = StayTimes()): Int =
-    if (isCoupon) STAY_COUPON_MIN
-    else kindOf(category)?.minutes(stays) ?: STAY_DEFAULT_MIN
+    if (isCoupon) stays.coupon
+    else kindOf(category)?.minutes(stays) ?: stays.other
 
 /**
  * Walking seconds to each stop from the one before it; the first from [start], or 0 without one

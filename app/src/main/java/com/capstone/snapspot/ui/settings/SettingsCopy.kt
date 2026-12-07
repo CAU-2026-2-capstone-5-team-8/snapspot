@@ -69,7 +69,7 @@ internal const val GROUP_MAP = "지도"
 internal const val GROUP_COURSE = "코스"
 internal const val STAY_TITLE = "머무는 시간"
 internal const val STAY_EXPLANATION =
-    "코스 시간을 짤 때 한 곳에 머문다고 보는 시간이에요. 기프티콘 매장은 10분, 그 밖의 곳은 30분으로 정해져 있어요."
+    "코스 시간을 짤 때 한 곳에 머문다고 보는 시간이에요. 10분부터 3시간까지 10분씩 바꿀 수 있어요."
 internal const val STAY_MEAL_LABEL = "식당"
 internal const val STAY_MEAL_META = "한식·일식·양식, 패스트푸드까지"
 internal const val STAY_CAFE_LABEL = "카페"
@@ -80,8 +80,12 @@ internal const val STAY_SHOW_LABEL = "전시"
 internal const val STAY_SHOW_META = "미술관·박물관·공연"
 internal const val STAY_SIGHT_LABEL = "관광"
 internal const val STAY_SIGHT_META = "공원·고궁·명소"
+internal const val STAY_COUPON_LABEL = "기프티콘 매장"
+internal const val STAY_COUPON_META = "들러서 받아 가는 곳"
+internal const val STAY_OTHER_LABEL = "그 밖의 곳"
+internal const val STAY_OTHER_META = "팝업·쇼핑·직접 적은 분류"
 
-/** The row's value: five kinds' minutes do not fit on the row, so only whether any was changed. */
+/** The row's value: every kind's minutes do not fit on the row, so only whether any was changed. */
 internal fun stayValue(changed: Int): String = if (changed == 0) "기본값" else "${changed}개 바꿈"
 internal const val RADIUS_TITLE = "알림 반경 보기"
 internal const val RADIUS_EXPLANATION = "저장한 곳마다 알림이 울리는 범위를 지도에 원으로 그려요. 꺼 두어도 알림은 똑같이 와요."
