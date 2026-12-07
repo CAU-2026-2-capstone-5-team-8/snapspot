@@ -57,8 +57,8 @@ class PlaceAlertServiceTest {
             assertTrue(svc.onPlaceEnter("p$i"), "p$i")
         }
         assertEquals(10, notifier.shown.size)
-        // Not counted against the gifticon limits either.
-        assertEquals(0, log.all().size)
+        // Kept as place records (for 오늘 받은 알림), never counted against the gifticon limits.
+        assertEquals(List(10) { true }, log.all().map { it.place })
     }
 
     @Test
