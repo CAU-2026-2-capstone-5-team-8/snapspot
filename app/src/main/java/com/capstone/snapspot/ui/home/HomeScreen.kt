@@ -43,6 +43,8 @@ import androidx.compose.material.icons.filled.LocationSearching
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.BottomSheetScaffold
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -209,6 +211,8 @@ fun HomeScreen(
     onStatus: () -> Unit,
     onSettings: () -> Unit,
     onCoupon: (String) -> Unit,
+    /** Opens the form on a saved place, to change it. */
+    onEditPlace: (Place) -> Unit,
     /** Place ids in order, and whether the order is a course's. */
     /** Places by id, in order; with the second argument they are a course, and it says when it starts. */
     onShare: (List<String>, CourseStart?) -> Unit,
@@ -246,6 +250,8 @@ fun HomeScreen(
     val open = course
     var tab by rememberSaveable { mutableStateOf(Tab.PLACES) }
     var deletingPlace by remember { mutableStateOf<Place?>(null) }
+    // A long press asks what to do with the place: change it or delete it.
+    var pressedPlace by remember { mutableStateOf<Place?>(null) }
     var deletingCoupon by remember { mutableStateOf<Coupon?>(null) }
     // The place whose card is up over the map, after its pin was tapped.
     var info by remember { mutableStateOf<String?>(null) }
@@ -395,7 +401,7 @@ fun HomeScreen(
                                 PlaceRow(
                                     p, here?.let { distanceMeters(it, Coords(p.latitude, p.longitude)) }, near = p.id in near,
                                     ended = placeEnded(p, now), selected = p.id == selected, shape = groupShape(i, places.size), muted = p.id in mutedIds,
-                                    onClick = { vm.focusOn(p.id); showMap() }, onLongClick = { deletingPlace = p },
+                                    onClick = { vm.focusOn(p.id); showMap() }, onLongClick = { pressedPlace = p },
                                 )
                             }
                             if (suggestions.isNotEmpty()) {
@@ -628,6 +634,14 @@ fun HomeScreen(
         SuggestionCard(sg, onSave = { vm.saveSuggestion(sg); suggested = null }, onDislike = { vm.dislikeSuggestion(sg); suggested = null }, onClose = { suggested = null })
     }
 
+    pressedPlace?.let { p ->
+        PlaceActions(
+            p.name,
+            onEdit = { pressedPlace = null; onEditPlace(p) },
+            onDelete = { pressedPlace = null; deletingPlace = p },
+            onDismiss = { pressedPlace = null },
+        )
+    }
     deletingPlace?.let { p ->
         ConfirmDelete("${p.name} 삭제", "이 장소의 근처 알림도 함께 꺼져요.", onConfirm = { vm.deletePlace(p); deletingPlace = null }, onDismiss = { deletingPlace = null })
     }
@@ -1129,4 +1143,23 @@ private fun BrandChip(label: String, dot: androidx.compose.ui.graphics.Color?, s
         }
         Text(label, style = SnapType.label.copy(color = if (selected) SnapColors.lime else SnapColors.ink), maxLines = 1)
     }
+}
+
+/** What a long press on a saved place offers. */
+@Composable
+private fun PlaceActions(name: String, onEdit: () -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(name, style = SnapType.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        text = { Text("이름·분류·메모·종료일·위치를 고치거나 지울 수 있어요.", style = SnapType.body) },
+        confirmButton = {
+            Row {
+                TextButton(onClick = onDelete) { Text("삭제", style = SnapType.button, color = SnapColors.danger) }
+                TextButton(onClick = onEdit) { Text("수정하기", style = SnapType.button, color = SnapColors.ink) }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소", style = SnapType.button, color = SnapColors.ink2) } },
+        containerColor = SnapColors.surface,
+        shape = SnapShapes.card,
+    )
 }

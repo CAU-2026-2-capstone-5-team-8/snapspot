@@ -291,6 +291,7 @@ fun SnapSpotNav(deepLink: Uri?, onDeepLinkHandled: () -> Unit, shared: List<Uri>
                 onStatus = { nav.navigate("status") },
                 onSettings = { nav.navigate("settings") },
                 onCoupon = { nav.navigate("coupon/$it") },
+                onEditPlace = { p -> add.startEdit(p); nav.navigate("add") { launchSingleTop = true } },
                 onShare = { ids, start -> nav.navigate(shareRoute(ids, start)) },
                 onAskPermissions = ::askPermissions,
             )
