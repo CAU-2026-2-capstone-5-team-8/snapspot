@@ -325,8 +325,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
         // Saved data or the first position changes what the window registers.
         viewModelScope.launch {
-            combine(c.repo.places, c.repo.coupons, here.map { it != null }, perms.map { Triple(it.fg, it.bg, it.net) }) { pl, cp, known, access ->
-                listOf(pl.map(::placeRegionKey), cp.filter { it.usedAt == null }.map { it.id }, known, access)
+            combine(c.repo.places, c.repo.coupons, here.map { it != null }, perms.map { Triple(it.fg, it.bg, it.net) },
+                c.settings.state.map { it.mutedPlaceIds to it.mutedBrandKeys }) { pl, cp, known, access, muted ->
+                listOf(pl.map(::placeRegionKey), cp.filter { it.usedAt == null }.map { it.id }, known, access, muted)
             }.distinctUntilChanged().collect { if (_perms.value.fg) resync() }
         }
         // Suggestions: asked again when the user enters another ~1km cell or the saved names change.
@@ -574,7 +575,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     /** Shows the alert of this bundle's first stop, as if entering it (does not use up the real alert). */
     fun previewBundle(id: String) = viewModelScope.launch {
         val b = bundles.value.firstOrNull { it.bundle.id == id } ?: return@launch
-        val first = b.bundle.places.firstOrNull()?.id ?: return@launch
+        // The course's first place in walking order, as the course shows it; the course card's first one before that.
+        val first = (b.route.order.firstOrNull { it < b.routePlaces.size }?.let { b.routePlaces[it] } ?: b.routePlaces.firstOrNull())?.id ?: return@launch
         c.alerts.onPlaceEnter(first, force = true)
     }
 

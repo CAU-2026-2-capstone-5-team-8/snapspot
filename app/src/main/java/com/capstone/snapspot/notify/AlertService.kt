@@ -216,7 +216,11 @@ class AlertService(
         val spot = sameSpotOf(withoutMuted(all, muted), place, now, withCooledDown = force)
         val (title, body) = if (spot.size >= 2) spotAlertText(spot, now) else placeAlertText(place, now)
         if (!post(place.id.hashCode(), title, body, "snapspot://place/${place.id}", t, force)) return@withLock false
-        if (!force) cooldown { repo.markPlacesNotified(spot.map { it.id }.toSet(), now) }
+        if (!force) cooldown {
+            repo.markPlacesNotified(spot.map { it.id }.toSet(), now)
+            // Counted in the 알림 widget's 오늘 받은 알림; as a place record it never holds gifticon alerts back.
+            record(Coords(place.latitude, place.longitude), now, Limit(null, place = true))
+        }
         true
     }
 

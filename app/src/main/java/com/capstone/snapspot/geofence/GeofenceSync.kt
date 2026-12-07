@@ -12,6 +12,8 @@ import com.capstone.snapspot.core.BranchCache
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.KakaoApi
 import com.capstone.snapspot.core.Plan
+import com.capstone.snapspot.core.brandKey
+import com.capstone.snapspot.core.withoutMuted
 import com.capstone.snapspot.data.Repository
 import com.google.android.gms.location.Geofence
 import com.google.android.gms.location.GeofenceStatusCodes
@@ -38,6 +40,9 @@ class GeofenceSync(
     val registration: RegistrationStore,
     private val history: EventHistory = EventHistory(),
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Muted places and brands take no region: they would only fill slots and the 알림 N곳 count. */
+    private val mutedPlaceIds: () -> Set<String> = { emptySet() },
+    private val mutedBrandKeys: () -> Set<String> = { emptySet() },
 ) {
     private val client by lazy { LocationServices.getGeofencingClient(ctx) }
 
@@ -92,6 +97,8 @@ class GeofenceSync(
     suspend fun sync(here: Coords?, trace: Trace = Trace(reason = "ui_change")): SyncResult =
         coordinator.sync(trace) { attemptTrace ->
             val at = here ?: repo.window.value?.here
-            buildWindow(at, repo.places.value, repo.coupons.value, api, cache, clock(), history, attemptTrace)
+            val brands = mutedBrandKeys()
+            buildWindow(at, withoutMuted(repo.places.value, mutedPlaceIds()), repo.coupons.value.filterNot { brandKey(it.brand) in brands },
+                api, cache, clock(), history, attemptTrace)
         }
 }

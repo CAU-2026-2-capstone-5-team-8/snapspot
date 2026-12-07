@@ -201,7 +201,8 @@ class AlertLimitsServiceTest {
             assertTrue(svc.onPlaceEnter("p$i"))
             now += 5 * 60_000L
         }
-        assertEquals(0, log.all().size) // place alerts are not counted
+        // Recorded for the widget's 오늘 받은 알림, as place records: the gifticon limits below do not count them.
+        assertEquals(List(5) { true }, log.all().map { it.place })
         // The gifticon side has its limits: three, then the cap.
         val b = gifticons(repo, *brands.take(4).mapIndexed { i, brand -> brand to 80.0 + i * 8.0 }.toTypedArray())
         useUpNormalLimits(svc, b)
@@ -212,7 +213,7 @@ class AlertLimitsServiceTest {
     }
 
     @Test
-    fun `only gifticon alerts are recorded for the limits`() = runTest {
+    fun `place alerts are recorded as places, gifticon alerts as gifticons`() = runTest {
         suspend fun records(sub: String, setup: suspend (Repository) -> Unit, enter: suspend (AlertService) -> Boolean): List<Boolean> {
             val repo = Repository(File(dir, "repo-$sub"))
             val store = AlertLogStore(File(dir, "log-$sub"))
@@ -220,9 +221,9 @@ class AlertLimitsServiceTest {
             assertTrue(enter(service(repo, log = store)))
             return store.all().map { it.place }
         }
-        // place alerts: nothing to count
-        assertEquals(emptyList<Boolean>(), records("place", { it.upsertPlace(spot("p", 0.0)) }, { it.onPlaceEnter("p") }))
-        assertEquals(emptyList<Boolean>(), records("side by side", { seongsu(it) }, { it.onPlaceEnter("a") }))
+        // place alerts: one place record per alert, places side by side included
+        assertEquals(listOf(true), records("place", { it.upsertPlace(spot("p", 0.0)) }, { it.onPlaceEnter("p") }))
+        assertEquals(listOf(true), records("side by side", { seongsu(it) }, { it.onPlaceEnter("a") }))
         // a gifticon, also with a saved place nearby: one gifticon alert
         suspend fun addCoupon(r: Repository) = r.upsertCoupon(coupon(id = "k", brand = "스타벅스", expiresAt = "2026-12-31"))
         assertEquals(listOf(false), records("coupon", { addCoupon(it); window(it, Triple("b|$sb|1", "스타벅스", 37.5446 to 127.0565)) }, { it.onBranchEnter("b|$sb|1") }))
