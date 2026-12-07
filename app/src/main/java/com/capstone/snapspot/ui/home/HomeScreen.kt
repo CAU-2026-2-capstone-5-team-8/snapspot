@@ -477,6 +477,8 @@ fun HomeScreen(
                                 // Auto sort moved this restaurant to a meal time: its chip says why when tapped.
                                 mealMoved = open.selection?.mealFits.orEmpty().any { it.placeId == st.placeId },
                                 onClick = p?.let { { vm.focusOn(it.id); showMap() } },
+                                // The same long press as in the place list: change or delete the place.
+                                onLongClick = p?.let { { pressedPlace = it } },
                             )
                         }
                         item(key = "bundle-preview") {
@@ -615,6 +617,7 @@ fun HomeScreen(
                 here = here,
                 now = clock,
                 onDismiss = vm::dismissRoutePlacePicker,
+                onPlaceLongPress = { pressedPlace = it },
                 gifts = if (source.bundle.id !in couponsOn) emptyList() else {
                     val placed = routeStops(source).filter { it.placeId == null }
                     source.brandChoices.map { ch ->
@@ -975,10 +978,13 @@ private fun courseStart(b: BundleItem, stops: List<RouteStop>, visits: List<Visi
 }
 
 @Composable
-private fun StopRow(number: Int, stop: RouteStop, place: Place?, near: Boolean, tone: Int, shape: Shape, arriveAt: Long?, mealMoved: Boolean, onClick: (() -> Unit)?) {
+private fun StopRow(
+    number: Int, stop: RouteStop, place: Place?, near: Boolean, tone: Int, shape: Shape, arriveAt: Long?, mealMoved: Boolean,
+    onClick: (() -> Unit)?, onLongClick: (() -> Unit)? = null,
+) {
     Row(
         Modifier.fillMaxWidth().clip(shape).background(SnapColors.surface)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null || onLongClick != null) Modifier.combinedClickable(onClick = onClick ?: {}, onLongClick = onLongClick) else Modifier)
             .padding(horizontal = SnapSpace.card, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
