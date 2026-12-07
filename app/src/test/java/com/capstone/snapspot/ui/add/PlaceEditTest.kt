@@ -81,4 +81,14 @@ class PlaceEditTest {
         assertNotEquals(key, placeRegionKey(saved.copy(radius = 300)))
         assertNotEquals(key, placeRegionKey(saved.copy(endDate = "2026-12-31")))
     }
+
+    @Test
+    fun `an edit is not a duplicate of itself, but moving onto another saved place is`() {
+        val other = saved.copy(id = "p_2", name = "대림창고", kakaoId = "77", latitude = 37.541, longitude = 127.056)
+        val all = listOf(saved, other)
+        assertNull(editDuplicate(all, editedPlace(draftForEdit(saved).copy(note = "새 메모"), saved)!!))
+        val found = Candidate("77", "대림창고", "서울 성동구 성수이로 78", "카페", 37.541, 127.056, null, 1.0, "keyword")
+        val moved = editedPlace(draftForEdit(saved).copy(coords = Coords(37.541, 127.056), matched = found), saved)!!
+        assertEquals("p_2", editDuplicate(all, moved)?.id)
+    }
 }
