@@ -65,6 +65,22 @@ internal fun limitsAtDefault(dailyCap: Int, gapHours: Int, regionHours: Int): Bo
     dailyCap == DAILY_ALERT_CAP && gapHours == GAP_HOURS_DEFAULT && regionHours == REGION_HOURS_DEFAULT
 
 internal const val GROUP_MAP = "지도"
+
+internal const val GROUP_COURSE = "코스"
+internal const val STAY_TITLE = "머무는 시간"
+internal const val STAY_EXPLANATION =
+    "코스 시간을 짤 때 한 곳에 머문다고 보는 시간이에요. 기프티콘 매장은 10분, 그 밖의 곳은 30분으로 정해져 있어요."
+internal const val STAY_MEAL_LABEL = "식당"
+internal const val STAY_MEAL_META = "한식·일식·양식, 패스트푸드까지"
+internal const val STAY_CAFE_LABEL = "카페"
+internal const val STAY_CAFE_META = "디저트·베이커리 포함"
+internal const val STAY_BAR_LABEL = "술집"
+internal const val STAY_BAR_META = "호프·포차·와인바"
+internal const val STAY_SHOW_LABEL = "전시"
+internal const val STAY_SHOW_META = "미술관·박물관·공연"
+
+/** The row's value: each kind's minutes, in the order the steppers show them. */
+internal fun stayValue(meal: Int, cafe: Int, bar: Int, show: Int): String = "식당 ${meal}분 · 카페 ${cafe}분 · 술집 ${bar}분 · 전시 ${show}분"
 internal const val RADIUS_TITLE = "알림 반경 보기"
 internal const val RADIUS_EXPLANATION = "저장한 곳마다 알림이 울리는 범위를 지도에 원으로 그려요. 꺼 두어도 알림은 똑같이 와요."
 

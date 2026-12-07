@@ -3,6 +3,12 @@ package com.capstone.snapspot.data
 import com.capstone.snapspot.core.DAILY_ALERT_CAP
 import com.capstone.snapspot.core.GAP_HOURS_DEFAULT
 import com.capstone.snapspot.core.REGION_HOURS_DEFAULT
+import com.capstone.snapspot.core.STAY_BAR_DEFAULT
+import com.capstone.snapspot.core.STAY_CAFE_DEFAULT
+import com.capstone.snapspot.core.STAY_MEAL_DEFAULT
+import com.capstone.snapspot.core.STAY_SHOW_DEFAULT
+import com.capstone.snapspot.core.StayTimes
+import com.capstone.snapspot.core.clampStay
 import com.capstone.snapspot.core.clampDailyCap
 import com.capstone.snapspot.core.clampGapHours
 import com.capstone.snapspot.core.clampRegionHours
@@ -43,7 +49,14 @@ data class Settings(
     val morningAlert: Boolean = true,
     /** Draw each saved place's alert radius on the home map. Off by default: the circles crowd the map. */
     val showAlertRadius: Boolean = false,
-)
+    /** Minutes a course stop of each kind is taken to last (core/Schedule.kt StayTimes). Old files without them read as the defaults. */
+    val stayBarMin: Int = STAY_BAR_DEFAULT,
+    val stayMealMin: Int = STAY_MEAL_DEFAULT,
+    val stayCafeMin: Int = STAY_CAFE_DEFAULT,
+    val stayShowMin: Int = STAY_SHOW_DEFAULT,
+) {
+    fun stayTimes(): StayTimes = StayTimes(bar = stayBarMin, meal = stayMealMin, cafe = stayCafeMin, show = stayShowMin)
+}
 
 /**
  * The user's settings (settings.json). Kept out of [Repository] on purpose: that file is the team's data
@@ -62,6 +75,10 @@ class SettingsStore(dir: File) {
             regionHours = clampRegionHours(it.regionHours),
             dailyCap = clampDailyCap(it.dailyCap),
             gapHours = clampGapHours(it.gapHours),
+            stayBarMin = clampStay(it.stayBarMin),
+            stayMealMin = clampStay(it.stayMealMin),
+            stayCafeMin = clampStay(it.stayCafeMin),
+            stayShowMin = clampStay(it.stayShowMin),
         )
     }
 

@@ -14,6 +14,11 @@ import com.capstone.snapspot.core.GAP_HOURS_DEFAULT
 import com.capstone.snapspot.core.MutedItem
 import com.capstone.snapspot.core.MutedKind
 import com.capstone.snapspot.core.REGION_HOURS_DEFAULT
+import com.capstone.snapspot.core.STAY_BAR_DEFAULT
+import com.capstone.snapspot.core.STAY_CAFE_DEFAULT
+import com.capstone.snapspot.core.STAY_MEAL_DEFAULT
+import com.capstone.snapspot.core.STAY_SET_STEP
+import com.capstone.snapspot.core.STAY_SHOW_DEFAULT
 import com.capstone.snapspot.core.TasteDislike
 import com.capstone.snapspot.core.deviceChecks
 import com.capstone.snapspot.core.alertRest
@@ -112,6 +117,18 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { store.update { it.copy(regionHours = it.regionHours + delta) } }
     }
 
+    /** One stepper tap on a stay: [delta] steps of ten minutes, added in the store's lock like the limits above. */
+    fun stepStay(kind: StayKind, delta: Int) {
+        viewModelScope.launch { store.update { kind.add(it, delta * STAY_SET_STEP) } }
+    }
+
+    /** All four stays back to the defaults, in one write. */
+    fun resetStays() {
+        viewModelScope.launch {
+            store.update { it.copy(stayBarMin = STAY_BAR_DEFAULT, stayMealMin = STAY_MEAL_DEFAULT, stayCafeMin = STAY_CAFE_DEFAULT, stayShowMin = STAY_SHOW_DEFAULT) }
+        }
+    }
+
     /** All three gifticon alert limits back to the defaults, in one write. */
     fun resetLimits() {
         viewModelScope.launch {
@@ -163,5 +180,27 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     /** The first-run explanation is done: keep the chosen hours and do not show it again. */
     fun finishIntro(hours: Int) {
         viewModelScope.launch { store.update { it.copy(regionHours = hours, introSeen = true) } }
+    }
+}
+
+/** The four kinds of stop whose stay the user sets, in the order the settings show them. */
+enum class StayKind(val label: String, val meta: String) {
+    MEAL(STAY_MEAL_LABEL, STAY_MEAL_META),
+    CAFE(STAY_CAFE_LABEL, STAY_CAFE_META),
+    BAR(STAY_BAR_LABEL, STAY_BAR_META),
+    SHOW(STAY_SHOW_LABEL, STAY_SHOW_META);
+
+    fun of(s: Settings): Int = when (this) {
+        MEAL -> s.stayMealMin
+        CAFE -> s.stayCafeMin
+        BAR -> s.stayBarMin
+        SHOW -> s.stayShowMin
+    }
+
+    fun add(s: Settings, minutes: Int): Settings = when (this) {
+        MEAL -> s.copy(stayMealMin = s.stayMealMin + minutes)
+        CAFE -> s.copy(stayCafeMin = s.stayCafeMin + minutes)
+        BAR -> s.copy(stayBarMin = s.stayBarMin + minutes)
+        SHOW -> s.copy(stayShowMin = s.stayShowMin + minutes)
     }
 }

@@ -1,5 +1,6 @@
 package com.capstone.snapspot.ui.home
 
+import com.capstone.snapspot.ui.components.rememberStayTimes
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -223,6 +224,7 @@ fun HomeScreen(
     val watching by vm.watching.collectAsState()
     val pausedUntil by vm.alertsPausedUntil.collectAsState()
     val showRadius by vm.showAlertRadius.collectAsState()
+    val stayTimes = rememberStayTimes()
     val registration by vm.registration.collectAsState()
     val mutedIds by vm.mutedPlaceIds.collectAsState()
     val mutedBrands by vm.mutedBrandKeys.collectAsState()
@@ -282,7 +284,7 @@ fun HomeScreen(
     val numberOf = stops.mapIndexedNotNull { i, st -> st.placeId?.let { it to i + 1 } }.toMap()
     // Leaving now: when the course reaches each stop, by the street path's time once TMAP answers.
     val visits = open?.let { o ->
-        schedule(clock, legSeconds(o.start, stops.map { it.at }, walks[o.walkKey]?.seconds), stops.map { stayMinutes(it.category, it.placeId == null) })
+        schedule(clock, legSeconds(o.start, stops.map { it.at }, walks[o.walkKey]?.seconds), stops.map { stayMinutes(it.category, it.placeId == null, stayTimes) })
     }.orEmpty()
     // Follows the streets once TMAP answers, straight lines until then.
     val walked = open?.let { walks[it.walkKey]?.line }
@@ -973,7 +975,8 @@ private fun StopRow(number: Int, stop: RouteStop, place: Place?, near: Boolean, 
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(stop.name, style = SnapType.title.copy(fontSize = 15.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
             // With times on the row, say how long the stop is taken to last: the gap to the next time is mostly this.
-            val stay = if (arriveAt != null) "${stayMinutes(stop.category, place == null)}분 머묾" else null
+            val stayTimes = rememberStayTimes()
+            val stay = if (arriveAt != null) "${stayMinutes(stop.category, place == null, stayTimes)}분 머묾" else null
             // A branch's name already starts with its brand.
             val kind = if (place != null) place.category.takeIf { it.isNotBlank() } else "기프티콘"
             Text(listOfNotNull(kind, stay).joinToString(" · "), style = SnapType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)

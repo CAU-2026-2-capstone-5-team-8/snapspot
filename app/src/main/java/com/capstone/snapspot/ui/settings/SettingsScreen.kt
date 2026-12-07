@@ -75,6 +75,8 @@ import com.capstone.snapspot.core.DAILY_CAP_MIN
 import com.capstone.snapspot.core.DeviceCheck
 import com.capstone.snapspot.core.DeviceFix
 import com.capstone.snapspot.core.GAP_HOURS_MAX
+import com.capstone.snapspot.core.STAY_SET_MAX
+import com.capstone.snapspot.core.STAY_SET_MIN
 import com.capstone.snapspot.core.GAP_HOURS_MIN
 import com.capstone.snapspot.core.REGION_HOURS_DEFAULT
 import com.capstone.snapspot.core.REGION_HOURS_MAX
@@ -155,6 +157,15 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                 { SwitchRow(MORNING_TITLE, MORNING_EXPLANATION, settings.morningAlert, vm::setMorningAlert) },
             )
             SettingGroup(
+                GROUP_COURSE,
+                {
+                    val stays = settings.stayTimes()
+                    SettingRow(STAY_TITLE, stayValue(stays.meal, stays.cafe, stays.bar, stays.show), bottom = if (stays.isDefault) SnapSpace.card else AFTER_TEXT_BUTTON) {
+                        StaysBody(settings, stays.isDefault, vm)
+                    }
+                },
+            )
+            SettingGroup(
                 GROUP_MAP,
                 { SwitchRow(RADIUS_TITLE, RADIUS_EXPLANATION, settings.showAlertRadius, vm::setShowAlertRadius) },
             )
@@ -213,6 +224,16 @@ private fun LimitsBody(s: Settings, atDefault: Boolean, vm: SettingsViewModel) {
     Stepper(LIMIT_REGION_LABEL, LIMIT_REGION_META, s.regionHours, "시간", REGION_HOURS_MIN, REGION_HOURS_MAX, vm::stepRegionHours)
     if (!atDefault) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
         QuietButton("기본값으로 되돌리기", vm::resetLimits)
+    }
+}
+
+/** What a stay is for, one ten-minute stepper per kind, and a reset once any of them moved. */
+@Composable
+private fun StaysBody(s: Settings, atDefault: Boolean, vm: SettingsViewModel) {
+    Text(STAY_EXPLANATION, style = SnapType.meta)
+    StayKind.entries.forEach { k -> Stepper(k.label, k.meta, k.of(s), "분", STAY_SET_MIN, STAY_SET_MAX) { vm.stepStay(k, it) } }
+    if (!atDefault) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+        QuietButton("기본값으로 되돌리기", vm::resetStays)
     }
 }
 

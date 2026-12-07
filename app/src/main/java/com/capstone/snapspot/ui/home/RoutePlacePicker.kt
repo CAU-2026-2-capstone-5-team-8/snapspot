@@ -1,5 +1,6 @@
 package com.capstone.snapspot.ui.home
 
+import com.capstone.snapspot.ui.components.rememberStayTimes
 import com.capstone.snapspot.R
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.background
@@ -121,6 +122,7 @@ internal fun RoutePlacePicker(
     val selected = orderedIds.map { byId.getValue(it) }
     val excluded = available.filter { it.id !in orderedIds }
     val list = rememberLazyListState()
+    val stayTimes = rememberStayTimes()
     val mealNote = mealFits.firstOrNull { it.placeId in orderedIds }?.let { fit ->
         val hours = mealWindow(fit.meal)?.hours.orEmpty()
         "${fit.meal} 시간($hours)에 맞게 '${byId[fit.placeId]?.name.orEmpty()}' 순서를 ${orderedIds.indexOf(fit.placeId) + 1}번으로 추천했어요."
@@ -128,12 +130,12 @@ internal fun RoutePlacePicker(
 
     // A late first GPS fix may improve the default. A tap or drag freezes the user's draft order.
     // The suggestion leaves "now": a new minute can change which order still reaches a meal time.
-    LaunchedEffect(requestId, selected.map { it.id }.toSet(), here, userOrdered, sortRequest, now / 60_000L) {
+    LaunchedEffect(requestId, stayTimes, selected.map { it.id }.toSet(), here, userOrdered, sortRequest, now / 60_000L) {
         if (userOrdered) { sorting = false; return@LaunchedEffect }
         sorting = true
         try {
             // Leaving now: a restaurant is moved to lunch or dinner when a short detour gets it there.
-            val timed = withContext(Dispatchers.Default) { recommendTimedOrder(selected, here, now) }
+            val timed = withContext(Dispatchers.Default) { recommendTimedOrder(selected, here, now, stayTimes = stayTimes) }
             val recommended = timed.order
             // A fresh location may update the suggestion while the user browses other saved places.
             // Preserve that viewport; explicitly asking to sort/reset still reveals the first place.

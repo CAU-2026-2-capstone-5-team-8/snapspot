@@ -23,6 +23,12 @@ class CourseTimesTest {
     private fun Place.at() = Coords(latitude, longitude)
 
     @Test
+    fun `a longer café stay from the settings moves the next stops later`() {
+        val t = courseTimes(north("카페", "전시"), at(10, 30), null, emptyList(), zone, StayTimes(cafe = 90))!!
+        assertEquals(listOf(StopTime(0, 90), StopTime(103, 60)), t.stops)
+    }
+
+    @Test
     fun `times start at the first place and add up`() {
         val t = courseTimes(north("카페", "전시", "쇼핑"), at(10, 30), null, emptyList(), zone)!!
         assertEquals(10 * 60 + 30, t.startMinute)

@@ -131,6 +131,27 @@ class ScheduleTest {
     }
 
     @Test
+    fun `the user's stays replace the four kinds and leave the rest fixed`() {
+        val mine = StayTimes(bar = 120, meal = 50, cafe = 70, show = 150)
+        assertEquals(120, stayMinutes("호프,요리주점", stays = mine))
+        assertEquals(50, stayMinutes("한식", stays = mine))
+        assertEquals(70, stayMinutes("디저트", stays = mine))
+        assertEquals(150, stayMinutes("미술관", stays = mine))
+        assertEquals(STAY_SIGHT_MIN, stayMinutes("관광", stays = mine))
+        assertEquals(STAY_DEFAULT_MIN, stayMinutes("쇼핑", stays = mine))
+        assertEquals(STAY_COUPON_MIN, stayMinutes("식당", isCoupon = true, stays = mine))
+    }
+
+    @Test
+    fun `a set stay stays between half an hour and three on a ten-minute mark`() {
+        assertEquals(STAY_SET_MIN, clampStay(0))
+        assertEquals(STAY_SET_MAX, clampStay(999))
+        assertEquals(40, clampStay(44))
+        assertEquals(50, clampStay(45))
+        assertEquals(90, clampStay(90))
+    }
+
+    @Test
     fun `a gifticon branch is a short stop whatever it is called`() {
         assertEquals(STAY_COUPON_MIN, stayMinutes("", isCoupon = true))
         assertEquals(STAY_COUPON_MIN, stayMinutes("식당", isCoupon = true))
