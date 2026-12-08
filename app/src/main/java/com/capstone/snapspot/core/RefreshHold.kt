@@ -82,7 +82,10 @@ data class RefreshHold(
 
 /** How a re-plan that found the network blocked tries again. */
 enum class ReplanRetry {
-    /** At once, as an expedited job that needs the network: Android lets such a job through Doze's network block. */
+    /**
+     * At once, as an expedited job that needs the network: Android lets such a job through Doze's network block
+     * (Android documentation; seen on the API 35 emulator 12-08, not yet on a phone).
+     */
     EXPEDITED,
 
     /** [REFRESH_HOLD_CHECK_MS] later, as a job that needs the network: it runs once Doze opens the network. */
@@ -100,6 +103,10 @@ fun replanGivesUp(waitingSince: Long, now: Long): Boolean {
     val waited = now - waitingSince
     return waited < 0 || waited >= REFRESH_HOLD_REPLAN_WAIT_MAX_MS
 }
+
+/** How much longer (ms) a re-plan waiting for the network since `waitingSince` waits; 0 once [replanGivesUp]. */
+fun replanWaitLeft(waitingSince: Long, now: Long): Long =
+    if (replanGivesUp(waitingSince, now)) 0L else waitingSince + REFRESH_HOLD_REPLAN_WAIT_MAX_MS - now
 
 /**
  * Someone else re-planned while the re-plan waited (the app was opened): the window is a newer one ([windowAt] is not

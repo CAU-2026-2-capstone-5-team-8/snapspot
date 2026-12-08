@@ -12,6 +12,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import com.capstone.snapspot.AppContainer
 import com.capstone.snapspot.SnapSpotApp
 import com.capstone.snapspot.core.CheckStep
@@ -19,6 +20,7 @@ import com.capstone.snapspot.core.ExitStep
 import com.capstone.snapspot.core.Fix
 import com.capstone.snapspot.core.PendingReplan
 import com.capstone.snapspot.core.REFRESH_HOLD_CHECK_MS
+import com.capstone.snapspot.core.REFRESH_HOLD_REPLAN_WAIT_MAX_MS
 import com.capstone.snapspot.core.REFRESH_RADIUS_M
 import com.capstone.snapspot.core.RefreshHold
 import com.capstone.snapspot.core.ReplanRetry
@@ -32,6 +34,7 @@ import com.capstone.snapspot.core.replanCenter
 import com.capstone.snapspot.core.replanGivesUp
 import com.capstone.snapspot.core.replanRetry
 import com.capstone.snapspot.core.replanSuperseded
+import com.capstone.snapspot.core.replanWaitLeft
 import com.capstone.snapspot.core.spanMs
 import com.capstone.snapspot.core.spanSincePlan
 import com.capstone.snapspot.core.speedSincePlan
@@ -115,6 +118,12 @@ private suspend fun exitRule(
     ctx: Context, c: AppContainer, fix: Fix, trace: Trace, runAttempt: Int, reason: String,
     policy: ExistingWorkPolicy, keepOnRetry: RefreshHold?, fromCheck: Boolean,
 ): RefreshResult {
+    // A re-plan already decided and waiting for the network ([PendingReplan]): a leaving event, woken by a broadcast,
+    // may use the network, so it makes that re-plan here now rather than judge the speed again and drop it.
+    if (!fromCheck && c.refreshHold.get()?.replan != null) {
+        c.history.record("refresh_hold", trace.copy(location = fix.evidence()), "replan_on_exit")
+        return replan(ctx, c, fix, trace, reason, runAttempt, keepOnRetry, fromCheck)
+    }
     val window = c.repo.window.value
     val here = fix.toHoldFix()
     // A registration that did not finish (a retry of a failed re-plan, say) is re-planned as before: unknown speed.
@@ -160,6 +169,8 @@ private suspend fun replan(
                 val planAt = c.repo.window.value?.at ?: keepOnRetry.planAt
                 // Scheduled before saving, like a hold: if the process dies in between, this check runs again.
                 val next = RefreshHoldWorker.scheduleReplan(ctx, replanRetry(tries))
+                // The first block also sets the safety net: the network job does not run while there is no network.
+                if (pending == null) RefreshHoldWorker.scheduleGiveUp(ctx, REFRESH_HOLD_REPLAN_WAIT_MAX_MS, ExistingWorkPolicy.REPLACE)
                 c.refreshHold.set(keepOnRetry.copy(planAt = planAt, replan = PendingReplan(fix.toHoldFix(), since, tries)))
                 c.history.record("refresh_hold", trace.copy(location = fix.evidence(), motion = "tries=$tries;next=$next"), "replan_waiting")
                 return NOTHING_PLANNED
@@ -174,18 +185,21 @@ private suspend fun replan(
 
 /**
  * A minute into a held re-plan: still fast → keep holding; slow or unknown → re-plan here; the last registration did
- * not finish → re-plan here; the app (or a reboot) re-planned meanwhile → drop the hold. Reschedules itself only on
- * success; a failed re-plan is retried by WorkManager. A run after a check that found the network blocked makes that
- * check's re-plan ([finishReplan]) instead.
+ * not finish → re-plan here; the app (or a reboot) re-planned meanwhile → drop the hold, or, when that plan's center
+ * is more than the refresh radius away (a reboot re-plans at the old center), judge it like a leaving event.
+ * Reschedules itself only on success; a failed re-plan is retried by WorkManager. A run after a check that found the
+ * network blocked makes that check's re-plan ([finishReplan]) instead. Run by [scheduleGiveUp], it only makes a re-plan
+ * that is still waiting for the network once the wait is over ([giveUpWaiting]).
  */
 class RefreshHoldWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
         val c = (applicationContext as SnapSpotApp).container
+        val giveUp = inputData.getBoolean(GIVE_UP, false)
         val start = Trace(reason = "refresh_hold", retry = runAttemptCount, workerId = id.toString())
         var trace = start
-        c.history.record("worker_start", trace, "refresh_hold")
+        c.history.record("worker_start", trace, if (giveUp) "refresh_hold_give_up" else "refresh_hold")
         try {
-            val r = c.refreshHold.exclusive { checkHold(c, start) }
+            val r = c.refreshHold.exclusive { if (giveUp) giveUpWaiting(c, start) else checkHold(c, start) }
             r.attemptId?.let { trace = trace.copy(attemptId = it) }
             return workResult(c.history, trace, r.outcome, r.failureReason)
         } catch (e: CancellationException) {
@@ -203,14 +217,12 @@ class RefreshHoldWorker(ctx: Context, params: WorkerParameters) : CoroutineWorke
         hold.replan?.let { return finishReplan(c, trace, hold, it) }
         val heldMs = System.currentTimeMillis() - hold.startedAt
         if (holdOver(heldMs)) {
-            val fix = currentFix(applicationContext, needSpeed = true)
-            if (fix == null) {
-                // No position to re-plan at: give up the hold rather than look again forever.
-                c.refreshHold.clear()
-                c.history.record("refresh_hold", trace.copy(motion = describeHold(null, null, heldMs)), "released_no_fix")
-                return NOTHING_PLANNED
-            }
-            c.history.record("refresh_hold", trace.copy(location = fix.evidence(), motion = describeHold(null, null, heldMs)), "released_max")
+            // No position now: re-plan where the hold last saw the user. Only clearing the hold would leave the old
+            // window in place for good: the user is outside its refresh region, so no leaving event comes again.
+            val fresh = currentFix(applicationContext, needSpeed = true)
+            val fix = fresh ?: hold.last.toFix()
+            c.history.record("refresh_hold", trace.copy(location = fix.evidence(), motion = describeHold(null, null, heldMs)),
+                if (fresh == null) "released_no_fix" else "released_max")
             return replan(applicationContext, c, fix, trace, "refresh_hold_end", runAttemptCount, keepOnRetry = hold, fromCheck = true)
         }
         val fix = currentFix(applicationContext, needSpeed = true)
@@ -280,8 +292,43 @@ class RefreshHoldWorker(ctx: Context, params: WorkerParameters) : CoroutineWorke
             keepOnRetry = hold.copy(planAt = window?.at ?: hold.planAt), fromCheck = true)
     }
 
+    /**
+     * [scheduleGiveUp]'s run: a re-plan still waiting for the network once [REFRESH_HOLD_REPLAN_WAIT_MAX_MS] is over is
+     * made now ([finishReplan]: with the network if it is there, otherwise without it, see [replanGivesUp]). Nothing
+     * else: a hold without a waiting re-plan is the minute checks' business.
+     */
+    private suspend fun giveUpWaiting(c: AppContainer, trace: Trace): RefreshResult {
+        c.repo.reload()
+        val hold = c.refreshHold.get() ?: return NOTHING_PLANNED
+        val pending = hold.replan ?: return NOTHING_PLANNED
+        val left = replanWaitLeft(pending.since, System.currentTimeMillis())
+        if (left > 0) {
+            // The wall clock was set back since the wait began, so by it the wait is not over yet: wait the rest.
+            scheduleGiveUp(applicationContext, left, ExistingWorkPolicy.APPEND_OR_REPLACE)
+            return NOTHING_PLANNED
+        }
+        return finishReplan(c, trace, hold, pending)
+    }
+
     companion object {
         private const val NAME = "refresh_hold"
+        private const val GIVE_UP_NAME = "refresh_hold_give_up"
+        private const val GIVE_UP = "give_up"
+
+        /**
+         * The safety net of a re-plan waiting for the network: [replanGivesUp] is judged only when a run happens, and
+         * the job that needs the network ([scheduleReplan]) does not run while there is no network at all. This plain
+         * job runs once the wait is over, whatever the network, and makes the re-plan if it still waits
+         * ([giveUpWaiting]). Its own unique name, so that it neither replaces nor waits behind the minute checks.
+         * REPLACE when a new wait starts (inside the hold's lock, where no earlier give-up run can be deciding);
+         * APPEND_OR_REPLACE from its own run.
+         */
+        fun scheduleGiveUp(ctx: Context, delayMs: Long, policy: ExistingWorkPolicy) {
+            val work = OneTimeWorkRequestBuilder<RefreshHoldWorker>()
+                .setInputData(workDataOf(GIVE_UP to true))
+                .setInitialDelay(delayMs, TimeUnit.MILLISECONDS).build()
+            WorkManager.getInstance(ctx).enqueueUniqueWork(GIVE_UP_NAME, policy, work)
+        }
 
         /** REPLACE from a leaving event (inside the lock, see [refreshOrHold]); APPEND_OR_REPLACE from the worker itself. */
         fun schedule(ctx: Context, policy: ExistingWorkPolicy) {
@@ -293,7 +340,8 @@ class RefreshHoldWorker(ctx: Context, params: WorkerParameters) : CoroutineWorke
         /**
          * The next try of a re-plan that found the network blocked, as a job that needs the network. Expedited
          * ([ReplanRetry.EXPEDITED]) only from Android 12: there it is an expedited job, which Android runs in Doze with
-         * the network (when the job needs it); before 12 an expedited work runs as a foreground service with a
+         * the network (when the job needs it; seen on the API 35 emulator 12-08: it started 0.03 s later in light Doze
+         * and found the network open; not yet seen on a phone); before 12 an expedited work runs as a foreground service with a
          * notification, so it is a plain job there and waits for Doze to open the network. Out of expedited time, it
          * runs as a plain job too. APPEND_OR_REPLACE: called from the running worker, which REPLACE would cancel.
          * The worker overrides no `getForegroundInfo`: from Android 12 WorkManager does not ask for one.

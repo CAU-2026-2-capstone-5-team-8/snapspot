@@ -138,6 +138,16 @@ class RefreshHoldTest {
     }
 
     @Test
+    fun `the give-up safety job waits what is left of the 15 minutes, nothing once they are over`() {
+        assertEquals(15 * min, replanWaitLeft(NOW, NOW))
+        assertEquals(5 * min, replanWaitLeft(NOW, NOW + 10 * min))
+        assertEquals(1L, replanWaitLeft(NOW, NOW + 15 * min - 1))
+        assertEquals(0L, replanWaitLeft(NOW, NOW + 15 * min))
+        assertEquals(0L, replanWaitLeft(NOW, NOW + 3 * 60 * min))
+        assertEquals(0L, replanWaitLeft(NOW, NOW - sec)) // the clock was set back: give up, as replanGivesUp says
+    }
+
+    @Test
     fun `a waiting re-plan is dropped only for a finished newer plan near the user`() {
         val planAt = NOW - 10 * min
         // The app was opened here meanwhile: its window is newer, registered and centred 200 m away.
