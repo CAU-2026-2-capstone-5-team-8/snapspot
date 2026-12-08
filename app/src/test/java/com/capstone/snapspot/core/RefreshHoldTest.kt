@@ -116,6 +116,56 @@ class RefreshHoldTest {
         val f = Fix(at(10.0), 1.2f, NOW, 99L, 8f)
         assertEquals(HoldFix(f.at.latitude, f.at.longitude, 8f, NOW, 99L), f.toHoldFix())
         assertEquals(f.at, f.toHoldFix().at)
+        // And back, without the speed: a stored position is only used as a place to re-plan at.
+        assertEquals(Fix(f.at, null, NOW, 99L, 8f), f.toHoldFix().toFix())
+    }
+
+    @Test
+    fun `a re-plan blocked from the network tries once as an expedited job, then a minute apart`() {
+        assertEquals(ReplanRetry.EXPEDITED, replanRetry(0))
+        assertEquals(ReplanRetry.DELAYED, replanRetry(1))
+        assertEquals(ReplanRetry.DELAYED, replanRetry(7))
+        assertEquals(ReplanRetry.EXPEDITED, replanRetry(-1)) // never stored, but not a reason to wait
+    }
+
+    @Test
+    fun `a re-plan waits for the network up to 15 minutes, then goes ahead without it`() {
+        assertEquals(15 * min, REFRESH_HOLD_REPLAN_WAIT_MAX_MS)
+        assertFalse(replanGivesUp(NOW, NOW))
+        assertFalse(replanGivesUp(NOW, NOW + 15 * min - 1))
+        assertTrue(replanGivesUp(NOW, NOW + 15 * min))
+        assertTrue(replanGivesUp(NOW, NOW - sec)) // the clock was set back
+    }
+
+    @Test
+    fun `a waiting re-plan is dropped only for a finished newer plan near the user`() {
+        val planAt = NOW - 10 * min
+        // The app was opened here meanwhile: its window is newer, registered and centred 200 m away.
+        assertTrue(replanSuperseded(NOW, planAt, registered = true, centerDistanceM = 200.0))
+        assertTrue(replanSuperseded(NOW, planAt, registered = true, centerDistanceM = REFRESH_RADIUS_M))
+        // The plan is still the one the re-plan was meant to replace.
+        assertFalse(replanSuperseded(planAt, planAt, registered = true, centerDistanceM = 0.0))
+        // A restart re-planned at the old center, 5 km back.
+        assertFalse(replanSuperseded(NOW, planAt, registered = true, centerDistanceM = 5000.0))
+        // The newer plan's registration did not finish, or there is no window at all.
+        assertFalse(replanSuperseded(NOW, planAt, registered = false, centerDistanceM = 200.0))
+        assertFalse(replanSuperseded(null, planAt, registered = true, centerDistanceM = null))
+    }
+
+    @Test
+    fun `a waiting re-plan goes to a newer fix, and keeps the decided one otherwise`() {
+        val decided = fix(0.0, NOW)
+        assertEquals(decided, replanCenter(null, decided))
+        // The user walked on for five minutes while the network was blocked.
+        val walkedOn = fix(400.0, NOW + 5 * min)
+        assertEquals(walkedOn, replanCenter(walkedOn, decided))
+        // A fix from the same moment counts as new: the decided one is never preferred to an equal one.
+        assertEquals(fix(30.0, NOW), replanCenter(fix(30.0, NOW), decided))
+        // The phone handed back an older position than the one decided at.
+        assertEquals(decided, replanCenter(fix(900.0, NOW - min), decided))
+        // A fix without a wall time cannot be called newer; the decided one without one is the older.
+        assertEquals(decided, replanCenter(fix(400.0, timeMs = null), decided))
+        assertEquals(walkedOn, replanCenter(walkedOn, fix(0.0, timeMs = null)))
     }
 
     @Test

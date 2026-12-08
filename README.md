@@ -895,7 +895,7 @@ app/src/main/java/com/capstone/snapspot/
 app/src/test/           단위 테스트 (JUnit 5) + 시뮬레이터 sim/SimulateWindow.kt, sim/UniformBranches.kt
 eval/                   정답 달린 스크린샷 (장소 매칭 정확도 측정용)
 docs/alerts/refresh-radius.md  갱신 반경을 1km로 고른 근거 (통제 실험 + 실제 서울 데이터로 확인)
-docs/alerts/refresh-hold.md    차량 이동 중 지오펜스 갱신 보류 (속도만 사용, 에뮬레이터까지 확인)
+docs/alerts/refresh-hold.md    차량 이동 중 지오펜스 갱신 보류 (속도만 사용, 에뮬레이터·실기기 가짜 위치까지 확인)
 ```
 
 ## 실행 방법

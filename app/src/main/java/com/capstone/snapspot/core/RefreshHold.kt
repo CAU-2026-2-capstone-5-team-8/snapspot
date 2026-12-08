@@ -26,6 +26,14 @@ const val REFRESH_HOLD_ASSUMED_ACCURACY_M = 50f
 /** Time since boot and wall time between two fixes that differ by more than this: a reboot (or a clock jump) lies between. */
 const val REFRESH_HOLD_CLOCK_AGREE_MS = 10_000L
 
+/**
+ * A re-plan waiting for the network this long goes ahead without it, as it did before the wait existed. Doze opens the
+ * network at least this often while the phone is in its light sleep (5 minutes at first, then up to 15, on the 12-05
+ * phone), so a block that lasts longer is another kind: the app's background data turned off, say. Waiting on would
+ * then leave the old window in place, saved places near here included, until the app is opened.
+ */
+const val REFRESH_HOLD_REPLAN_WAIT_MAX_MS = 15 * 60_000L
+
 /** A position kept with a hold: the stored form of a [Fix], which is not serializable. */
 @Serializable
 data class HoldFix(
@@ -42,6 +50,23 @@ val HoldFix.at: Coords get() = Coords(latitude, longitude)
 
 fun Fix.toHoldFix() = HoldFix(at.latitude, at.longitude, accuracyM, timeMs, elapsedMs)
 
+/** Back to a [Fix] (with no speed: a stored position is only ever used as a place). */
+fun HoldFix.toFix() = Fix(at, null, timeMs, elapsedMs, accuracyM)
+
+/**
+ * A re-plan the check decided on while the network was blocked for the app (Doze): without the network the Kakao
+ * search fails and the new window would have no branches. It is done once the network is back.
+ */
+@Serializable
+data class PendingReplan(
+    /** Where the user was when the check decided to re-plan: the center, unless a newer position comes. */
+    val at: HoldFix,
+    /** When the first try found the network blocked (wall time); [replanGivesUp] runs from here. */
+    val since: Long,
+    /** Earlier tries that also found the network blocked; see [replanRetry]. */
+    val tries: Int = 0,
+)
+
 /** A re-plan held while the user moved fast (refresh_hold.json). */
 @Serializable
 data class RefreshHold(
@@ -51,7 +76,50 @@ data class RefreshHold(
     val planAt: Long,
     /** The last position the hold looked at; the next check measures the speed from here. */
     val last: HoldFix,
+    /** Set when the hold is over but the re-plan waits for the network: the next run re-plans instead of checking. */
+    val replan: PendingReplan? = null,
 )
+
+/** How a re-plan that found the network blocked tries again. */
+enum class ReplanRetry {
+    /** At once, as an expedited job that needs the network: Android lets such a job through Doze's network block. */
+    EXPEDITED,
+
+    /** [REFRESH_HOLD_CHECK_MS] later, as a job that needs the network: it runs once Doze opens the network. */
+    DELAYED,
+}
+
+/**
+ * The first blocked try goes again at once as an expedited job. Expedited time is shared with the geofence worker,
+ * which handles every entry, so a try that still finds the network blocked does not ask for it again.
+ */
+fun replanRetry(tries: Int): ReplanRetry = if (tries <= 0) ReplanRetry.EXPEDITED else ReplanRetry.DELAYED
+
+/** A re-plan has waited for the network long enough ([REFRESH_HOLD_REPLAN_WAIT_MAX_MS]), or the clock was set back. */
+fun replanGivesUp(waitingSince: Long, now: Long): Boolean {
+    val waited = now - waitingSince
+    return waited < 0 || waited >= REFRESH_HOLD_REPLAN_WAIT_MAX_MS
+}
+
+/**
+ * Someone else re-planned while the re-plan waited (the app was opened): the window is a newer one ([windowAt] is not
+ * the plan the re-plan was meant to replace), its registration finished, and its center is within the refresh radius
+ * of where the user is (`centerDistanceM`). A restart re-plans at the old center, which is farther: that one is not
+ * enough.
+ */
+fun replanSuperseded(windowAt: Long?, planAt: Long, registered: Boolean, centerDistanceM: Double?): Boolean =
+    windowAt != planAt && registered && centerDistanceM != null && centerDistanceM <= REFRESH_RADIUS_M
+
+/**
+ * The position to re-plan at when the re-plan finally runs: a new fix taken then, when it is not older than the one
+ * the check decided at, so that a user who walked on meanwhile gets the window around where they are now.
+ */
+fun replanCenter(fresh: HoldFix?, decided: HoldFix): HoldFix {
+    if (fresh == null) return decided
+    val freshAt = fresh.timeMs ?: return decided
+    val decidedAt = decided.timeMs ?: return fresh
+    return if (freshAt >= decidedAt) fresh else decided
+}
 
 enum class ExitStep { HOLD, REFRESH }
 

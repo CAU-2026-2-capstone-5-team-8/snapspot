@@ -2,6 +2,7 @@ package com.capstone.snapspot.data
 
 import com.capstone.snapspot.core.HoldFix
 import com.capstone.snapspot.core.NOW
+import com.capstone.snapspot.core.PendingReplan
 import com.capstone.snapspot.core.RefreshHold
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
@@ -31,6 +32,18 @@ class RefreshHoldStoreTest {
         assertNull(RefreshHoldStore(dir).get())
         RefreshHoldStore(dir).clear() // nothing left to clear
         assertNull(RefreshHoldStore(dir).get())
+    }
+
+    @Test
+    fun `a re-plan waiting for the network is kept, and a file from before it reads as none waiting`() = runTest {
+        val waiting = hold.copy(replan = PendingReplan(hold.last.copy(timeMs = NOW + 60_000), since = NOW + 60_000, tries = 1))
+        RefreshHoldStore(dir).set(waiting)
+        assertEquals(waiting, RefreshHoldStore(dir).get())
+        // refresh_hold.json as the first version of the hold wrote it, with no "replan".
+        File(dir, "refresh_hold.json").writeText(
+            """{"startedAt":$NOW,"planAt":${NOW - 300_000},"last":{"latitude":37.5447,"longitude":127.0582,"accuracyM":12.0,"timeMs":$NOW,"elapsedMs":5000000}}""",
+        )
+        assertEquals(hold, RefreshHoldStore(dir).get())
     }
 
     @Test
