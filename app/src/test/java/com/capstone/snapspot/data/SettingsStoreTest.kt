@@ -4,6 +4,9 @@ import com.capstone.snapspot.core.DAILY_ALERT_CAP
 import com.capstone.snapspot.core.DAILY_CAP_MAX
 import com.capstone.snapspot.core.GAP_HOURS_DEFAULT
 import com.capstone.snapspot.core.REGION_HOURS_DEFAULT
+import com.capstone.snapspot.core.STAY_SET_MAX
+import com.capstone.snapspot.core.STAY_SET_MIN
+import com.capstone.snapspot.core.StayTimes
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -46,6 +49,24 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun `stays start at the defaults, survive a restart and stay in range`() = runTest {
+        assertEquals(StayTimes(), SettingsStore(dir).state.value.stayTimes())
+        SettingsStore(dir).update { it.copy(stayCafeMin = 60, stayBarMin = 500, stayMealMin = 5) }
+        val reopened = SettingsStore(dir).state.value
+        assertEquals(60, reopened.stayCafeMin)
+        assertEquals(STAY_SET_MAX, reopened.stayBarMin)
+        assertEquals(STAY_SET_MIN, reopened.stayMealMin)
+    }
+
+    @Test
+    fun `a settings file from before the stays reads them as the defaults`() {
+        File(dir, "settings.json").writeText("""{"regionHours":12,"introSeen":true}""")
+        val s = SettingsStore(dir).state.value
+        assertEquals(12, s.regionHours)
+        assertEquals(StayTimes(), s.stayTimes())
+    }
+
+    @Test
     fun `the change is published at once to whoever watches the state`() = runTest {
         val store = SettingsStore(dir)
         store.setRegionHours(6)
@@ -75,6 +96,17 @@ class SettingsStoreTest {
         store.setMorningAlert(false)
         val reopened = SettingsStore(dir).state.value
         assertFalse(reopened.morningAlert)
+        assertEquals(9, reopened.regionHours)
+    }
+
+    @Test
+    fun `alert radius circles stay hidden until switched on, for files from before it too`() = runTest {
+        File(dir, "settings.json").writeText("""{"regionHours":9,"introSeen":true}""")
+        val store = SettingsStore(dir)
+        assertFalse(store.state.value.showAlertRadius)
+        store.setShowAlertRadius(true)
+        val reopened = SettingsStore(dir).state.value
+        assertTrue(reopened.showAlertRadius)
         assertEquals(9, reopened.regionHours)
     }
 

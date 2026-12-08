@@ -47,4 +47,24 @@ class AroundRefreshTest {
         assertEquals(start + 2, calls)
         job.cancel()
     }
+
+    @Test
+    fun `an edited name or kind refreshes, a new alert time does not`() = runTest {
+        val places = MutableStateFlow(listOf(place(id = "p", name = "대림창고", category = "카페")))
+        val window = MutableStateFlow<WindowState?>(null)
+        val here = MutableStateFlow<Coords?>(null)
+        var calls = 0
+        val job = refreshAroundOn(places, window, here, debounceMs = 100) { calls++ }
+        advanceUntilIdle()
+        val start = calls
+        places.value = listOf(places.value[0].copy(name = "대림창고 갤러리"))
+        advanceUntilIdle()
+        places.value = listOf(places.value[0].copy(category = "전시"))
+        advanceUntilIdle()
+        assertEquals(start + 2, calls)
+        places.value = listOf(places.value[0].copy(lastNotifiedAt = 9_000L))
+        advanceUntilIdle()
+        assertEquals(start + 2, calls)
+        job.cancel()
+    }
 }

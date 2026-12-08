@@ -166,14 +166,14 @@ fun AddScreen(
                 verticalArrangement = Arrangement.spacedBy(SnapSpace.gap),
             ) {
                 BigTitle(
-                    foundKicker(d.kind, d.isPlace, d.hasPhoto),
+                    if (d.editing != null) "장소 수정" else foundKicker(d.kind, d.isPlace, d.hasPhoto),
                     (if (isCoupon) d.brand else d.name).ifBlank { "이름을 적어 주세요" },
                     Modifier.padding(start = 4.dp, top = 4.dp, bottom = 8.dp),
                 )
                 // Found by name: no photo to show, and nothing a gifticon could be read from.
                 if (d.hasPhoto) {
-                    WideShot(d.imageUri, if (isCoupon) null else matchLabel(d.matched, d.coords != null), whole = isCoupon, maskedUri = d.maskedUri, route = d.route)
-                    Segmented(listOf("place", "coupon"), d.kind, vm::setKind, { if (it == "place") "가 볼 장소" else "기프티콘" })
+                    WideShot(d.imageUri, if (isCoupon) null else if (d.keptSpot) "저장한 위치예요" else matchLabel(d.matched, d.coords != null), whole = isCoupon, maskedUri = d.maskedUri, route = d.route)
+                    if (d.editing == null) Segmented(listOf("place", "coupon"), d.kind, vm::setKind, { if (it == "place") "가 볼 장소" else "기프티콘" })
                 }
                 if (isCoupon) CouponForm(vm, d) else PlaceForm(vm, d)
                 Spacer(Modifier.height(8.dp))
@@ -184,7 +184,7 @@ fun AddScreen(
             ) {
                 if (many) SecondaryButton("건너뛰기", onClick = vm::skip, modifier = Modifier.weight(1f))
                 PrimaryButton(
-                    if (isCoupon) "기프티콘 저장" else "지도에 저장",
+                    when { isCoupon -> "기프티콘 저장"; d.editing != null -> "수정한 내용 저장"; else -> "지도에 저장" },
                     onClick = { save() },
                     enabled = if (isCoupon) d.brand.isNotBlank() else d.coords != null,
                     busy = saving,
@@ -295,7 +295,7 @@ private fun PlaceForm(vm: AddViewModel, d: Draft) {
     }
     FormCard {
         Text("지도에서 찾은 위치", style = SnapType.label)
-        MatchBox(d.matched, d.coords != null)
+        if (d.keptSpot) KeptSpot(d.editing!!.name, d.editing.address) else MatchBox(d.matched, d.coords != null)
         if (d.coords != null && here != null) Text("여기서 ${formatDistance(distanceMeters(here!!, d.coords))}", style = SnapType.meta)
         val others = d.candidates.filter { it != d.matched }.take(3)
         if (others.isNotEmpty()) {
@@ -335,6 +335,18 @@ private fun zoomFor(radius: Int) = when {
 }
 
 /** What the map search found: an ink bar when sure, an orange bar when the user should check. */
+/** Editing a place whose pin was not moved: it is where it was saved. */
+@Composable
+private fun KeptSpot(name: String, address: String) {
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(SnapShapes.small).background(SnapColors.bg)) {
+        Box(Modifier.width(4.dp).fillMaxHeight().background(SnapColors.ink))
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(name, style = SnapType.title.copy(fontSize = 15.sp))
+            Text(listOf("저장한 위치 그대로예요", address).filter { it.isNotBlank() }.joinToString(" · "), style = SnapType.meta)
+        }
+    }
+}
+
 @Composable
 private fun MatchBox(matched: Candidate?, hasCoords: Boolean) {
     val sure = hasCoords && matched != null && matched.score >= CONFIDENT

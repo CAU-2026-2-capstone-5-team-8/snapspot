@@ -1,5 +1,6 @@
 package com.capstone.snapspot.ui.home
 
+import com.capstone.snapspot.ui.components.rememberStayTimes
 import com.capstone.snapspot.R
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.background
@@ -21,7 +22,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -100,6 +104,8 @@ internal fun RoutePlacePicker(
     onDismiss: () -> Unit, onApply: (List<String>, List<MealFit>, Set<String>) -> Boolean,
     /** The course's gifticon brands when it takes gifticon stops; empty otherwise. */
     gifts: List<GiftChoice> = emptyList(),
+    /** A long press on a place: the same change-or-delete choice as the home list. */
+    onPlaceLongPress: (Place) -> Unit = {},
 ) {
     // The brands left out of the course: a draft like the places, applied with them.
     var giftsOff by rememberSaveable(requestId) { mutableStateOf(gifts.filterNot { it.on }.map { it.key }) }
@@ -121,6 +127,7 @@ internal fun RoutePlacePicker(
     val selected = orderedIds.map { byId.getValue(it) }
     val excluded = available.filter { it.id !in orderedIds }
     val list = rememberLazyListState()
+    val stayTimes = rememberStayTimes()
     val mealNote = mealFits.firstOrNull { it.placeId in orderedIds }?.let { fit ->
         val hours = mealWindow(fit.meal)?.hours.orEmpty()
         "${fit.meal} 시간($hours)에 맞게 '${byId[fit.placeId]?.name.orEmpty()}' 순서를 ${orderedIds.indexOf(fit.placeId) + 1}번으로 추천했어요."
@@ -128,12 +135,12 @@ internal fun RoutePlacePicker(
 
     // A late first GPS fix may improve the default. A tap or drag freezes the user's draft order.
     // The suggestion leaves "now": a new minute can change which order still reaches a meal time.
-    LaunchedEffect(requestId, selected.map { it.id }.toSet(), here, userOrdered, sortRequest, now / 60_000L) {
+    LaunchedEffect(requestId, stayTimes, selected.map { it.id }.toSet(), here, userOrdered, sortRequest, now / 60_000L) {
         if (userOrdered) { sorting = false; return@LaunchedEffect }
         sorting = true
         try {
             // Leaving now: a restaurant is moved to lunch or dinner when a short detour gets it there.
-            val timed = withContext(Dispatchers.Default) { recommendTimedOrder(selected, here, now) }
+            val timed = withContext(Dispatchers.Default) { recommendTimedOrder(selected, here, now, stayTimes = stayTimes) }
             val recommended = timed.order
             // A fresh location may update the suggestion while the user browses other saved places.
             // Preserve that viewport; explicitly asking to sort/reset still reveals the first place.
@@ -219,7 +226,7 @@ internal fun RoutePlacePicker(
                     itemsIndexed(selected, key = { _, place -> place.id }) { i, place ->
                         val grabbed = drag.draggingId == place.id
                         RouteChoiceRow(
-                            place, i + 1, { toggle(place.id) },
+                            place, i + 1, { toggle(place.id) }, { onPlaceLongPress(place) },
                             modifier = (if (grabbed) Modifier else Modifier.animateItem()).zIndex(if (grabbed) 1f else 0f)
                                 .graphicsLayer { translationY = drag.translation(place.id) }
                                 .shadow(if (grabbed) 8.dp else 0.dp, SnapShapes.card),
@@ -259,7 +266,7 @@ internal fun RoutePlacePicker(
                         Text("저장한 다른 장소", style = SnapType.label, modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp))
                     }
                     items(excluded, key = { it.id }) { place ->
-                        RouteChoiceRow(place, null, { toggle(place.id) }, Modifier.animateItem())
+                        RouteChoiceRow(place, null, { toggle(place.id) }, { onPlaceLongPress(place) }, Modifier.animateItem())
                     }
                 }
                 error?.let { Text(it, style = SnapType.meta.copy(color = SnapColors.danger), modifier = Modifier.padding(start = 4.dp)) }
@@ -279,11 +286,18 @@ internal fun RoutePlacePicker(
 private val SortChipShape = RoundedCornerShape(50)
 
 @Composable
-private fun RouteChoiceRow(place: Place, number: Int?, onToggle: () -> Unit, modifier: Modifier = Modifier, handle: (@Composable () -> Unit)? = null) {
+private fun RouteChoiceRow(
+    place: Place, number: Int?, onToggle: () -> Unit, onLongPress: () -> Unit,
+    modifier: Modifier = Modifier, handle: (@Composable () -> Unit)? = null,
+) {
     Row(modifier.fillMaxWidth().clip(SnapShapes.card).background(SnapColors.surface), verticalAlignment = Alignment.CenterVertically) {
         Row(
-            Modifier.weight(1f).toggleable(value = number != null, role = Role.Checkbox, onValueChange = { onToggle() })
-                .semantics { stateDescription = number?.let { "${it}번째 방문" } ?: "코스에서 제외" }
+            // A tap still checks or unchecks; a long press changes or deletes the place, as in the home list.
+            Modifier.weight(1f).combinedClickable(role = Role.Checkbox, onLongClickLabel = "수정하거나 삭제", onLongClick = onLongPress, onClick = onToggle)
+                .semantics {
+                    toggleableState = ToggleableState(number != null)
+                    stateDescription = number?.let { "${it}번째 방문" } ?: "코스에서 제외"
+                }
                 .padding(horizontal = SnapSpace.card, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
         ) {

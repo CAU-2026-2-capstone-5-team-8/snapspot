@@ -75,6 +75,8 @@ class QuickSaveWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(
             }
             results += q
         }
+        // Saved without the app open: register the new place or brand now, not when the app opens next.
+        if (results.any { it is Quick.SavePlace || it is Quick.SaveCoupon }) runCatching { c.geofenceSync.sync(null) }
         notifyResults(applicationContext, results, review, received = review.isNotEmpty() && review.all { c.quickDrafts[it]?.shared != null })
         return Result.success()
     }

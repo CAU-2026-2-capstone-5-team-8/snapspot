@@ -1,5 +1,6 @@
 package com.capstone.snapspot.ui.home
 
+import com.capstone.snapspot.ui.components.rememberStayTimes
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -42,6 +43,8 @@ import androidx.compose.material.icons.filled.LocationSearching
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.BottomSheetScaffold
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -208,6 +211,8 @@ fun HomeScreen(
     onStatus: () -> Unit,
     onSettings: () -> Unit,
     onCoupon: (String) -> Unit,
+    /** Opens the form on a saved place, to change it. */
+    onEditPlace: (Place) -> Unit,
     /** Place ids in order, and whether the order is a course's. */
     /** Places by id, in order; with the second argument they are a course, and it says when it starts. */
     onShare: (List<String>, CourseStart?) -> Unit,
@@ -222,6 +227,8 @@ fun HomeScreen(
     val perms by vm.perms.collectAsState()
     val watching by vm.watching.collectAsState()
     val pausedUntil by vm.alertsPausedUntil.collectAsState()
+    val showRadius by vm.showAlertRadius.collectAsState()
+    val stayTimes = rememberStayTimes()
     val registration by vm.registration.collectAsState()
     val mutedIds by vm.mutedPlaceIds.collectAsState()
     val mutedBrands by vm.mutedBrandKeys.collectAsState()
@@ -243,6 +250,8 @@ fun HomeScreen(
     val open = course
     var tab by rememberSaveable { mutableStateOf(Tab.PLACES) }
     var deletingPlace by remember { mutableStateOf<Place?>(null) }
+    // A long press asks what to do with the place: change it or delete it.
+    var pressedPlace by remember { mutableStateOf<Place?>(null) }
     var deletingCoupon by remember { mutableStateOf<Coupon?>(null) }
     // The place whose card is up over the map, after its pin was tapped.
     var info by remember { mutableStateOf<String?>(null) }
@@ -255,6 +264,8 @@ fun HomeScreen(
     // Nothing else recomposes a course left open: its "leaving now" times follow this clock.
     val clock = minuteClock()
     val near = nearPlaces(places, here, now)
+    // Counted like the 기프티콘 tab counts usable gifticons: ended places are listed (last) but not counted.
+    val openPlaces = openPlaceCount(places, now)
     val header = listHeader(perms.alertsOn, bundleItems.isNotEmpty())
     val scope = rememberCoroutineScope()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -281,16 +292,16 @@ fun HomeScreen(
     val numberOf = stops.mapIndexedNotNull { i, st -> st.placeId?.let { it to i + 1 } }.toMap()
     // Leaving now: when the course reaches each stop, by the street path's time once TMAP answers.
     val visits = open?.let { o ->
-        schedule(clock, legSeconds(o.start, stops.map { it.at }, walks[o.walkKey]?.seconds), stops.map { stayMinutes(it.category, it.placeId == null) })
+        schedule(clock, legSeconds(o.start, stops.map { it.at }, walks[o.walkKey]?.seconds), stops.map { stayMinutes(it.category, it.placeId == null, stayTimes) })
     }.orEmpty()
     // Follows the streets once TMAP answers, straight lines until then.
     val walked = open?.let { walks[it.walkKey]?.line }
     // A place whose end date has passed stays in the list but leaves the map.
     val mapPlaces = places.filter { !placeEnded(it, now) }.map {
         MapPlace(
-            // Alert circles stay up while the route is still straight lines; once it follows the streets,
-            // only the line and numbered stops show, since the circles would clutter it.
-            it.id, Coords(it.latitude, it.longitude), if (walked != null) 0.0 else it.radius.toDouble(), it.imageUri, placeEnded(it, now),
+            // Alert circles show only when switched on in the settings, and while the route is still straight
+            // lines; once it follows the streets, only the line and numbered stops show, since the circles would clutter it.
+            it.id, Coords(it.latitude, it.longitude), if (!showRadius || walked != null) 0.0 else it.radius.toDouble(), it.imageUri, placeEnded(it, now),
             it.id == selected, numberOf[it.id], near = it.id in near,
         )
     } + stops.mapIndexedNotNull { i, st ->
@@ -355,7 +366,7 @@ fun HomeScreen(
                         // Header rows: keep in step with listHeader().
                         item(key = "headline") {
                             HeadlineTitle(
-                                homeHeadline(hereName, near.size, places.size, perms.alertsOn),
+                                homeHeadline(hereName, near.size, openPlaces.takeIf { it > 0 } ?: places.size, perms.alertsOn),
                                 Modifier.padding(start = 4.dp, top = 4.dp, bottom = 12.dp),
                             )
                         }
@@ -379,7 +390,7 @@ fun HomeScreen(
                                 options = Tab.entries,
                                 value = tab,
                                 onChange = { tab = it },
-                                format = { if (it == Tab.PLACES) "장소 ${places.size}" else "기프티콘 ${coupons.count { c -> c.active }}" },
+                                format = { if (it == Tab.PLACES) "장소 $openPlaces" else "기프티콘 ${coupons.count { c -> c.active }}" },
                                 modifier = Modifier.padding(bottom = SnapSpace.gap),
                             )
                         }
@@ -392,7 +403,7 @@ fun HomeScreen(
                                 PlaceRow(
                                     p, here?.let { distanceMeters(it, Coords(p.latitude, p.longitude)) }, near = p.id in near,
                                     ended = placeEnded(p, now), selected = p.id == selected, shape = groupShape(i, places.size), muted = p.id in mutedIds,
-                                    onClick = { vm.focusOn(p.id); showMap() }, onLongClick = { deletingPlace = p },
+                                    onClick = { vm.focusOn(p.id); showMap() }, onLongClick = { pressedPlace = p },
                                 )
                             }
                             if (suggestions.isNotEmpty()) {
@@ -468,6 +479,8 @@ fun HomeScreen(
                                 // Auto sort moved this restaurant to a meal time: its chip says why when tapped.
                                 mealMoved = open.selection?.mealFits.orEmpty().any { it.placeId == st.placeId },
                                 onClick = p?.let { { vm.focusOn(it.id); showMap() } },
+                                // The same long press as in the place list: change or delete the place.
+                                onLongClick = p?.let { { pressedPlace = it } },
                             )
                         }
                         item(key = "bundle-preview") {
@@ -606,6 +619,7 @@ fun HomeScreen(
                 here = here,
                 now = clock,
                 onDismiss = vm::dismissRoutePlacePicker,
+                onPlaceLongPress = { pressedPlace = it },
                 gifts = if (source.bundle.id !in couponsOn) emptyList() else {
                     val placed = routeStops(source).filter { it.placeId == null }
                     source.brandChoices.map { ch ->
@@ -625,6 +639,14 @@ fun HomeScreen(
         SuggestionCard(sg, onSave = { vm.saveSuggestion(sg); suggested = null }, onDislike = { vm.dislikeSuggestion(sg); suggested = null }, onClose = { suggested = null })
     }
 
+    pressedPlace?.let { p ->
+        PlaceActions(
+            p.name,
+            onEdit = { pressedPlace = null; onEditPlace(p) },
+            onDelete = { pressedPlace = null; deletingPlace = p },
+            onDismiss = { pressedPlace = null },
+        )
+    }
     deletingPlace?.let { p ->
         ConfirmDelete("${p.name} 삭제", "이 장소의 근처 알림도 함께 꺼져요.", onConfirm = { vm.deletePlace(p); deletingPlace = null }, onDismiss = { deletingPlace = null })
     }
@@ -958,10 +980,13 @@ private fun courseStart(b: BundleItem, stops: List<RouteStop>, visits: List<Visi
 }
 
 @Composable
-private fun StopRow(number: Int, stop: RouteStop, place: Place?, near: Boolean, tone: Int, shape: Shape, arriveAt: Long?, mealMoved: Boolean, onClick: (() -> Unit)?) {
+private fun StopRow(
+    number: Int, stop: RouteStop, place: Place?, near: Boolean, tone: Int, shape: Shape, arriveAt: Long?, mealMoved: Boolean,
+    onClick: (() -> Unit)?, onLongClick: (() -> Unit)? = null,
+) {
     Row(
         Modifier.fillMaxWidth().clip(shape).background(SnapColors.surface)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null || onLongClick != null) Modifier.combinedClickable(onClick = onClick ?: {}, onLongClick = onLongClick) else Modifier)
             .padding(horizontal = SnapSpace.card, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -972,7 +997,8 @@ private fun StopRow(number: Int, stop: RouteStop, place: Place?, near: Boolean, 
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(stop.name, style = SnapType.title.copy(fontSize = 15.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
             // With times on the row, say how long the stop is taken to last: the gap to the next time is mostly this.
-            val stay = if (arriveAt != null) "${stayMinutes(stop.category, place == null)}분 머묾" else null
+            val stayTimes = rememberStayTimes()
+            val stay = if (arriveAt != null) "${stayMinutes(stop.category, place == null, stayTimes)}분 머묾" else null
             // A branch's name already starts with its brand.
             val kind = if (place != null) place.category.takeIf { it.isNotBlank() } else "기프티콘"
             Text(listOfNotNull(kind, stay).joinToString(" · "), style = SnapType.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1125,4 +1151,23 @@ private fun BrandChip(label: String, dot: androidx.compose.ui.graphics.Color?, s
         }
         Text(label, style = SnapType.label.copy(color = if (selected) SnapColors.lime else SnapColors.ink), maxLines = 1)
     }
+}
+
+/** What a long press on a saved place offers. */
+@Composable
+private fun PlaceActions(name: String, onEdit: () -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(name, style = SnapType.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        text = { Text("이름·분류·메모·종료일·위치를 고치거나 지울 수 있어요.", style = SnapType.body) },
+        confirmButton = {
+            Row {
+                TextButton(onClick = onDelete) { Text("삭제", style = SnapType.button, color = SnapColors.danger) }
+                TextButton(onClick = onEdit) { Text("수정하기", style = SnapType.button, color = SnapColors.ink) }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소", style = SnapType.button, color = SnapColors.ink2) } },
+        containerColor = SnapColors.surface,
+        shape = SnapShapes.card,
+    )
 }

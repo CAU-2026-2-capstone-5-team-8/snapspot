@@ -475,4 +475,22 @@ class TrackingTest {
         (0..600 step 5).forEach { t -> s.onFix(fix(0.0), null, null, near, NOW + t * sec) }
         assertNull(s.stopReason(NOW + 10 * min))
     }
+
+    @Test
+    fun `a target keeps a session going within 600 m, or within its own wake circle when that is wider`() {
+        assertEquals(600.0, trackNearM(target("a", 0.0, radius = 100.0)))
+        assertEquals(600.0, trackNearM(target("b", 0.0, radius = 300.0)))
+        assertEquals(800.0, trackNearM(target("c", 0.0, radius = 500.0)))
+    }
+
+    @Test
+    fun `a session woken at the edge of a wide wake circle does not end for nothing near`() {
+        // Woken 780 m from a place with a 500 m radius (registered at 800 m), the user walks on the spot for five minutes.
+        fun stepping(targets: List<TrackTarget>) = TrackSession(NOW, manual = false).apply {
+            (0..300 step 5).forEach { t -> onFix(fix(0.0), 1000 + t * 2L, NOW - min, targets, NOW + t * sec) }
+        }
+        assertNull(stepping(listOf(target("wide", 780.0, radius = 500.0))).stopReason(NOW + 5 * min))
+        // The same distance from a 200 m radius (registered at 500 m) is nothing near.
+        assertEquals("nothing_near", stepping(listOf(target("shop", 780.0))).stopReason(NOW + 5 * min))
+    }
 }

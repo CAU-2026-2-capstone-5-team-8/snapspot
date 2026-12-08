@@ -110,7 +110,9 @@ class AppContainer(ctx: Context) {
         pausedUntil = { settings.state.value.alertsPausedUntil },
         mutedPlaceIds = { settings.state.value.mutedPlaceIds },
         mutedBrandKeys = { settings.state.value.mutedBrandKeys })
-    val geofenceSync = GeofenceSync(ctx, repo, kakao, branchCache, registration, history)
+    val geofenceSync = GeofenceSync(ctx, repo, kakao, branchCache, registration, history,
+        mutedPlaceIds = { settings.state.value.mutedPlaceIds },
+        mutedBrandKeys = { settings.state.value.mutedBrandKeys })
     val location = LocationTracker(ctx)
     /** When the running walk tracking ends by itself (ms), or null while it is off (location/WalkTrackingService.kt). */
     val walkTrackingUntil = MutableStateFlow<Long?>(null)

@@ -51,7 +51,7 @@ fun CoroutineScope.refreshWidgetsOn(
 }
 
 /**
- * Calls [refresh] when the 알림 widget's "주위 N곳" may have changed: saved places, a new geofence plan (its
+ * Calls [refresh] when the 알림 widget's "주위 N곳" may have changed: saved places (added, deleted or edited), a new geofence plan (its
  * position and time), or the live fix moving by about 100 m. Small jitters of the live fix are ignored so the
  * widget is not redrawn every few seconds while the app is open.
  */
@@ -66,7 +66,8 @@ fun CoroutineScope.refreshAroundOn(
     val plan = window.map { w -> w?.at to w?.here }
     // About 100 m in latitude; enough for "주위" (alert radii are 100 m or more).
     val roughHere = here.map { c -> c?.let { Math.round(it.latitude * 1000) to Math.round(it.longitude * 1000) } }
-    combine(places, plan, roughHere) { p, w, h -> Triple(p.map { it.id to it.radius }, w, h) }
+    // What the widgets draw of a place (its name, kind, photo, spot, end), not when it last alerted: an edited name shows at once.
+    combine(places, plan, roughHere) { p, w, h -> Triple(p.map { it.copy(lastNotifiedAt = null) }, w, h) }
         .distinctUntilChanged()
         .debounce(debounceMs)
         .collect {

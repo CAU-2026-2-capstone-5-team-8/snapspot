@@ -34,7 +34,11 @@ data class Fix(
 data class PendingAlert(
     /** A place id, or a branch region id "b|<brandKey>|<kakaoId>". */
     val regionId: String,
-    /** One held alert per group: the place id, or the brand key for coupons. */
+    /**
+     * One held alert per group: the place id, or the brand key for coupons. A branch hold that waits for the user to
+     * come inside its alert radius ([alertWithinM]) is a group of its own (its region id): another branch of the brand
+     * entered later must not take its place, or a user who walks into this branch would be measured against that one.
+     */
     val group: String,
     val latitude: Double,
     val longitude: Double,
@@ -51,9 +55,29 @@ data class PendingAlert(
      * check is waiting: the hold was made by speed or by the OS state, or the check has been done.
      */
     val stepCheckAt: Long? = null,
+    /**
+     * Held because the entry came from the wider circle registered to wake the walk tracker ([wakeRadiusM]), with the
+     * user still outside the alert radius or with no position to tell ([outsideAlertRadius]): alert only within this
+     * distance (the alert radius), and look again until then. Null for a hold by speed or for a step check inside the radius: those alert anywhere within
+     * [PENDING_NEAR_M], as before. Old pending.json entries decode without it.
+     */
+    val alertWithinM: Double? = null,
 )
 
 enum class PendingDecision { ALERT, RECHECK, DROP }
+
+/**
+ * Whether an entry decided without the walk tracker may have come from the wider circle registered to wake it
+ * ([wakeRadiusM]): the alert radius when the event's position is clearly outside it (farther than the radius even after
+ * its error radius is taken off) or unknown, so the alert waits for a position inside ([PendingAlert.alertWithinM]);
+ * null when the user may be inside, and the entry is decided as before. An unknown position is not taken as inside:
+ * the entry alone no longer says the user reached the alert radius, only that they reached the wake circle.
+ */
+fun outsideAlertRadius(at: Coords?, accuracyM: Float?, target: Coords, alertRadiusM: Double): Double? {
+    if (at == null) return alertRadiusM
+    val sure = distanceMeters(at, target) - (accuracyM ?: 0f)
+    return if (sure > alertRadiusM) alertRadiusM else null
+}
 
 /**
  * The held alert for a region entered at `now`: what the geofence worker stores when it holds, and what a shadow
@@ -61,16 +85,18 @@ enum class PendingDecision { ALERT, RECHECK, DROP }
  * `latitude`, `longitude`: where the place or branch is. `steps`: the step counter read at the entry (it starts the
  * step window), or null. `stepCheckInMs`: how long until this hold's first step check, or null when it has none (a
  * hold by speed or by the OS state). `trace`: stored for correlation; the caller passes one without a position.
+ * `alertWithinM`: [outsideAlertRadius] of the entry, or null.
  */
 fun heldAlert(
     regionId: String, latitude: Double, longitude: Double, now: Long,
-    steps: Long?, stepCheckInMs: Long?, trace: Trace?,
+    steps: Long?, stepCheckInMs: Long?, trace: Trace?, alertWithinM: Double? = null,
 ): PendingAlert = PendingAlert(
     regionId = regionId,
-    group = if (isBranchRegion(regionId)) brandKeyOfRegion(regionId) else regionId,
+    group = if (isBranchRegion(regionId) && alertWithinM == null) brandKeyOfRegion(regionId) else regionId,
     latitude = latitude, longitude = longitude, since = now, trace = trace,
     stepBase = steps, stepAt = if (steps != null) now else null,
     stepCheckAt = stepCheckInMs?.let { now + it },
+    alertWithinM = alertWithinM,
 )
 
 /** Steps per minute that count as walking. A bus shakes the sensor into a few steps, never this many. */
@@ -172,17 +198,21 @@ fun decidePending(
 
 /**
  * The position part of a recheck, shared by every way of telling motion: no fix, or a fast fix of a user who is not
- * clearly on foot, keeps waiting; too far from the held place drops; otherwise alert.
+ * clearly on foot, keeps waiting; too far from the held place drops; otherwise alert. A hold from the wider wake
+ * circle ([PendingAlert.alertWithinM]) alerts only once the user may be inside the alert radius (the fix's error
+ * radius taken off, as [outsideAlertRadius] does), and keeps waiting while still on the way.
  * `onFoot`: motion says the user is clearly stepping, so a fast-looking fix is not a vehicle.
  */
 fun decideByPosition(p: PendingAlert, fix: Fix?, onFoot: Boolean): PendingDecision {
     if (fix == null || (isVehicleSpeed(fix.speed) && !onFoot)) return PendingDecision.RECHECK
-    val near = distanceMeters(fix.at, Coords(p.latitude, p.longitude)) <= PENDING_NEAR_M
-    return if (near) PendingDecision.ALERT else PendingDecision.DROP
+    val d = distanceMeters(fix.at, Coords(p.latitude, p.longitude))
+    if (d > PENDING_NEAR_M) return PendingDecision.DROP
+    val within = p.alertWithinM ?: return PendingDecision.ALERT
+    return if (d - (fix.accuracyM ?: 0f) <= within) PendingDecision.ALERT else PendingDecision.RECHECK
 }
 
 /**
- * Adds `p`, folding it into a held alert of the same group: the latest target, the first `since`.
+ * Adds `p`, folding it into a held alert of the same group ([PendingAlert.group]): the latest target, the first `since`.
  * A held alert already past [PENDING_MAX_MS] (left behind if a recheck never ran) is replaced, so it
  * cannot hand its old start to a new pass.
  */

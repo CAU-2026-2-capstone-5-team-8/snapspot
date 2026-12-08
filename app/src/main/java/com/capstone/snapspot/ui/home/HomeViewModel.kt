@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.work.ExistingWorkPolicy
 import com.capstone.snapspot.SnapSpotApp
 import com.capstone.snapspot.core.Bundle
+import com.capstone.snapspot.core.placeRegionKey
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.CouponFetch
 import com.capstone.snapspot.core.CouponStop
@@ -169,6 +170,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, c.settings.state.value.mutedBranchIds)
 
     /** Alerts are resting until then (core/AlertPause.kt); null = on. */
+    /** Whether the map draws alert radius circles (설정 > 지도). */
+    val showAlertRadius: StateFlow<Boolean> = c.settings.state.map { it.showAlertRadius }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, c.settings.state.value.showAlertRadius)
+
     val alertsPausedUntil: StateFlow<Long?> = c.settings.state.map { it.alertsPausedUntil }.distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, c.settings.state.value.alertsPausedUntil)
 
@@ -198,8 +203,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     val mapSearchAt: StateFlow<Coords?> = _mapSearchAt.asStateFlow()
     private var mapSearch: Job? = null
 
+    /** Nearest first; ended places last, as used or expired gifticons are. */
     val places: StateFlow<List<Place>> = combine(c.repo.places, here) { list, at ->
-        if (at == null) list else list.sortedBy { distanceMeters(at, Coords(it.latitude, it.longitude)) }
+        homePlaceOrder(list, at, System.currentTimeMillis())
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** Urgent first, then by expiry; used or expired coupons last. */
@@ -320,8 +326,9 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
         // Saved data or the first position changes what the window registers.
         viewModelScope.launch {
-            combine(c.repo.places, c.repo.coupons, here.map { it != null }, perms.map { Triple(it.fg, it.bg, it.net) }) { pl, cp, known, access ->
-                listOf(pl.map { it.id to it.radius }, cp.filter { it.usedAt == null }.map { it.id }, known, access)
+            combine(c.repo.places, c.repo.coupons, here.map { it != null }, perms.map { Triple(it.fg, it.bg, it.net) },
+                c.settings.state.map { it.mutedPlaceIds to it.mutedBrandKeys }) { pl, cp, known, access, muted ->
+                listOf(pl.map(::placeRegionKey), cp.filter { it.usedAt == null }.map { it.id }, known, access, muted)
             }.distinctUntilChanged().collect { if (_perms.value.fg) resync() }
         }
         // Suggestions: asked again when the user enters another ~1km cell or the saved names change.
@@ -569,7 +576,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     /** Shows the alert of this bundle's first stop, as if entering it (does not use up the real alert). */
     fun previewBundle(id: String) = viewModelScope.launch {
         val b = bundles.value.firstOrNull { it.bundle.id == id } ?: return@launch
-        val first = b.bundle.places.firstOrNull()?.id ?: return@launch
+        // The course's first place in walking order, as the course shows it; the course card's first one before that.
+        val first = (b.route.order.firstOrNull { it < b.routePlaces.size }?.let { b.routePlaces[it] } ?: b.routePlaces.firstOrNull())?.id ?: return@launch
         c.alerts.onPlaceEnter(first, force = true)
     }
 

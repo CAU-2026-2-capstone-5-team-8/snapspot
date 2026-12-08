@@ -1,6 +1,7 @@
 /** The add flow's decisions, without Android: where the pin goes and what gets saved. */
 package com.capstone.snapspot.ui.add
 
+import com.capstone.snapspot.core.findDuplicatePlace
 import com.capstone.snapspot.core.Candidate
 import com.capstone.snapspot.core.Coords
 import com.capstone.snapspot.core.ReadRoute
@@ -57,8 +58,14 @@ data class Draft(
     val maskedUri: String? = null,
     /** How the screenshot was read, for the line under the masked picture; null until read. */
     val route: ReadRoute? = null,
+    /** The saved place this form changes; null when adding. */
+    val editing: Place? = null,
 ) {
     val hasPhoto: Boolean get() = imageUri.isNotEmpty()
+
+    /** Editing, and the pin is still where the place was saved. */
+    val keptSpot: Boolean
+        get() = editing != null && matched == null && coords == Coords(editing.latitude, editing.longitude)
 }
 
 /** Received places and which of them (by position) the user takes. [course]: they are in visiting order; [times]: the sender's. */
@@ -147,6 +154,40 @@ fun draftOf(c: Candidate): Draft = Draft(
     coords = Coords(c.latitude, c.longitude),
     matched = c,
 )
+
+/** A saved place in the form, to change it ([editedPlace] saves it back under its own id). */
+fun draftForEdit(p: Place): Draft = Draft(
+    stage = Stage.READY,
+    kind = "place",
+    imageUri = p.imageUri.orEmpty(),
+    name = p.name,
+    address = p.address,
+    category = p.category,
+    note = p.note,
+    endDate = p.endDate.orEmpty(),
+    coords = Coords(p.latitude, p.longitude),
+    radius = p.radius,
+    editing = p,
+)
+
+/**
+ * The place [d] changes, under the same id. When it was saved, when it last alerted and its photo stay, so an edit does not
+ * alert again. Its Kakao match stays unless the place was moved: then it is the new match, or none for a pin.
+ */
+fun editedPlace(d: Draft, original: Place): Place? {
+    val built = buildPlace(d, original.id, original.createdAt) ?: return null
+    val moved = built.latitude != original.latitude || built.longitude != original.longitude
+    return built.copy(
+        imageUri = original.imageUri,
+        kakaoId = if (moved || d.matched != null) d.matched?.kakaoId else original.kakaoId,
+        placeUrl = if (moved || d.matched != null) d.matched?.placeUrl else original.placeUrl,
+        lastNotifiedAt = original.lastNotifiedAt,
+    )
+}
+
+/** Another saved place [edited] would now be: moved or renamed onto it, refused like a new one so it does not alert twice. */
+fun editDuplicate(saved: List<Place>, edited: Place): Place? =
+    findDuplicatePlace(saved.filter { it.id != edited.id }, edited.name, edited.kakaoId, Coords(edited.latitude, edited.longitude))
 
 data class Located(val coords: Coords?, val matched: Candidate?, val candidates: List<Candidate>)
 

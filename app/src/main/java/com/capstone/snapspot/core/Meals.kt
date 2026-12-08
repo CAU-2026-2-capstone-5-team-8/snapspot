@@ -56,14 +56,16 @@ private class MealPlan(val order: List<String>, val fits: List<MealFit>, val met
  * place, then one more from there (lunch, then dinner): a few hundred orders however many of the
  * places are restaurants, none of them kept.
  */
-fun recommendTimedOrder(places: List<Place>, here: Coords?, departAt: Long, zone: ZoneId = ZoneId.systemDefault()): TimedOrder {
+fun recommendTimedOrder(
+    places: List<Place>, here: Coords?, departAt: Long, zone: ZoneId = ZoneId.systemDefault(), stayTimes: StayTimes = StayTimes(),
+): TimedOrder {
     val base = recommendRouteOrder(places, here)
     val byId = places.associateBy { it.id }
     val start = walkingRouteStart(places, here)
     fun plan(order: List<String>): MealPlan {
         val stops = order.map { byId.getValue(it) }
         val coords = stops.map { Coords(it.latitude, it.longitude) }
-        val visits = schedule(departAt, legSeconds(start, coords), stops.map { stayMinutes(it.category) })
+        val visits = schedule(departAt, legSeconds(start, coords), stops.map { stayMinutes(it.category, stays = stayTimes) })
         val fits = stops.indices.mapNotNull { i ->
             if (!isMeal(stops[i].category)) null else mealWindowAt(visits[i].arriveAt, zone)?.let { MealFit(stops[i].id, it.name) }
         }.distinctBy { it.meal }

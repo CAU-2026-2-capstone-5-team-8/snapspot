@@ -86,8 +86,18 @@ class WalkTrackingService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /**
+     * On the same lock as [end], which the loop calls from another thread: a start either sees the tracking ended or
+     * finds the loop still running, never half of each (ended between the two checks, it would start over with
+     * nothing left to stop it).
+     */
+    @Synchronized
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val c = container()
+        // Ended and on its way out: a start that still reaches this instance is dropped. Taking it would ask for
+        // positions again with nothing left to stop them, since end() runs once. When the tracker does not come up,
+        // the geofence worker decides the entry by itself (GeofenceWorker.trackerRunning).
+        if (stopped) return START_NOT_STICKY
         if (intent?.action == ACTION_STOP) {
             // Also reached from a notification left over from a run that has ended: then there is nothing to record.
             end(c, "user", record = loop != null)
@@ -209,7 +219,10 @@ class WalkTrackingService : Service() {
         c.walkTrackingUntil.value = null
         runCatching { LocationServices.getFusedLocationProviderClient(this).removeLocationUpdates(callback) }
         wakeLock?.let { if (it.isHeld) runCatching { it.release() } }
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        // No stopForeground first: Android removes the notification when it takes the service down. Leaving the
+        // foreground before stopSelf() opened a gap in which a new startForegroundService was owed a startForeground,
+        // and stopSelf() then had Android kill the app ("Bringing down service while still waiting for start
+        // foreground" in ActiveServices).
         stopSelf()
         // Last: when the loop itself ends the tracking, everything above has run before it is cancelled.
         loop?.cancel()
