@@ -144,7 +144,6 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
             SettingGroup(
                 GROUP_NOW,
                 { SettingRow("알림 쉬기", pauseValue(pause)) { PauseBody(pause, vm::setPause) } },
-                { SettingRow(WALK_MODE_TITLE, walkModeValue(walkUntil, now)) { WalkModeBody(walkUntil != null, walkRefused, vm::setWalkMode) } },
             )
             SettingGroup(
                 GROUP_RULES,
@@ -183,16 +182,15 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                     }
                 },
             )
-            SettingGroup(
-                GROUP_PHONE,
+            // Walk mode and the phone checks are for testing and the demo, so they sit with 관리자 in debug builds.
+            if (BuildConfig.DEBUG) SettingGroup(
+                GROUP_DEV,
+                { SettingRow(WALK_MODE_TITLE, walkModeValue(walkUntil, now)) { WalkModeBody(walkUntil != null, walkRefused, vm::setWalkMode) } },
                 {
                     SettingRow("휴대폰 상태", deviceSummary(device), urgent = device.any { it.level == CheckLevel.BLOCKED }) {
                         device.forEach { DeviceRow(it) { fix -> openFix(ctx, fix) } }
                     }
                 },
-            )
-            if (BuildConfig.DEBUG) SettingGroup(
-                GROUP_DEV,
                 { SettingRow(ADMIN_TITLE, alertRestValue(alertRest(places, coupons, now))) { AdminBody(resetDone, vm::resetAlerts) } },
             )
             AboutCard(BuildConfig.VERSION_NAME)
@@ -419,7 +417,7 @@ private fun AboutCard(version: String) {
                 Text(ABOUT_WHERE, style = paragraph)
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(SnapColors.line))
-            Text(ABOUT_NOTE, style = SnapType.meta)
+            Text(if (BuildConfig.DEBUG) "$ABOUT_NOTE $ABOUT_NOTE_DEVICE" else ABOUT_NOTE, style = SnapType.meta)
         }
     }
 }
