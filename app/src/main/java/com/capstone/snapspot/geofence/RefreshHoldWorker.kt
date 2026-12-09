@@ -3,6 +3,7 @@ package com.capstone.snapspot.geofence
 import android.content.Context
 import android.net.ConnectivityManager
 import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -59,6 +60,9 @@ private val NOTHING_PLANNED = RefreshResult(WorkOutcome.SUCCESS, null, null)
  * back, so nothing is held then, however fast the user moves.
  */
 private fun registered(c: AppContainer) = c.registration.state.value.latest?.confirmed == true
+
+/** Battery saver, Samsung's 절전 모드 included: no hold while it is on, see [decideAtExit]. */
+private fun powerSaveOn(ctx: Context): Boolean = ctx.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
 
 /**
  * How long a check waits while the network is blocked for the app, and how often it looks. Short: a block that lasts
@@ -128,7 +132,13 @@ private suspend fun exitRule(
     val here = fix.toHoldFix()
     // A registration that did not finish (a retry of a failed re-plan, say) is re-planned as before: unknown speed.
     val speed = window?.takeIf { registered(c) }?.let { speedSincePlan(it.here, it.at, here) }
-    if (window == null || decideAtExit(speed) == ExitStep.REFRESH) return replan(ctx, c, fix, trace, reason, runAttempt, keepOnRetry, fromCheck)
+    val powerSave = powerSaveOn(ctx)
+    if (window == null || decideAtExit(speed, powerSave) == ExitStep.REFRESH) {
+        // Fast enough to hold, but battery saver would stop the minute check: re-plan now, and say why.
+        if (window != null && powerSave && decideAtExit(speed) == ExitStep.HOLD) c.history.record("refresh_hold",
+            trace.copy(location = fix.evidence(), motion = describeHold(speed, spanSincePlan(window.at, here), null)), "power_save")
+        return replan(ctx, c, fix, trace, reason, runAttempt, keepOnRetry, fromCheck)
+    }
     val now = System.currentTimeMillis()
     // The same plan held again (a repeated exit event, a rerun after the process died): the hour still runs from the first.
     val startedAt = c.refreshHold.get()?.takeIf { it.planAt == window.at }?.startedAt ?: now
@@ -226,6 +236,12 @@ class RefreshHoldWorker(ctx: Context, params: WorkerParameters) : CoroutineWorke
             return replan(applicationContext, c, fix, trace, "refresh_hold_end", runAttemptCount, keepOnRetry = hold, fromCheck = true)
         }
         val fix = currentFix(applicationContext, needSpeed = true)
+        if (fix == null && powerSaveOn(applicationContext)) {
+            // Battery saver might stop the next check (see decideAtExit): re-plan where the hold last saw the user.
+            val last = hold.last.toFix()
+            c.history.record("refresh_hold", trace.copy(location = last.evidence(), motion = describeHold(null, null, heldMs)), "released_power_save")
+            return replan(applicationContext, c, last, trace, "refresh_hold_end", runAttemptCount, keepOnRetry = hold, fromCheck = true)
+        }
         if (fix == null) {
             c.history.record("refresh_hold", trace.copy(motion = describeHold(null, null, heldMs)), "no_fix")
             schedule(applicationContext, ExistingWorkPolicy.APPEND_OR_REPLACE)
@@ -253,7 +269,8 @@ class RefreshHoldWorker(ctx: Context, params: WorkerParameters) : CoroutineWorke
         val span = spanMs(hold.last, here)
         val speed = moveSpeed(hold.last, here)
         val seen = trace.copy(location = fix.evidence(), motion = describeHold(speed, span, heldMs))
-        return when (decideCheck(speed, span, heldMs)) {
+        val powerSave = powerSaveOn(applicationContext)
+        return when (decideCheck(speed, span, heldMs, powerSave)) {
             CheckStep.RECHECK -> {
                 c.history.record("refresh_hold", seen, "rechecked")
                 schedule(applicationContext, ExistingWorkPolicy.APPEND_OR_REPLACE)
@@ -266,7 +283,9 @@ class RefreshHoldWorker(ctx: Context, params: WorkerParameters) : CoroutineWorke
                 NOTHING_PLANNED
             }
             CheckStep.REFRESH -> {
-                c.history.record("refresh_hold", seen, "released")
+                // Battery saver alone ends the hold: the next check might not run (see decideAtExit).
+                val released = if (powerSave && decideCheck(speed, span, heldMs) != CheckStep.REFRESH) "released_power_save" else "released"
+                c.history.record("refresh_hold", seen, released)
                 replan(applicationContext, c, fix, trace, "refresh_hold_end", runAttemptCount, keepOnRetry = hold, fromCheck = true)
             }
         }

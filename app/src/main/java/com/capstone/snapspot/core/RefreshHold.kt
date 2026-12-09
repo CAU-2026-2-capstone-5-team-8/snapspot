@@ -176,16 +176,21 @@ fun moveSpeed(a: HoldFix, b: HoldFix): Float? {
 /** A hold that ran out, or whose start is in the future because the clock was set back. */
 fun holdOver(heldMs: Long): Boolean = heldMs < 0 || heldMs >= REFRESH_HOLD_MAX_MS
 
-/** Leaving the refresh region: hold only when clearly fast. Unknown re-plans as before. */
-fun decideAtExit(speed: Float?): ExitStep =
-    if (speed != null && speed >= REFRESH_HOLD_SPEED_MPS) ExitStep.HOLD else ExitStep.REFRESH
+/**
+ * Leaving the refresh region: hold only when clearly fast. Unknown re-plans as before. Battery saver (`powerSave`,
+ * Samsung's 절전 모드 too) re-plans as before as well: it stops an app's ordinary background jobs, so the minute check
+ * may not run until the phone charges, the saver is turned off or the app is opened (API 35 emulator, 2026-12-09).
+ */
+fun decideAtExit(speed: Float?, powerSave: Boolean = false): ExitStep =
+    if (!powerSave && speed != null && speed >= REFRESH_HOLD_SPEED_MPS) ExitStep.HOLD else ExitStep.REFRESH
 
 /**
- * The check a minute into a hold. Too long held (or a clock set back) → re-plan. Too little time between the two fixes
- * to tell → look again later without re-planning. Still fast → keep holding. Slow or unknown → re-plan.
+ * The check a minute into a hold. Battery saver on (see [decideAtExit]: the next check might not run), too long held
+ * or a clock set back → re-plan. Too little time between the two fixes to tell → look again later without re-planning.
+ * Still fast → keep holding. Slow or unknown → re-plan.
  */
-fun decideCheck(speed: Float?, spanMs: Long?, heldMs: Long): CheckStep = when {
-    holdOver(heldMs) -> CheckStep.REFRESH
+fun decideCheck(speed: Float?, spanMs: Long?, heldMs: Long, powerSave: Boolean = false): CheckStep = when {
+    powerSave || holdOver(heldMs) -> CheckStep.REFRESH
     spanMs == null || spanMs < REFRESH_HOLD_MIN_SPAN_MS -> CheckStep.RECHECK
     speed != null && speed >= REFRESH_HOLD_SPEED_MPS -> CheckStep.HOLD
     else -> CheckStep.REFRESH

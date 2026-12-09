@@ -9,7 +9,9 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -70,5 +72,56 @@ class RefreshHoldStoreTest {
         assertEquals(listOf("first in", "first out", "second in", "saw the hold", "second out"), order)
         assertNull(store.get())
         assertEquals(42, store.exclusive { 42 })
+    }
+
+    @Test
+    fun `an unreadable file reads as no hold, and the next hold replaces it`() = runTest {
+        val file = File(dir, "refresh_hold.json")
+        file.writeText("""{"startedAt":$NOW,"planAt":""") // cut off in the middle
+        assertNull(RefreshHoldStore(dir).get())
+        file.writeText("")
+        assertNull(RefreshHoldStore(dir).get())
+        file.writeText("""{"startedAt":$NOW}""") // no plan and no position: not a hold
+        assertNull(RefreshHoldStore(dir).get())
+        RefreshHoldStore(dir).set(hold)
+        assertEquals(hold, RefreshHoldStore(dir).get())
+    }
+
+    @Test
+    fun `a file with only the required fields, or with fields this version does not know, still reads`() = runTest {
+        val file = File(dir, "refresh_hold.json")
+        val bare = HoldFix(37.5447, 127.0582)
+        // A position with no accuracy and no times, and a waiting re-plan without its count of tries.
+        file.writeText(
+            """{"startedAt":$NOW,"planAt":${NOW - 300_000},"last":{"latitude":37.5447,"longitude":127.0582},"replan":{"at":{"latitude":37.55,"longitude":127.06},"since":${NOW + 60_000}}}""",
+        )
+        assertEquals(
+            RefreshHold(NOW, NOW - 300_000, bare, PendingReplan(HoldFix(37.55, 127.06), since = NOW + 60_000, tries = 0)),
+            RefreshHoldStore(dir).get(),
+        )
+        // Nulls written out, as this version writes them, and fields a later version might add.
+        file.writeText(
+            """{"startedAt":$NOW,"planAt":${NOW - 300_000},"last":{"latitude":37.5447,"longitude":127.0582,"accuracyM":null,"timeMs":null,"elapsedMs":null,"provider":"gps"},"replan":null,"note":"later"}""",
+        )
+        assertEquals(RefreshHold(NOW, NOW - 300_000, bare), RefreshHoldStore(dir).get())
+    }
+
+    @Test
+    fun `a block that throws, or is cancelled holding or waiting for the turn, leaves the turn free`() = runTest {
+        val store = RefreshHoldStore(dir)
+        val thrown = runCatching { store.exclusive<Unit> { throw IllegalStateException("boom") } }
+        assertTrue(thrown.isFailure)
+        assertEquals(1, store.exclusive { 1 })
+        // A worker stopped while it holds the turn, and one stopped while it still waits for it.
+        val holding = launch { store.exclusive { delay(60_000) } }
+        var ran = false
+        val waiting = launch { store.exclusive { ran = true } }
+        delay(1_000) // both have started: one is inside its block, the other waits
+        waiting.cancel()
+        holding.cancel()
+        joinAll(holding, waiting)
+        assertFalse(ran)
+        assertEquals(2, store.exclusive { 2 })
+        assertNull(store.get())
     }
 }

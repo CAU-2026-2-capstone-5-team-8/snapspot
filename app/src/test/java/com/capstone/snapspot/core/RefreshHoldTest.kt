@@ -183,4 +183,114 @@ class RefreshHoldTest {
         assertEquals("spd=3.10;span=245s;held=180s", describeHold(3.1f, 245_000, 180_000))
         assertEquals("spd=?;span=?;held=?", describeHold(null, null, null))
     }
+
+    @Test
+    fun `the check interval, the hour, the half minute, the assumed error and the clock tolerance are the documented values`() {
+        assertEquals(10.0, REFRESH_HOLD_SPEED_MPS * 3.6, 1e-4)
+        assertEquals(60 * sec, REFRESH_HOLD_CHECK_MS)
+        assertEquals(60 * min, REFRESH_HOLD_MAX_MS)
+        assertEquals(30 * sec, REFRESH_HOLD_MIN_SPAN_MS)
+        assertEquals(50f, REFRESH_HOLD_ASSUMED_ACCURACY_M)
+        assertEquals(10 * sec, REFRESH_HOLD_CLOCK_AGREE_MS)
+        assertFalse(holdOver(REFRESH_HOLD_MAX_MS - 1))
+    }
+
+    @Test
+    fun `exactly half a minute since the plan gives a speed, a millisecond less does not`() {
+        // 310 m less the 10 m error in 30 s: 10 m/s.
+        assertEquals(10f, speedSincePlan(at(0.0), NOW, fix(310.0, NOW + 30 * sec))!!, 1e-3f)
+        assertNull(speedSincePlan(at(0.0), NOW, fix(310.0, NOW + 30 * sec - 1)))
+        assertEquals(30 * sec, spanSincePlan(NOW, fix(310.0, NOW + 30 * sec)))
+        assertEquals(-min, spanSincePlan(NOW, fix(310.0, NOW - min)))
+        assertNull(spanSincePlan(NOW, fix(310.0, timeMs = null)))
+    }
+
+    @Test
+    fun `between two fixes half a minute is enough, less or an unknown time gives no speed`() {
+        val a = fix(0.0, NOW, boot)
+        // 320 m less both 10 m errors in 30 s: 10 m/s.
+        assertEquals(10f, moveSpeed(a, fix(320.0, NOW + 30 * sec, boot + 30 * sec))!!, 1e-3f)
+        assertNull(moveSpeed(a, fix(320.0, NOW + 30 * sec - 1, boot + 30 * sec - 1)))
+        assertNull(moveSpeed(a, a))
+        assertNull(moveSpeed(a, fix(320.0, timeMs = null, elapsedMs = null)))
+        // A position from before the last one (the phone handed back an older fix): no speed either.
+        assertNull(moveSpeed(a, fix(320.0, NOW - min, boot - min)))
+    }
+
+    @Test
+    fun `a check with too little time between its fixes looks again even when the speed reads fast`() {
+        assertEquals(CheckStep.RECHECK, decideCheck(20f, 30 * sec - 1, min))
+        assertEquals(CheckStep.HOLD, decideCheck(20f, 30 * sec, min))
+        assertEquals(CheckStep.REFRESH, decideCheck(0f, 30 * sec, min))
+        assertEquals(CheckStep.RECHECK, decideCheck(20f, null, min))
+        assertEquals(CheckStep.RECHECK, decideCheck(null, 0L, min))
+        // An older fix than the last one: the time between them runs backwards.
+        assertEquals(CheckStep.RECHECK, decideCheck(null, -min, min))
+    }
+
+    @Test
+    fun `time since boot counts while it is within 10 s of the wall times, either way, and not beyond`() {
+        val a = fix(0.0, NOW, boot)
+        assertEquals(70_000L, spanMs(a, fix(0.0, NOW + 60_000, boot + 70_000)))
+        assertEquals(50_000L, spanMs(a, fix(0.0, NOW + 60_000, boot + 50_000)))
+        assertEquals(60_000L, spanMs(a, fix(0.0, NOW + 60_000, boot + 70_001)))
+        assertEquals(60_000L, spanMs(a, fix(0.0, NOW + 60_000, boot + 49_999)))
+        // The same fix twice: no time at all, by either clock.
+        assertEquals(0L, spanMs(a, a))
+    }
+
+    @Test
+    fun `the speed between two fixes is measured over the time since boot when that is trusted`() {
+        val a = fix(0.0, NOW, boot)
+        // 630 m less both 10 m errors: 10 m/s over the 61 s since boot, not over the 60 s of wall time.
+        assertEquals(10f, moveSpeed(a, fix(630.0, NOW + 60 * sec, boot + 61 * sec))!!, 1e-3f)
+        // A reboot in between: the time since boot started again, so the wall times count.
+        assertEquals(10f, moveSpeed(a, fix(620.0, NOW + 60 * sec, 30 * sec))!!, 1e-3f)
+    }
+
+    @Test
+    fun `a move inside the two fixes' errors is no move, and a missing accuracy counts 50 m on its own side only`() {
+        assertEquals(0f, moveSpeed(fix(0.0, NOW, accuracy = 10f), fix(15.0, NOW + min, accuracy = 10f))!!)
+        // 1000 m less 10 m and the assumed 50 m, in 100 s.
+        assertEquals(9.4f, moveSpeed(fix(0.0, NOW, accuracy = 10f), fix(1000.0, NOW + 100 * sec, accuracy = null))!!, 1e-3f)
+        assertEquals(9.4f, moveSpeed(fix(0.0, NOW, accuracy = null), fix(1000.0, NOW + 100 * sec, accuracy = 10f))!!, 1e-3f)
+    }
+
+    @Test
+    fun `a walker leaving the region is not held, unless a re-plan without a position just restamped the old center`() {
+        // 1 km on foot in 12 minutes.
+        assertEquals(ExitStep.REFRESH, decideAtExit(speedSincePlan(at(0.0), NOW, fix(1000.0, NOW + 12 * min))))
+        // A restart or a quick save re-planned at the old center 40 s ago: "1 km in 40 s" holds once...
+        assertEquals(ExitStep.HOLD, decideAtExit(speedSincePlan(at(0.0), NOW, fix(1000.0, NOW + 40 * sec))))
+        // ...and the check a minute later, 80 m on, re-plans.
+        val exit = fix(1000.0, NOW + 40 * sec, boot)
+        val next = fix(1080.0, NOW + 100 * sec, boot + min)
+        assertEquals(CheckStep.REFRESH, decideCheck(moveSpeed(exit, next), spanMs(exit, next), min))
+        // Within half a minute of that re-plan the speed is unknown, and the exit re-plans at once.
+        assertEquals(ExitStep.REFRESH, decideAtExit(speedSincePlan(at(0.0), NOW, fix(1000.0, NOW + 20 * sec))))
+    }
+
+    @Test
+    fun `a newer plan just beyond the refresh radius, or one with no center, does not replace a waiting re-plan`() {
+        val planAt = NOW - 10 * min
+        assertFalse(replanSuperseded(NOW, planAt, registered = true, centerDistanceM = REFRESH_RADIUS_M + 0.1))
+        assertFalse(replanSuperseded(NOW, planAt, registered = true, centerDistanceM = null))
+        // A stamp older than the plan held (the clock was set back before the app re-planned) is still another plan.
+        assertTrue(replanSuperseded(planAt - min, planAt, registered = true, centerDistanceM = 0.0))
+    }
+
+    @Test
+    fun `with battery saver on a fast exit re-plans at once and a check ends the hold, however fast`() {
+        // 4.6 km in 487 s (the 11-21 subway exit): held without battery saver, re-planned with it.
+        val fast = speedSincePlan(at(0.0), NOW, fix(4600.0, NOW + 487 * sec))
+        assertEquals(ExitStep.HOLD, decideAtExit(fast))
+        assertEquals(ExitStep.REFRESH, decideAtExit(fast, powerSave = true))
+        assertEquals(ExitStep.REFRESH, decideAtExit(null, powerSave = true))
+        // A check: fast, too little time between the fixes, or unknown, all re-plan while the saver is on.
+        assertEquals(CheckStep.HOLD, decideCheck(20f, min, min))
+        assertEquals(CheckStep.REFRESH, decideCheck(20f, min, min, powerSave = true))
+        assertEquals(CheckStep.REFRESH, decideCheck(20f, 10 * sec, min, powerSave = true))
+        assertEquals(CheckStep.REFRESH, decideCheck(null, null, min, powerSave = true))
+        assertEquals(CheckStep.RECHECK, decideCheck(20f, 10 * sec, min, powerSave = false))
+    }
 }
