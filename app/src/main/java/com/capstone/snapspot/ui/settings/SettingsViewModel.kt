@@ -156,6 +156,10 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { store.setShowAlertRadius(on) }
     }
 
+    fun setAlertWhileRiding(on: Boolean) {
+        viewModelScope.launch { store.setAlertWhileRiding(on) }
+    }
+
     /** For the 관리자 section: which places and brands were alerted, and when. */
     val places: StateFlow<List<Place>> = c.repo.places
     val coupons: StateFlow<List<Coupon>> = c.repo.coupons

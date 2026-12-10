@@ -52,6 +52,12 @@ data class Settings(
     val morningAlert: Boolean = true,
     /** Draw each saved place's alert radius on the home map. Off by default: the circles crowd the map. */
     val showAlertRadius: Boolean = false,
+    /**
+     * The user's choice to be alerted inside a radius however they move: in a car, on a bus or a bicycle. Off by
+     * default. Only stored and shown on the settings screen so far: the walk tracker (core/Tracking.kt) does not read
+     * it yet, so alerts are decided as before whichever way it is set. Old files without it read as off.
+     */
+    val alertWhileRiding: Boolean = false,
     /** Minutes a course stop of each kind is taken to last (core/Schedule.kt StayTimes). Old files without them read as the defaults. */
     val stayBarMin: Int = STAY_BAR_DEFAULT,
     val stayMealMin: Int = STAY_MEAL_DEFAULT,
@@ -108,6 +114,8 @@ class SettingsStore(dir: File) {
     suspend fun setMorningAlert(on: Boolean) = update { it.copy(morningAlert = on) }
 
     suspend fun setShowAlertRadius(on: Boolean) = update { it.copy(showAlertRadius = on) }
+
+    suspend fun setAlertWhileRiding(on: Boolean) = update { it.copy(alertWhileRiding = on) }
 
     suspend fun markIntroSeen() = update { it.copy(introSeen = true) }
 

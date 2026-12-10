@@ -38,6 +38,13 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun `alerting while riding is off until the user switches it on, and stays on after a restart`() = runTest {
+        assertFalse(SettingsStore(dir).state.value.alertWhileRiding)
+        SettingsStore(dir).setAlertWhileRiding(true)
+        assertTrue(SettingsStore(dir).state.value.alertWhileRiding)
+    }
+
+    @Test
     fun `stepper taps that arrive together each count, and stop at the top`() = runTest {
         // As SettingsViewModel.stepDailyCap does: the step is added to the stored value, not to the one on screen.
         val store = SettingsStore(dir)
