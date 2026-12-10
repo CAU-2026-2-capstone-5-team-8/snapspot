@@ -90,6 +90,10 @@ internal fun stayValue(changed: Int): String = if (changed == 0) "기본값" els
 internal const val RADIUS_TITLE = "알림 반경 보기"
 internal const val RADIUS_EXPLANATION = "저장한 곳마다 알림이 울리는 범위를 지도에 원으로 그려요. 꺼 두어도 알림은 똑같이 와요."
 
+/** The switch that lets a place alert while the user rides past it (Settings.alertWhileRiding). */
+internal const val RIDING_TITLE = "차로 지나갈 때도 알림"
+internal const val RIDING_EXPLANATION = "꺼 두면 걸을 때만 알려요. 켜면 차나 자전거로 저장한 곳 근처를 지날 때도 알려요."
+
 internal const val MORNING_TITLE = "마감 임박 아침 알림"
 internal const val MORNING_EXPLANATION =
     "매일 오전 ${MORNING_HOUR}시쯤, ${URGENT_DAYS}일 안에 끝나는 기프티콘과 저장한 곳을 모아서 알려 드려요."

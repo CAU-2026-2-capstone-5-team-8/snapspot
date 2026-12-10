@@ -154,6 +154,7 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                         LimitsBody(settings, atDefault, vm)
                     }
                 },
+                { SwitchRow(RIDING_TITLE, RIDING_EXPLANATION, settings.alertWhileRiding, vm::setAlertWhileRiding) },
                 { SwitchRow(MORNING_TITLE, MORNING_EXPLANATION, settings.morningAlert, vm::setMorningAlert) },
             )
             SettingGroup(
