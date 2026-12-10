@@ -53,9 +53,9 @@ data class Settings(
     /** Draw each saved place's alert radius on the home map. Off by default: the circles crowd the map. */
     val showAlertRadius: Boolean = false,
     /**
-     * The user's choice to be alerted inside a radius however they move: in a car, on a bus or a bicycle. Off by
-     * default. Only stored and shown on the settings screen so far: the walk tracker (core/Tracking.kt) does not read
-     * it yet, so alerts are decided as before whichever way it is set. Old files without it read as off.
+     * Alert inside a radius however the user moves: in a car, on a bus or a bicycle, standing still. Off by default:
+     * then only someone walking is alerted, and a place passed on a ride waits until the user gets off
+     * (core/Tracking.kt [com.capstone.snapspot.core.TrackSession]). Old files without it read as off.
      */
     val alertWhileRiding: Boolean = false,
     /** Minutes a course stop of each kind is taken to last (core/Schedule.kt StayTimes). Old files without them read as the defaults. */

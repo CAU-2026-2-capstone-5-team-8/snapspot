@@ -132,6 +132,18 @@ class WalkTrackTest {
     }
 
     @Test
+    fun `with the user's switch on, the same ride sends the alert once and skips nothing`() = runTest {
+        val repo = Repository(dir)
+        shop(repo, "shop", 300.0)
+        val track = WalkTrack(TrackSession(now, manual = true) { true }, service(repo), history)
+        walk(track, repo, fromM = 0.0, seconds = 90, speed = 7f, stepsPerMin = 0)
+        assertEquals("snapspot://place/shop", notifier.shown.single().third)
+        assertTrue(types("track_skip").isEmpty())
+        // The record still says it was a ride.
+        assertEquals("vehicle", types("track_enter").single().outcome)
+    }
+
+    @Test
     fun `a bus whose positions carry no speed sends nothing either, though its shaking counts as steps`() = runTest {
         val repo = Repository(dir)
         shop(repo, "shop", 300.0)

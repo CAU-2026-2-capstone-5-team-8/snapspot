@@ -163,7 +163,8 @@ class WalkTrackingService : Service() {
 
     private suspend fun run(c: AppContainer, manual: Boolean) {
         startedAt = System.currentTimeMillis()
-        val session = TrackSession(startedAt, manual).also { this.session = it }
+        // The setting is read at every position, so switching it takes effect in a session that is already running.
+        val session = TrackSession(startedAt, manual) { c.settings.state.value.alertWhileRiding }.also { this.session = it }
         val track = WalkTrack(session, c.alerts, c.history)
         var reason = "failed"
         try {

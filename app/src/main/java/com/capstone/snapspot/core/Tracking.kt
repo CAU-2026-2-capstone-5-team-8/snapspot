@@ -221,8 +221,17 @@ fun trackStatus(located: Boolean, nextName: String?, nextM: Double?, motion: Tra
  * One run of the tracker, from its start to its stop. Keeps what has been seen and settled, the recent step
  * readings, and when a target was last near, a step last taken and a vehicle last moving. `manual`: the user switched
  * it on; then only the time limit ends it. Not thread-safe: the service feeds it one position at a time.
+ *
+ * `alertWhileRiding`: the user's setting, asked at every position. The app cannot tell every way of moving apart (a
+ * bicycle reads as a vehicle, a car at a light as someone standing), so the user may switch the telling off: then a
+ * target alerts as soon as the user is inside its radius, riding, standing or walking. Nothing else changes: where
+ * the radius is, which positions are measured with, and when the session ends. Off, everything is as without it.
  */
-class TrackSession(private val startedAt: Long, private val manual: Boolean) {
+class TrackSession(
+    private val startedAt: Long,
+    private val manual: Boolean,
+    private val alertWhileRiding: () -> Boolean = { false },
+) {
     private val seen = HashSet<String>()
     private val settled = HashSet<String>()
     private val vehicleNoted = HashSet<String>()
@@ -293,10 +302,12 @@ class TrackSession(private val startedAt: Long, private val manual: Boolean) {
         val entered = inside.filter { seen.add(it.id) }
         val open = inside.filter { it.id !in settled }
         val next = targets.filter { !it.resting && it.id !in settled }.map { it to distanceMeters(fix.at, it.at) }.minByOrNull { it.second }
+        // Switched on by the user, the motion no longer decides: inside the radius is enough, and nothing is passed over.
+        val anyMotion = alertWhileRiding()
         return TrackTick(
             motion, rate, moved, entered,
-            alert = if (motion == TrackMotion.WALKING) open else emptyList(),
-            vehicle = if (motion == TrackMotion.VEHICLE) open.filter { vehicleNoted.add(it.id) } else emptyList(),
+            alert = if (motion == TrackMotion.WALKING || anyMotion) open else emptyList(),
+            vehicle = if (motion == TrackMotion.VEHICLE && !anyMotion) open.filter { vehicleNoted.add(it.id) } else emptyList(),
             nearestM = nearest, located = true, next = next?.first, nextM = next?.second,
         )
     }
