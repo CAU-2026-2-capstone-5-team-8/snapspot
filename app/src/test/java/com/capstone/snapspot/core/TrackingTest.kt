@@ -318,6 +318,59 @@ class TrackingTest {
     }
 
     @Test
+    fun `with the user's switch on, riding past alerts at the first position inside the radius`() {
+        val s = TrackSession(NOW, manual = true) { true }
+        val targets = listOf(target("shop", 0.0))
+        // The same bus, from 352 m before the shop: outside the radius until the position at 30 seconds (172 m).
+        val ride = (0..40 step 5).map { t -> s.onFix(fix(-352.0 + 6.0 * t, speed = 6f), 1000, NOW - min, targets, NOW + t * sec) }
+        assertTrue(ride.take(6).all { it.alert.isEmpty() && it.entered.isEmpty() })
+        assertEquals(listOf("shop"), ride[6].entered.map { it.id })
+        assertEquals(listOf("shop"), ride[6].alert.map { it.id })
+        // Still read as a vehicle: the switch does not change what the motion is, only that it no longer decides.
+        assertEquals(TrackMotion.VEHICLE, ride[6].motion)
+        assertTrue(ride.all { it.vehicle.isEmpty() })
+        // Sent once, it is settled like any other alert.
+        s.settle("shop")
+        assertTrue(s.onFix(fix(-106.0, speed = 6f), 1000, NOW - min, targets, NOW + 45 * sec).alert.isEmpty())
+    }
+
+    @Test
+    fun `with the switch on, standing inside a radius alerts too, a car at a light or someone waiting`() {
+        val targets = listOf(target("shop", 50.0))
+        fun standing(on: Boolean) = TrackSession(NOW, manual = true) { on }.let { s ->
+            (0..40 step 5).map { t -> s.onFix(fix(0.0, speed = 0f), 1000, NOW - min, targets, NOW + t * sec) }
+        }
+        assertTrue(standing(on = false).all { it.alert.isEmpty() && it.motion == TrackMotion.WAITING })
+        assertTrue(standing(on = true).all { it.alert.map { t -> t.id } == listOf("shop") && it.motion == TrackMotion.WAITING })
+    }
+
+    @Test
+    fun `the switch is asked at every position, so it takes effect in a running session`() {
+        var on = false
+        val s = TrackSession(NOW, manual = true) { on }
+        val targets = listOf(target("shop", 0.0))
+        fun riding(t: Int) = s.onFix(fix(-150.0 + 6.0 * t, speed = 6f), 1000, NOW - min, targets, NOW + t * sec)
+        val off = riding(0)
+        assertTrue(off.alert.isEmpty())
+        assertEquals(listOf("shop"), off.vehicle.map { it.id })
+        on = true
+        assertEquals(listOf("shop"), riding(5).alert.map { it.id })
+        on = false
+        assertTrue(riding(10).alert.isEmpty())
+    }
+
+    @Test
+    fun `the switch does not alert from a position that is not measured with`() {
+        val targets = listOf(target("shop", 0.0))
+        // Too rough to say where the user is.
+        assertTrue(TrackSession(NOW, manual = true) { true }.onFix(fix(0.0, speed = 6f, accuracy = 80f), 1000, NOW - min, targets, NOW).alert.isEmpty())
+        // Without a speed in the first minute: a Wi-Fi or cell position, possibly hundreds of metres off.
+        assertTrue(TrackSession(NOW, manual = true) { true }.onFix(fix(0.0, speed = null), 1000, NOW - min, targets, NOW).alert.isEmpty())
+        // Outside the radius nothing alerts, switch or not.
+        assertTrue(TrackSession(NOW, manual = true) { true }.onFix(fix(-260.0, speed = 6f), 1000, NOW - min, targets, NOW).alert.isEmpty())
+    }
+
+    @Test
     fun `a fix that is too rough enters and alerts nothing, but its steps count`() {
         val s = TrackSession(NOW, manual = true)
         val targets = listOf(target("shop", 0.0))
