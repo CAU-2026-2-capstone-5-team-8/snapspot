@@ -16,6 +16,7 @@ import com.capstone.snapspot.data.FileBranchCache
 import com.capstone.snapspot.data.LastFixStore
 import com.capstone.snapspot.data.MorningStore
 import com.capstone.snapspot.data.PendingStore
+import com.capstone.snapspot.data.RefreshHoldStore
 import com.capstone.snapspot.data.RegionNames
 import com.capstone.snapspot.data.SettingsStore
 import com.capstone.snapspot.data.SuggestionCache
@@ -77,6 +78,8 @@ class AppContainer(ctx: Context) {
     val pending = PendingStore(dir)
     /** Where the last geofence event was, so an event without a speed gets an average speed from the one before. */
     val lastFix = LastFixStore(dir)
+    /** A re-plan held while moving fast, and the lock that the leaving event and its check share (geofence/RefreshHoldWorker.kt). */
+    val refreshHold = RefreshHoldStore(dir)
     /** Step counter for telling a bus jam from a walk; test doubles replace it. */
     val steps: StepSource = AndroidStepSource(ctx)
     /** One look at the held alerts at a time, whether the recheck worker or the step check service does it. */

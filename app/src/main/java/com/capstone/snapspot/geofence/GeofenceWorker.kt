@@ -28,7 +28,6 @@ import com.capstone.snapspot.diagnostics.Trace
 import com.capstone.snapspot.diagnostics.describeSteps
 import com.capstone.snapspot.location.StepReading
 import com.capstone.snapspot.location.currentFix
-import com.capstone.snapspot.location.evidence
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -37,7 +36,10 @@ import com.capstone.snapspot.notify.CHANNEL_ID
 import com.capstone.snapspot.notify.ensureChannel
 import com.google.android.gms.location.Geofence
 
-/** Enter → alert, or hold it while in a vehicle. Leaving the refresh region → re-plan the window there. */
+/**
+ * Enter → alert, or hold it while in a vehicle. Leaving the refresh region → re-plan the window there, or hold the
+ * re-plan while moving fast ([refreshOrHold]).
+ */
 class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
 
     override suspend fun doWork(): Result {
@@ -71,10 +73,10 @@ class GeofenceWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                             c.history.record("refresh_no_fix", t, "location_unavailable")
                             failureReason = "location_unavailable"
                         } else {
-                            val result = c.geofenceSync.sync(fix.at, t.copy(reason = "refresh_exit", location = fix.evidence()))
-                            trace = trace.copy(attemptId = result.attemptId)
-                            outcome = registrationWorkOutcome(result.registered, result.retryable, runAttemptCount)
-                            failureReason = result.error
+                            val r = refreshOrHold(applicationContext, c, fix, t, runAttemptCount)
+                            r.attemptId?.let { trace = trace.copy(attemptId = it) }
+                            outcome = r.outcome
+                            failureReason = r.failureReason
                         }
                     }
                     transition != Geofence.GEOFENCE_TRANSITION_ENTER -> Unit
